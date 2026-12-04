@@ -3,6 +3,8 @@ import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { ShieldCheck, Users, Workflow, MessageSquare, Sparkles, Clock, AlertTriangle } from "lucide-react";
 import { AdminUsersManager, type AdminUserRow } from "@/components/admin/AdminUsersManager";
+import { AdminAiProviders } from "@/components/admin/AdminAiProviders";
+import { listAiProviderConfigs } from "./ai-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -16,14 +18,15 @@ export default async function AdminPage() {
 
   const db = admin();
 
-  // Carrega workspaces e estatísticas globais
-  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes] = await Promise.all([
+  // Carrega workspaces, provedores de IA e estatísticas globais
+  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes, aiConfig] = await Promise.all([
     db.from("workspaces").select("*").order("created_at", { ascending: false }),
     db.auth.admin.listUsers({ perPage: 1000 }),
     db.from("flows").select("workspace_id, id"),
     db.from("ig_accounts").select("workspace_id, id"),
     db.from("contacts").select("workspace_id, id"),
     db.from("messages").select("workspace_id, id"),
+    listAiProviderConfigs(),
   ]);
 
   const workspaces = wsRes.data ?? [];
@@ -149,6 +152,12 @@ export default async function AdminPage() {
           <div className="text-[11px] text-zinc-400 mt-0.5">Enviadas e recebidas</div>
         </div>
       </div>
+
+      {/* Provedores e Modelos de IA (Admin Global) */}
+      <AdminAiProviders
+        initialProviders={aiConfig.providers}
+        migrationPending={aiConfig.migrationPending}
+      />
 
       {/* Gestor e Tabela de Usuários */}
       <AdminUsersManager initialUsers={userRows} />

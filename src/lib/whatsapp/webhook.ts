@@ -15,6 +15,14 @@ export type NormalizedWaEvent =
       isButtonReply?: boolean;
       buttonPayload?: string; // payload codificado (ex: rf1|flowId|nodeId|handleId)
       buttonTitle?: string;
+      /** "evolution" quando vem da Evolution API (Baileys); ausente = Cloud API */
+      provider?: "cloud" | "evolution";
+      /** JID para resposta (pode ser "...@lid") */
+      jid?: string;
+      /** remoteJid original da mensagem (usado para marcar como lida) */
+      remoteJid?: string;
+      /** Mensagem enviada pelo próprio número (celular/WhatsApp Web ou eco do bot) */
+      fromMe?: boolean;
     }
   | {
       kind: "ignored";

@@ -1,18 +1,30 @@
 /**
  * Cliente da Evolution API v2 para integração com WhatsApp via QR Code / Baileys.
- * Conecta-se à instância gerenciada (ex: NexusReplay na https://evol.nexusia.work) ou local.
+ * Conecta-se à instância gerenciada (ex: NexusReplay na https://evol.nexusia.work).
  */
 
-export const DEFAULT_EVOLUTION_URL =
-  process.env.EVOLUTION_API_URL || "https://evol.nexusia.work";
+export const DEFAULT_EVOLUTION_URL = (process.env.EVOLUTION_API_URL || "https://evol.nexusia.work").replace(/\/+$/, "");
 
 export const DEFAULT_EVOLUTION_API_KEY =
   process.env.EVOLUTION_API_KEY || "1C49E1C072E4-4898-8306-2F3F35289F20";
 
-export const DEFAULT_INSTANCE_NAME = "NexusReplay";
-export const DEFAULT_PHONE_NUMBER = "5534953309898";
+export const DEFAULT_INSTANCE_NAME = process.env.EVOLUTION_INSTANCE_NAME || "NexusReplay";
+export const DEFAULT_PHONE_NUMBER = process.env.EVOLUTION_PHONE_NUMBER || "5534953309898";
 export const DEFAULT_MANAGER_URL =
-  "https://evol.nexusia.work/manager/instance/1fe77663-64a4-412e-b088-06b84486a74c";
+  process.env.EVOLUTION_MANAGER_URL ||
+  "https://evol.nexusia.work/manager/instance/1fe77663-64a4-412e-b088-06b84486a74c/dashboard";
+
+/** URL pública que a Evolution API chama ao receber mensagens. */
+export function evolutionWebhookUrl() {
+  const base = (process.env.EVOLUTION_WEBHOOK_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://app.nexusia.work").replace(/\/+$/, "");
+  // Em dev (localhost) a Evolution não alcança a máquina local: usa o domínio de produção.
+  return base.includes("localhost") ? "https://app.nexusia.work/api/webhooks/evolution" : `${base}/api/webhooks/evolution`;
+}
+
+export interface EvolutionConfig {
+  baseUrl?: string;
+  apiKey?: string;
+}
 
 export interface EvolutionInstance {
   id: string;
@@ -33,18 +45,16 @@ export interface EvolutionInstance {
   updatedAt?: string;
 }
 
-export interface PairingCodeResponse {
-  pairingCode?: string;
-  code?: string;
-  count?: number;
-}
-
-export interface QrCodeResponse {
-  pairingCode?: string;
+export interface ConnectResponse {
+  pairingCode?: string | null;
   code?: string;
   base64?: string;
   count?: number;
+  instance?: { instanceName?: string; state?: string };
 }
+
+export type QrCodeResponse = ConnectResponse;
+export type PairingCodeResponse = ConnectResponse;
 
 export interface ConnectionStateResponse {
   instance?: {
@@ -53,43 +63,39 @@ export interface ConnectionStateResponse {
   };
 }
 
-async function evoFetch<T>(
-  endpoint: string,
-  options: RequestInit = {},
-  baseUrl = DEFAULT_EVOLUTION_URL,
-  apiKey = DEFAULT_EVOLUTION_API_KEY
-): Promise<T> {
-  const urls = [
-    `${baseUrl.replace(/\/+$/, "")}${endpoint}`,
-    `https://evol.nexusia.work${endpoint}`,
-    `http://127.0.0.1:8080${endpoint}`,
-  ];
-
-  let lastError: Error | null = null;
-  for (const url of urls) {
-    try {
-      const res = await fetch(url, {
-        ...options,
-        headers: {
-          "Content-Type": "application/json",
-          apikey: apiKey,
-          ...(options.headers || {}),
-        },
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
-      });
-
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(`Evolution API error HTTP ${res.status}: ${text}`);
-      }
-      return (await res.json()) as T;
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-    }
+export class EvolutionApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public body: string,
+  ) {
+    super(message);
   }
+}
 
-  throw lastError || new Error("Falha ao comunicar com a Evolution API.");
+async function evoFetch<T>(endpoint: string, options: RequestInit = {}, cfg: EvolutionConfig = {}): Promise<T> {
+  const baseUrl = (cfg.baseUrl || DEFAULT_EVOLUTION_URL).replace(/\/+$/, "");
+  const apiKey = cfg.apiKey || DEFAULT_EVOLUTION_API_KEY;
+  const res = await fetch(`${baseUrl}${endpoint}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      apikey: apiKey,
+      ...(options.headers || {}),
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    throw new EvolutionApiError(`Evolution API HTTP ${res.status}: ${text.slice(0, 300)}`, res.status, text);
+  }
+  try {
+    return (text ? JSON.parse(text) : {}) as T;
+  } catch {
+    return {} as T;
+  }
 }
 
 /** Lista todas as instâncias existentes */
@@ -102,25 +108,38 @@ export async function getEvolutionInstances(): Promise<EvolutionInstance[]> {
   }
 }
 
+/** Dados de uma instância específica (número conectado, nome do perfil...) */
+export async function getEvolutionInstance(instanceName = DEFAULT_INSTANCE_NAME): Promise<EvolutionInstance | null> {
+  try {
+    const list = await evoFetch<EvolutionInstance[]>(
+      `/instance/fetchInstances?instanceName=${encodeURIComponent(instanceName)}`,
+    );
+    return list.find((i) => i.name === instanceName) ?? list[0] ?? null;
+  } catch (err) {
+    console.warn("[Evolution] Falha ao buscar instância:", err);
+    return null;
+  }
+}
+
 /** Obtém o estado de conexão atual de uma instância */
 export async function getEvolutionConnectionState(
-  instanceName = DEFAULT_INSTANCE_NAME
+  instanceName = DEFAULT_INSTANCE_NAME,
 ): Promise<"open" | "connecting" | "close" | "refused" | "unknown"> {
   try {
     const res = await evoFetch<ConnectionStateResponse>(
-      `/instance/connectionState/${encodeURIComponent(instanceName)}`
+      `/instance/connectionState/${encodeURIComponent(instanceName)}`,
     );
     return res.instance?.state ?? "close";
   } catch (err) {
     console.warn(`[Evolution] Estado não acessível para ${instanceName}:`, err);
-    return "close";
+    return "unknown";
   }
 }
 
 /** Cria uma nova instância no Evolution API */
 export async function createEvolutionInstance(
   instanceName: string,
-  token = DEFAULT_EVOLUTION_API_KEY
+  token = DEFAULT_EVOLUTION_API_KEY,
 ): Promise<EvolutionInstance> {
   return await evoFetch<EvolutionInstance>("/instance/create", {
     method: "POST",
@@ -134,28 +153,35 @@ export async function createEvolutionInstance(
 }
 
 /** Obtém o QR Code em base64 para pareamento */
-export async function getEvolutionQrCode(
-  instanceName = DEFAULT_INSTANCE_NAME
-): Promise<QrCodeResponse> {
+export async function getEvolutionQrCode(instanceName = DEFAULT_INSTANCE_NAME): Promise<QrCodeResponse> {
   return await evoFetch<QrCodeResponse>(`/instance/connect/${encodeURIComponent(instanceName)}`);
 }
 
-/** Solicita código de pareamento numérico de 8 dígitos */
+/**
+ * Solicita o código de pareamento de 8 caracteres ("Conectar com número de telefone").
+ * Só funciona com a instância DESCONECTADA. Se a Evolution não devolver o código na primeira
+ * tentativa (sessão de QR antiga em andamento), reinicia o socket e tenta mais uma vez.
+ */
 export async function getEvolutionPairingCode(
   instanceName = DEFAULT_INSTANCE_NAME,
-  phoneNumber = DEFAULT_PHONE_NUMBER
+  phoneNumber = DEFAULT_PHONE_NUMBER,
 ): Promise<PairingCodeResponse> {
   const cleanPhone = phoneNumber.replace(/\D/g, "");
-  return await evoFetch<PairingCodeResponse>(
-    `/instance/connect/${encodeURIComponent(instanceName)}?number=${cleanPhone}`
-  );
+  const path = `/instance/connect/${encodeURIComponent(instanceName)}?number=${cleanPhone}`;
+
+  const first = await evoFetch<PairingCodeResponse>(path);
+  if (first.pairingCode) return first;
+  // Nunca derruba uma sessão que já está conectada
+  if (first.instance?.state === "open" || (await getEvolutionConnectionState(instanceName)) === "open") return first;
+
+  // Sessão anterior (QR) ainda ativa: encerra e pede novamente
+  await logoutEvolutionInstance(instanceName);
+  await new Promise((r) => setTimeout(r, 2500));
+  return await evoFetch<PairingCodeResponse>(path);
 }
 
 /** Configura o Webhook da instância */
-export async function setEvolutionWebhook(
-  instanceName = DEFAULT_INSTANCE_NAME,
-  webhookUrl = "https://app.nexusia.work/api/webhooks/evolution"
-) {
+export async function setEvolutionWebhook(instanceName = DEFAULT_INSTANCE_NAME, webhookUrl = evolutionWebhookUrl()) {
   return await evoFetch(`/webhook/set/${encodeURIComponent(instanceName)}`, {
     method: "POST",
     body: JSON.stringify({
@@ -164,25 +190,27 @@ export async function setEvolutionWebhook(
         url: webhookUrl,
         byEvents: false,
         base64: false,
-        events: [
-          "MESSAGES_UPSERT",
-          "MESSAGES_UPDATE",
-          "SEND_MESSAGE",
-          "CONNECTION_UPDATE",
-        ],
+        events: ["MESSAGES_UPSERT", "CONNECTION_UPDATE"],
       },
     }),
   });
 }
 
-/** Desconecta / Realiza Logout da instância */
-export async function logoutEvolutionInstance(
-  instanceName = DEFAULT_INSTANCE_NAME
-): Promise<boolean> {
+/** Lê a configuração atual do webhook da instância */
+export async function getEvolutionWebhook(instanceName = DEFAULT_INSTANCE_NAME) {
   try {
-    await evoFetch(`/instance/logout/${encodeURIComponent(instanceName)}`, {
-      method: "DELETE",
-    });
+    return await evoFetch<{ url?: string; enabled?: boolean; events?: string[] } | null>(
+      `/webhook/find/${encodeURIComponent(instanceName)}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Desconecta / Realiza Logout da instância */
+export async function logoutEvolutionInstance(instanceName = DEFAULT_INSTANCE_NAME): Promise<boolean> {
+  try {
+    await evoFetch(`/instance/logout/${encodeURIComponent(instanceName)}`, { method: "DELETE" });
     return true;
   } catch (err) {
     console.error("[Evolution] Falha ao deslogar instância:", err);
@@ -191,28 +219,25 @@ export async function logoutEvolutionInstance(
 }
 
 /** Reinicia a instância */
-export async function restartEvolutionInstance(
-  instanceName = DEFAULT_INSTANCE_NAME
-): Promise<boolean> {
+export async function restartEvolutionInstance(instanceName = DEFAULT_INSTANCE_NAME): Promise<boolean> {
   try {
-    await evoFetch(`/instance/restart/${encodeURIComponent(instanceName)}`, {
-      method: "PUT",
-    });
+    await evoFetch(`/instance/restart/${encodeURIComponent(instanceName)}`, { method: "POST" });
     return true;
-  } catch (err) {
-    console.error("[Evolution] Falha ao reiniciar instância:", err);
-    return false;
+  } catch {
+    try {
+      await evoFetch(`/instance/restart/${encodeURIComponent(instanceName)}`, { method: "PUT" });
+      return true;
+    } catch (err) {
+      console.error("[Evolution] Falha ao reiniciar instância:", err);
+      return false;
+    }
   }
 }
 
 /** Deleta a instância */
-export async function deleteEvolutionInstance(
-  instanceName = DEFAULT_INSTANCE_NAME
-): Promise<boolean> {
+export async function deleteEvolutionInstance(instanceName = DEFAULT_INSTANCE_NAME): Promise<boolean> {
   try {
-    await evoFetch(`/instance/delete/${encodeURIComponent(instanceName)}`, {
-      method: "DELETE",
-    });
+    await evoFetch(`/instance/delete/${encodeURIComponent(instanceName)}`, { method: "DELETE" });
     return true;
   } catch (err) {
     console.error("[Evolution] Falha ao deletar instância:", err);
@@ -220,25 +245,81 @@ export async function deleteEvolutionInstance(
   }
 }
 
+/**
+ * Destino aceito pela Evolution: número (só dígitos) para JIDs "@s.whatsapp.net",
+ * ou o JID completo para "@lid" (modo de endereçamento LID do WhatsApp).
+ */
+export function evolutionRecipient(to: string): string {
+  const v = to.trim();
+  if (v.includes("@")) {
+    if (v.endsWith("@s.whatsapp.net")) return v.replace(/@.+$/, "").replace(/\D/g, "");
+    return v;
+  }
+  return v.replace(/\D/g, "");
+}
+
+interface SendResult {
+  key?: { id?: string; remoteJid?: string };
+}
+
 /** Envia mensagem de texto via Evolution API */
 export async function sendEvolutionText(
   instanceName = DEFAULT_INSTANCE_NAME,
-  number: string,
-  text: string
-): Promise<{ key: { id: string } }> {
-  const cleanNumber = number.replace(/\D/g, "");
-  return await evoFetch<{ key: { id: string } }>(
+  to: string,
+  text: string,
+  cfg: EvolutionConfig = {},
+): Promise<SendResult> {
+  return await evoFetch<SendResult>(
     `/message/sendText/${encodeURIComponent(instanceName)}`,
     {
       method: "POST",
       body: JSON.stringify({
-        number: cleanNumber,
+        number: evolutionRecipient(to),
         text,
-        options: {
-          delay: 1200,
-          presence: "composing",
-        },
+        delay: 1200,
+        linkPreview: true,
       }),
-    }
+    },
+    cfg,
+  );
+}
+
+/** Envia imagem (por URL) com legenda via Evolution API */
+export async function sendEvolutionImage(
+  instanceName = DEFAULT_INSTANCE_NAME,
+  to: string,
+  imageUrl: string,
+  caption: string | undefined,
+  cfg: EvolutionConfig = {},
+): Promise<SendResult> {
+  return await evoFetch<SendResult>(
+    `/message/sendMedia/${encodeURIComponent(instanceName)}`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        number: evolutionRecipient(to),
+        mediatype: "image",
+        media: imageUrl,
+        caption: caption ?? "",
+      }),
+    },
+    cfg,
+  );
+}
+
+/** Marca a mensagem recebida como lida (ticks azuis) */
+export async function markEvolutionRead(
+  instanceName: string,
+  remoteJid: string,
+  messageId: string,
+  cfg: EvolutionConfig = {},
+) {
+  await evoFetch(
+    `/chat/markMessageAsRead/${encodeURIComponent(instanceName)}`,
+    {
+      method: "POST",
+      body: JSON.stringify({ readMessages: [{ remoteJid, fromMe: false, id: messageId }] }),
+    },
+    cfg,
   );
 }

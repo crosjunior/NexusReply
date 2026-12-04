@@ -2,13 +2,15 @@ import "server-only";
 import { admin } from "../supabase/admin";
 import { env } from "../env";
 import { IgApiError, replyToComment, sendMessage, toGraphMessage, typingOn } from "../instagram/api";
-import { sendWaMessage, sendWaText, WaApiError } from "../whatsapp/api";
+import { WaApiError } from "../whatsapp/api";
+import { EvolutionApiError } from "../whatsapp/evolution";
 import { searchKnowledge } from "../knowledge/search";
-import { buildAgentPrompt } from "../ai/agent-service";
+import { buildAgentPrompt, findActiveAgentForChannel } from "../ai/agent-service";
 import type { Effect } from "../engine/types";
-import type { IgAccountRow, RunContext, WaAccountRow } from "./types";
+import type { IgAccountRow, RunContext } from "./types";
 import { generateReply } from "./ai";
 import { enqueue } from "./jobs";
+import { waSendMessage, waSendText } from "./wa-send";
 
 export interface ExecResult {
   /** A janela fechou ou a conta caiu: sessão deve expirar */
@@ -96,13 +98,7 @@ export async function executeEffects(
 
           let prompt = e.systemPrompt;
           try {
-            const { data: agent } = await db
-              .from("ai_agents")
-              .select("*")
-              .eq("workspace_id", ctx.account.workspace_id)
-              .eq("status", "active")
-              .limit(1)
-              .maybeSingle();
+            const agent = await findActiveAgentForChannel(ctx.account.workspace_id, ctx.channel);
 
             if (agent) {
               prompt = await buildAgentPrompt(agent, e.userText || history.at(-1)?.content || "");
@@ -116,26 +112,23 @@ export async function executeEffects(
             console.warn("[effects ai_reply] Falha ao enriquecer com agente/base:", err);
           }
 
-          text = await generateReply({ systemPrompt: prompt, history });
+          text = await generateReply({ systemPrompt: prompt, history, channel: ctx.channel });
         }
 
         if (ctx.channel === "whatsapp") {
-          const waAcc = ctx.account as WaAccountRow;
-          const phone = ctx.contact.phone_number ?? "";
-
           if (e.type === "ai_reply") {
-            const sent = await sendWaText(ctx.token, waAcc.phone_number_id, phone, text!);
+            const mid = await waSendText(ctx, text!);
             await recordOutbound(ctx, {
-              mid: sent.messages[0]?.id,
+              mid,
               text,
               kind: "text",
               source: "bot",
             });
           } else {
-            const sent = await sendWaMessage(ctx.token, waAcc.phone_number_id, phone, e.message, meta.flowId, e.nodeId);
+            const mid = await waSendMessage(ctx, e.message, meta.flowId, e.nodeId);
             text = e.message.text ?? (e.message.imageUrl ? "[imagem]" : undefined);
             await recordOutbound(ctx, {
-              mid: sent.message_id,
+              mid,
               text,
               kind: e.message.buttons?.length ? "buttons" : e.message.imageUrl && !e.message.text ? "image" : "text",
               payload: e.message,
@@ -176,6 +169,13 @@ export async function executeEffects(
         }
         if (err instanceof WaApiError) {
           if (err.status === 401 || err.code === 190) {
+            await db.from("whatsapp_accounts").update({ status: "disconnected" }).eq("id", ctx.account.id);
+            result.aborted = true;
+            break;
+          }
+        }
+        if (err instanceof EvolutionApiError) {
+          if (err.status === 401 || err.status === 403 || err.status === 404) {
             await db.from("whatsapp_accounts").update({ status: "disconnected" }).eq("id", ctx.account.id);
             result.aborted = true;
             break;
@@ -232,7 +232,7 @@ export async function executeEffects(
   return result;
 }
 
-async function loadHistory(conversationId: string) {
+export async function loadHistory(conversationId: string) {
   const { data } = await admin()
     .from("messages")
     .select("direction, text, source")

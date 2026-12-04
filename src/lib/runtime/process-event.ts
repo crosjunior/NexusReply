@@ -7,11 +7,15 @@ import type { EngineEvent, EntryContext } from "../engine/types";
 import { getUserProfile } from "../instagram/api";
 import type { NormalizedEvent } from "../instagram/webhook";
 import { markWaRead } from "../whatsapp/api";
+import { markEvolutionRead } from "../whatsapp/evolution";
 import type { NormalizedWaEvent } from "../whatsapp/webhook";
-import { publicReply } from "./effects";
+import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
+import { generateReply } from "./ai";
+import { loadHistory, publicReply, recordOutbound } from "./effects";
 import { contextFor, latestSessionForFlow, latestWaitingSession, loadFlow, runSession } from "./sessions";
 import type { ContactRow, ConversationRow, FlowRow, IgAccountRow, RunContext, WaAccountRow } from "./types";
 import { enqueue } from "./jobs";
+import { isEvolutionAccount, waSendText } from "./wa-send";
 
 export class LockBusy extends Error {}
 
@@ -301,7 +305,7 @@ function attachmentLabel(ev: Extract<NormalizedEvent, { kind: "message" }>) {
 }
 
 // ---------------------------------------------------------------------
-// Processamento de eventos do WhatsApp Cloud API
+// Processamento de eventos do WhatsApp (Cloud API e Evolution API)
 // ---------------------------------------------------------------------
 export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "ignored"> {
   if (ev.kind !== "wa_message") return "ignored";
@@ -309,36 +313,55 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
   const { data: account } = await db
     .from("whatsapp_accounts")
-    .select("id, workspace_id, phone_number_id, waba_id, display_phone_number, name, access_token_enc, status")
+    .select("id, workspace_id, phone_number_id, waba_id, display_phone_number, name, access_token_enc, status, provider, instance_name, api_url")
     .eq("phone_number_id", ev.phoneNumberId)
     .eq("status", "active")
     .maybeSingle<WaAccountRow>();
   if (!account) return "ignored";
 
-  const lockKey = `contact:wa:${account.id}:${ev.from}`;
+  const lockKey = `contact:wa:${account.id}:${ev.from || ev.jid}`;
   const { data: locked } = await db.rpc("acquire_lock", { lock_key: lockKey, ttl_seconds: 60 });
   if (!locked) throw new LockBusy(lockKey);
 
   try {
     const token = decrypt(account.access_token_enc);
     const now = new Date();
-    const windowPatch = {
-      last_interaction_at: now.toISOString(),
-      window_expires_at: new Date(now.getTime() + 24 * 3600_000).toISOString(),
-    };
+    const isEvo = isEvolutionAccount(account);
+    const windowPatch = ev.fromMe
+      ? {}
+      : {
+          last_interaction_at: now.toISOString(),
+          window_expires_at: new Date(now.getTime() + 24 * 3600_000).toISOString(),
+        };
 
-    const { data: existingContact } = await db
-      .from("contacts")
-      .select("*")
-      .eq("wa_account_id", account.id)
-      .eq("phone_number", ev.from)
-      .maybeSingle<ContactRow>();
+    let existingContact: ContactRow | null = null;
+    if (ev.from) {
+      const { data } = await db
+        .from("contacts")
+        .select("*")
+        .eq("wa_account_id", account.id)
+        .eq("phone_number", ev.from)
+        .maybeSingle<ContactRow>();
+      existingContact = data;
+    }
+    if (!existingContact && ev.jid) {
+      const { data } = await db
+        .from("contacts")
+        .select("*")
+        .eq("wa_account_id", account.id)
+        .eq("wa_jid", ev.jid)
+        .maybeSingle<ContactRow>();
+      existingContact = data;
+    }
 
     let contact: ContactRow;
     if (existingContact) {
       const patch: Record<string, unknown> = { ...windowPatch };
-      if (ev.name && !existingContact.name) patch.name = ev.name;
-      await db.from("contacts").update(patch).eq("id", existingContact.id);
+      if (!ev.fromMe && ev.name && !existingContact.name) patch.name = ev.name;
+      if (ev.jid && existingContact.wa_jid !== ev.jid) patch.wa_jid = ev.jid;
+      if (Object.keys(patch).length) {
+        await db.from("contacts").update(patch).eq("id", existingContact.id);
+      }
       contact = { ...existingContact, ...patch };
     } else {
       const { data, error } = await db
@@ -348,6 +371,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
           wa_account_id: account.id,
           channel: "whatsapp",
           phone_number: ev.from,
+          wa_jid: ev.jid ?? null,
           name: ev.name ?? null,
           tags: [],
           fields: {},
@@ -386,6 +410,18 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     const ctx = contextFor(account, contact, conversation, "whatsapp");
 
+    // Mensagem enviada pelo próprio aparelho / WhatsApp Web (eco do bot é ignorado pelo mid único)
+    if (ev.fromMe) {
+      await insertInbound(ctx, {
+        mid: ev.mid,
+        text: ev.text,
+        kind: "text",
+        direction: "out",
+        source: "agent",
+      });
+      return "done";
+    }
+
     const isPostback = !!ev.isButtonReply;
     const inserted = await insertInbound(ctx, {
       mid: ev.mid,
@@ -397,7 +433,19 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     });
     if (!inserted) return "ignored";
 
-    markWaRead(token, account.phone_number_id, ev.mid).catch(() => {});
+    if (isEvo) {
+      const readJid = ev.remoteJid || ev.jid;
+      if (readJid) {
+        markEvolutionRead(
+          account.instance_name || account.phone_number_id.replace(/^evo:/, ""),
+          readJid,
+          ev.mid,
+          { baseUrl: account.api_url || undefined, apiKey: token },
+        ).catch(() => {});
+      }
+    } else {
+      markWaRead(token, account.phone_number_id, ev.mid).catch(() => {});
+    }
 
     if (conversation.status !== "bot") return "done";
 
@@ -428,6 +476,27 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     const def = pickTrigger(triggers, "default_reply", "") ?? pickTrigger(triggers, "wa_default" as any, "");
     if (def && (await startFlow(ctx, def, { type: "dm", text: ev.text }))) return "done";
+
+    // Nenhum fluxo tratado: responde diretamente com o Agente de IA ativo para WhatsApp
+    const agent = await findActiveAgentForChannel(account.workspace_id, "whatsapp");
+    if (agent && ev.text) {
+      if (matchesHandoffKeyword(agent, ev.text)) {
+        const handoffMsg =
+          "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";
+        const mid = await waSendText(ctx, handoffMsg);
+        await recordOutbound(ctx, { mid, text: handoffMsg, kind: "text", source: "bot" });
+        await db.from("conversations").update({ status: "human", unread_count: 1 }).eq("id", conversation.id);
+        await recordOutbound(ctx, { kind: "system", text: "Conversa transferida para atendimento humano", source: "system" });
+        return "done";
+      }
+
+      const history = await loadHistory(conversation.id);
+      if (history.at(-1)?.content !== ev.text) history.push({ role: "user", content: ev.text });
+      const prompt = await buildAgentPrompt(agent, ev.text);
+      const reply = await generateReply({ systemPrompt: prompt, history, channel: "whatsapp" });
+      const mid = await waSendText(ctx, reply);
+      await recordOutbound(ctx, { mid, text: reply, kind: "text", source: "bot" });
+    }
 
     return "done";
   } finally {

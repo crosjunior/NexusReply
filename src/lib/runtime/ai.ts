@@ -1,37 +1,37 @@
-import { env } from "../env";
+import { callLlm } from "../ai/client";
+import { resolveActiveAiProvider } from "../ai/global-config";
 
 /**
- * Gera resposta com qualquer API compatível com OpenAI (OpenAI, Azure, Groq,
- * OpenRouter, Ollama...). Sem chave configurada, devolve fallback.
+ * Gera resposta usando o provedor de IA global configurado pelo Admin Global
+ * (padrão: Google Gemini, com suporte a OpenAI, Claude, Perplexity, Grok e OpenRouter).
  */
 export async function generateReply(opts: {
   systemPrompt: string;
   history: { role: "user" | "assistant"; content: string }[];
+  channel?: "instagram" | "whatsapp";
 }): Promise<string> {
-  const key = env.openaiKey;
-  if (!key) return "Recebi sua mensagem! Em instantes alguém do time te responde. 🙂";
+  const active = await resolveActiveAiProvider();
+  if (!active) {
+    console.warn("[AI] Nenhum provedor de IA configurado no Painel Admin Global.");
+    return "Recebi sua mensagem! Em instantes alguém do time te responde. 🙂";
+  }
 
-  const res = await fetch(`${env.openaiBaseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: env.openaiModel,
-      temperature: 0.4,
-      max_tokens: 400,
-      messages: [
-        {
-          role: "system",
-          content:
-            `${opts.systemPrompt}\n\nRegras: responda em até 3 frases curtas, sem markdown, ` +
-            `adequado para direct do Instagram (máx. 900 caracteres).`,
-        },
-        ...opts.history.slice(-12),
-      ],
-    }),
-    signal: AbortSignal.timeout(20_000),
+  const isWa = opts.channel === "whatsapp";
+  const channelRule = isWa
+    ? "adequado para WhatsApp (use parágrafos curtos e naturais, máx. 1500 caracteres)."
+    : "sem markdown, adequado para direct do Instagram (máx. 900 caracteres).";
+
+  const text = await callLlm({
+    provider: active.provider,
+    apiKey: active.apiKey,
+    model: active.model,
+    baseUrl: active.baseUrl,
+    systemPrompt: `${opts.systemPrompt}\n\nRegras: responda de forma direta e natural, ${channelRule}`,
+    history: opts.history.slice(-12),
+    temperature: 0.4,
+    maxTokens: isWa ? 600 : 400,
+    timeoutMs: 20_000,
   });
-  if (!res.ok) throw new Error(`LLM HTTP ${res.status}`);
-  const json = await res.json();
-  const text: string = json.choices?.[0]?.message?.content ?? "";
-  return text.trim().slice(0, 950) || "Desculpe, não consegui responder agora.";
+
+  return text.trim().slice(0, isWa ? 1600 : 950) || "Desculpe, não consegui responder agora.";
 }

@@ -7,12 +7,31 @@ import { processStoredEvent } from "./process-event";
 import { contextFor, loadFlow, runSession } from "./sessions";
 import { executeEffects } from "./effects";
 import type { Effect } from "../engine/types";
-import type { ContactRow, ConversationRow, IgAccountRow, SessionRow } from "./types";
+import type { ContactRow, ConversationRow, IgAccountRow, SessionRow, WaAccountRow } from "./types";
 
 async function loadCtxByContact(contactId: string) {
   const db = admin();
   const { data: contact } = await db.from("contacts").select("*").eq("id", contactId).single<ContactRow>();
   if (!contact) return null;
+
+  const { data: conversation } = await db
+    .from("conversations")
+    .select("id, workspace_id, contact_id, status")
+    .eq("contact_id", contact.id)
+    .single<ConversationRow>();
+  if (!conversation) return null;
+
+  if (contact.channel === "whatsapp" && contact.wa_account_id) {
+    const { data: waAccount } = await db
+      .from("whatsapp_accounts")
+      .select("id, workspace_id, phone_number_id, waba_id, display_phone_number, name, access_token_enc, status, provider, instance_name, api_url")
+      .eq("id", contact.wa_account_id)
+      .eq("status", "active")
+      .maybeSingle<WaAccountRow>();
+    if (!waAccount) return null;
+    return contextFor(waAccount, contact, conversation, "whatsapp");
+  }
+
   const { data: account } = await db
     .from("ig_accounts")
     .select("id, workspace_id, ig_user_id, username, access_token_enc, token_expires_at, status")
@@ -20,13 +39,7 @@ async function loadCtxByContact(contactId: string) {
     .eq("status", "active")
     .maybeSingle<IgAccountRow>();
   if (!account) return null;
-  const { data: conversation } = await db
-    .from("conversations")
-    .select("id, workspace_id, contact_id, status")
-    .eq("contact_id", contact.id)
-    .single<ConversationRow>();
-  if (!conversation) return null;
-  return contextFor(account, contact, conversation);
+  return contextFor(account, contact, conversation, "instagram");
 }
 
 export async function runJob(job: JobRow) {

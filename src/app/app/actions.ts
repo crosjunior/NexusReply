@@ -9,7 +9,9 @@ import { validateGraph } from "@/lib/engine/validate";
 import type { FlowGraph, StartData } from "@/lib/engine/types";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { sendMessage, IgApiError, getAccountMedia, type IgMediaItem } from "@/lib/instagram/api";
-import { getWaPhoneNumberDetails, sendWaText, WaApiError } from "@/lib/whatsapp/api";
+import { getWaPhoneNumberDetails, WaApiError } from "@/lib/whatsapp/api";
+import { EvolutionApiError } from "@/lib/whatsapp/evolution";
+import { waSendText } from "@/lib/runtime/wa-send";
 import { recordOutbound } from "@/lib/runtime/effects";
 
 // ---------------------------------------------------------------------
@@ -139,7 +141,7 @@ export async function sendAgentMessage(conversationId: string, text: string) {
   // RLS: só encontra se for do workspace do usuário
   const { data: conv } = await supabase
     .from("conversations")
-    .select("id, workspace_id, contact_id, status, channel, wa_account_id, ig_account_id, contacts(id, igsid, phone_number, channel, window_expires_at, last_interaction_at, ig_account_id, wa_account_id)")
+    .select("id, workspace_id, contact_id, status, channel, wa_account_id, ig_account_id, contacts(id, igsid, phone_number, wa_jid, channel, window_expires_at, last_interaction_at, ig_account_id, wa_account_id)")
     .eq("id", conversationId)
     .single();
   if (!conv) return { ok: false, error: "Conversa não encontrada" };
@@ -148,6 +150,7 @@ export async function sendAgentMessage(conversationId: string, text: string) {
     channel?: string;
     igsid?: string;
     phone_number?: string;
+    wa_jid?: string | null;
     window_expires_at: string | null;
     last_interaction_at: string | null;
     ig_account_id?: string;
@@ -161,32 +164,28 @@ export async function sendAgentMessage(conversationId: string, text: string) {
     const waAccountId = conv.wa_account_id || contact.wa_account_id;
     const { data: waAccount } = await db
       .from("whatsapp_accounts")
-      .select("id, workspace_id, phone_number_id, waba_id, display_phone_number, name, access_token_enc, status")
+      .select("id, workspace_id, phone_number_id, waba_id, display_phone_number, name, access_token_enc, status, provider, instance_name, api_url")
       .eq("id", waAccountId)
       .single();
     if (!waAccount) return { ok: false, error: "Conta de WhatsApp desconectada" };
 
     try {
-      const sent = await sendWaText(
-        decrypt(waAccount.access_token_enc),
-        waAccount.phone_number_id,
-        contact.phone_number ?? "",
-        body,
-      );
-      await recordOutbound(
-        {
-          channel: "whatsapp",
-          account: waAccount,
-          token: "",
-          contact: { ...contact, channel: "whatsapp", workspace_id: conv.workspace_id, username: null, name: null, tags: [], fields: {} },
-          conversation: { id: conv.id, workspace_id: conv.workspace_id, contact_id: conv.contact_id, status: conv.status },
-        },
-        { mid: sent.messages[0]?.id, text: body, kind: "text", source: "agent" },
-      );
+      const ctx = {
+        channel: "whatsapp" as const,
+        account: waAccount,
+        token: decrypt(waAccount.access_token_enc),
+        contact: { ...contact, channel: "whatsapp" as const, workspace_id: conv.workspace_id, username: null, name: null, tags: [], fields: {} },
+        conversation: { id: conv.id, workspace_id: conv.workspace_id, contact_id: conv.contact_id, status: conv.status },
+      };
+      const mid = await waSendText(ctx, body);
+      await recordOutbound(ctx, { mid, text: body, kind: "text", source: "agent" });
       if (conv.status === "bot") await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof WaApiError ? err.message : "Falha ao enviar mensagem pelo WhatsApp";
+      const msg =
+        err instanceof WaApiError || err instanceof EvolutionApiError
+          ? err.message
+          : "Falha ao enviar mensagem pelo WhatsApp";
       return { ok: false, error: msg };
     }
   }

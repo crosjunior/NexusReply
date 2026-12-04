@@ -19,6 +19,10 @@ export interface WaAccountRow {
   name: string | null;
   access_token_enc: string;
   status: string;
+  /** "cloud" (Meta Cloud API) ou "evolution" (Evolution API / Baileys) */
+  provider?: "cloud" | "evolution" | null;
+  instance_name?: string | null;
+  api_url?: string | null;
 }
 
 export interface ContactRow {
@@ -29,6 +33,8 @@ export interface ContactRow {
   wa_account_id?: string | null;
   igsid?: string | null;
   phone_number?: string | null;
+  /** JID do WhatsApp para resposta (Evolution; pode ser "...@lid") */
+  wa_jid?: string | null;
   username: string | null;
   name: string | null;
   tags: string[];

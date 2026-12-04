@@ -17,12 +17,24 @@ import {
 } from "lucide-react";
 import {
   type EvolutionState,
+  getEvolutionStatus,
   fetchQrCode,
   fetchPairingCode,
   configureWebhook,
   restartInstance,
   disconnectInstance,
 } from "@/app/app/settings/evolution-actions";
+
+function formatBrPhone(raw: string) {
+  const d = raw.replace(/\D/g, "");
+  if (d.length === 13 && d.startsWith("55")) {
+    return `+55 (${d.slice(2, 4)}) ${d.slice(4, 9)}-${d.slice(9)}`;
+  }
+  if (d.length === 12 && d.startsWith("55")) {
+    return `+55 (${d.slice(2, 4)}) ${d.slice(4, 8)}-${d.slice(8)}`;
+  }
+  return d ? `+${d}` : "—";
+}
 
 export function EvolutionWhatsAppCard({
   initialState,
@@ -42,7 +54,24 @@ export function EvolutionWhatsAppCard({
   const [pairingPhone, setPairingPhone] = useState(initialState.phoneNumber || "5534953309898");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairingLoading, setPairingLoading] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Atualiza status automaticamente enquanto algum modal de pareamento estiver aberto
+  useEffect(() => {
+    if (!qrModalOpen && !pairingModalOpen) return;
+    const poll = setInterval(async () => {
+      const next = await getEvolutionStatus();
+      setState(next);
+      if (next.status === "open") {
+        setQrModalOpen(false);
+        setPairingModalOpen(false);
+        setFeedback({ type: "success", message: "WhatsApp conectado com sucesso!" });
+      }
+    }, 3000);
+    return () => clearInterval(poll);
+  }, [qrModalOpen, pairingModalOpen]);
 
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null
@@ -65,20 +94,20 @@ export function EvolutionWhatsAppCard({
 
   async function loadQr() {
     setQrLoading(true);
+    setQrError(null);
     const res = await fetchQrCode();
     setQrLoading(false);
     if (res.ok && res.base64) {
       setQrBase64(res.base64);
       setQrCountdown(25);
     } else {
-      setFeedback({
-        type: "error",
-        message: res.error || "Não foi possível carregar o QR Code da Evolution API.",
-      });
+      setQrBase64(null);
+      setQrError(res.error || "Não foi possível carregar o QR Code da Evolution API.");
     }
   }
 
   function handleOpenQr() {
+    setQrError(null);
     setQrModalOpen(true);
     void loadQr();
   }
@@ -87,15 +116,13 @@ export function EvolutionWhatsAppCard({
     e.preventDefault();
     setPairingLoading(true);
     setPairingCode(null);
+    setPairingError(null);
     const res = await fetchPairingCode(pairingPhone);
     setPairingLoading(false);
     if (res.ok && res.code) {
       setPairingCode(res.code);
     } else {
-      setFeedback({
-        type: "error",
-        message: res.error || "Falha ao solicitar código de pareamento no celular.",
-      });
+      setPairingError(res.error || "Falha ao solicitar código de pareamento no celular.");
     }
   }
 
@@ -220,7 +247,7 @@ export function EvolutionWhatsAppCard({
             Número Configurado
           </span>
           <div className="mt-1 text-sm font-bold text-zinc-900 font-mono">
-            +55 (34) 95330-9898
+            {formatBrPhone(state.phoneNumber)}
           </div>
         </div>
 
@@ -245,7 +272,11 @@ export function EvolutionWhatsAppCard({
         </button>
 
         <button
-          onClick={() => setPairingModalOpen(true)}
+          onClick={() => {
+            setPairingError(null);
+            setPairingCode(null);
+            setPairingModalOpen(true);
+          }}
           className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-zinc-700 shadow-xs hover:bg-zinc-50 transition"
         >
           <Smartphone className="h-4 w-4 text-emerald-600" />
@@ -321,7 +352,7 @@ export function EvolutionWhatsAppCard({
               ) : (
                 <div className="text-center py-10 space-y-3">
                   <AlertTriangle className="h-8 w-8 text-amber-500 mx-auto" />
-                  <p className="text-xs text-zinc-600">Não foi possível carregar a imagem do QR.</p>
+                  <p className="text-xs text-zinc-600">{qrError || "Não foi possível carregar a imagem do QR."}</p>
                   <button onClick={loadQr} className="btn-secondary text-xs">
                     Tentar Novamente
                   </button>
@@ -364,6 +395,26 @@ export function EvolutionWhatsAppCard({
                 ✕
               </button>
             </div>
+
+            {isConnected && (
+              <div className="rounded-xl bg-amber-50 p-3.5 text-xs text-amber-900 border border-amber-200 flex items-center justify-between gap-3">
+                <span>Esta instância já está conectada. Desconecte antes de parear outro aparelho.</span>
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  disabled={isPending}
+                  className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+                >
+                  Desconectar
+                </button>
+              </div>
+            )}
+
+            {pairingError && (
+              <div className="rounded-xl bg-red-50 p-3 text-xs text-red-800 border border-red-200">
+                {pairingError}
+              </div>
+            )}
 
             <form onSubmit={handleGeneratePairingCode} className="space-y-4">
               <div>
@@ -426,3 +477,4 @@ export function EvolutionWhatsAppCard({
     </div>
   );
 }
+

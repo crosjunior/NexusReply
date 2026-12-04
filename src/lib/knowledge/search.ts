@@ -31,13 +31,24 @@ export async function searchKnowledge(
     console.warn("[searchKnowledge] RPC search_knowledge falhou, usando fallback ilike:", err);
   }
 
-  // 2. Fallback resiliente usando ilike no Postgres
+  // 2. Fallback resiliente usando ilike no Postgres (por frase ou por palavras-chave)
+  const words = clean
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter((w) => w.length >= 3)
+    .slice(0, 5);
+
   let q = db
     .from("knowledge_chunks")
     .select("id, document_id, knowledge_base_id, content, metadata")
     .eq("workspace_id", workspaceId)
-    .ilike("content", `%${clean}%`)
     .limit(limit);
+
+  if (words.length > 0) {
+    q = q.or(words.map((w) => `content.ilike.%${w}%`).join(","));
+  } else {
+    q = q.ilike("content", `%${clean}%`);
+  }
 
   if (baseIds && baseIds.length > 0) {
     q = q.in("knowledge_base_id", baseIds);

@@ -24,7 +24,7 @@ export interface AgentRow {
   workspace_id: string;
   name: string;
   role: string | null;
-  avatar_url: string | null;
+  avatar_url?: string | null;
   target_audience: string | null;
   tone_of_voice: string | null;
   primary_objective: string | null;
@@ -36,6 +36,38 @@ export interface AgentRow {
   guardrails: Record<string, unknown>;
   status: "active" | "paused";
   created_at: string;
+}
+
+/** Busca o agente ativo configurado para o canal ("whatsapp" ou "instagram"). */
+export async function findActiveAgentForChannel(
+  workspaceId: string,
+  channel: "whatsapp" | "instagram",
+): Promise<AgentRow | null> {
+  const { data } = await admin()
+    .from("ai_agents")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "active")
+    .order("updated_at", { ascending: false })
+    .limit(20);
+
+  const rows = (data ?? []) as AgentRow[];
+  return (
+    rows.find((a) => Array.isArray(a.channels) && a.channels.includes(channel)) ??
+    rows.find((a) => !Array.isArray(a.channels) || a.channels.length === 0) ??
+    null
+  );
+}
+
+/** Verifica se a mensagem do usuário aciona alguma palavra-chave de transferência para humano. */
+export function matchesHandoffKeyword(agent: AgentRow, text: string): boolean {
+  const raw = agent.guardrails?.handoff_keywords ?? agent.guardrails?.handoffKeywords;
+  if (!Array.isArray(raw) || raw.length === 0) return false;
+  const lower = text.toLowerCase();
+  return raw.some((k) => {
+    const kw = String(k ?? "").trim().toLowerCase();
+    return kw.length > 0 && lower.includes(kw);
+  });
 }
 
 /**
