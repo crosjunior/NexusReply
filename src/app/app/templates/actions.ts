@@ -1,0 +1,149 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireSession } from "@/lib/supabase/server";
+import { admin } from "@/lib/supabase/admin";
+
+export interface MessageTemplateRow {
+  id: string;
+  workspace_id: string;
+  name: string;
+  category: string;
+  channel: "all" | "whatsapp" | "instagram";
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listMessageTemplates(): Promise<{
+  templates: MessageTemplateRow[];
+  migrationPending: boolean;
+}> {
+  const { workspaceId } = await requireSession();
+  const { data, error } = await admin()
+    .from("message_templates")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    return { templates: [], migrationPending: true };
+  }
+  return { templates: (data ?? []) as MessageTemplateRow[], migrationPending: false };
+}
+
+export async function saveMessageTemplateAction(input: {
+  id?: string;
+  name: string;
+  category: string;
+  channel: "all" | "whatsapp" | "instagram";
+  content: string;
+}) {
+  const { workspaceId } = await requireSession();
+  const name = input.name.trim();
+  const content = input.content.trim();
+  if (!name || !content) {
+    return { ok: false, error: "Nome e conteúdo do template são obrigatórios." };
+  }
+
+  const db = admin();
+  const payload = {
+    workspace_id: workspaceId,
+    name,
+    category: input.category.trim() || "Geral",
+    channel: input.channel || "all",
+    content,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (input.id) {
+    const { data, error } = await db
+      .from("message_templates")
+      .update(payload)
+      .eq("id", input.id)
+      .eq("workspace_id", workspaceId)
+      .select("*")
+      .single<MessageTemplateRow>();
+    if (error) return { ok: false, error: error.message };
+    revalidatePath("/app/templates");
+    revalidatePath("/app/contacts");
+    revalidatePath("/app/inbox");
+    return { ok: true, template: data };
+  }
+
+  const { data, error } = await db
+    .from("message_templates")
+    .insert(payload)
+    .select("*")
+    .single<MessageTemplateRow>();
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/app/templates");
+  revalidatePath("/app/contacts");
+  revalidatePath("/app/inbox");
+  return { ok: true, template: data };
+}
+
+export async function deleteMessageTemplateAction(id: string) {
+  const { workspaceId } = await requireSession();
+  const { error } = await admin()
+    .from("message_templates")
+    .delete()
+    .eq("id", id)
+    .eq("workspace_id", workspaceId);
+
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/app/templates");
+  revalidatePath("/app/contacts");
+  revalidatePath("/app/inbox");
+  return { ok: true };
+}
+
+export async function seedStarterTemplatesAction() {
+  const { workspaceId } = await requireSession();
+  const starters = [
+    {
+      workspace_id: workspaceId,
+      name: "Boas-vindas",
+      category: "Boas-vindas",
+      channel: "all",
+      content:
+        "Olá {{primeiro_nome}}! Tudo bem? Obrigado pelo seu contato. Como posso ajudar você hoje?",
+    },
+    {
+      workspace_id: workspaceId,
+      name: "Apresentação Comercial",
+      category: "Comercial",
+      channel: "whatsapp",
+      content:
+        "Oi {{primeiro_nome}}, aqui é da equipe comercial! Vi seu interesse e gostaria de entender melhor o momento da {{empresa}} para te apresentar a melhor opção.",
+    },
+    {
+      workspace_id: workspaceId,
+      name: "Follow-up Rápido",
+      category: "Follow-up",
+      channel: "all",
+      content:
+        "Olá {{primeiro_nome}}, passando para saber se conseguiu avaliar nossa última conversa e se ficou alguma dúvida que eu possa esclarecer.",
+    },
+    {
+      workspace_id: workspaceId,
+      name: "Convite para Reunião",
+      category: "Agendamento",
+      channel: "whatsapp",
+      content:
+        "Oi {{primeiro_nome}}! Podemos agendar uma conversa rápida de 15 minutos esta semana para alinhar os detalhes? Qual melhor dia e horário para você?",
+    },
+  ];
+
+  const { data, error } = await admin()
+    .from("message_templates")
+    .insert(starters)
+    .select("*");
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/app/templates");
+  revalidatePath("/app/contacts");
+  revalidatePath("/app/inbox");
+  return { ok: true, templates: (data ?? []) as MessageTemplateRow[] };
+}

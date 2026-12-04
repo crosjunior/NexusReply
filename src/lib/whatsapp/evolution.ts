@@ -323,3 +323,24 @@ export async function markEvolutionRead(
     cfg,
   );
 }
+
+/** Busca a URL da foto de perfil de um contato do WhatsApp via Evolution API */
+export async function fetchEvolutionProfilePic(
+  instanceName: string,
+  numberOrJid: string,
+  cfg: EvolutionConfig = {},
+): Promise<string | null> {
+  try {
+    const res = await evoFetch<{ profilePictureUrl?: string | null }>(
+      `/chat/fetchProfilePictureUrl/${encodeURIComponent(instanceName)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ number: evolutionRecipient(numberOrJid) }),
+      },
+      cfg,
+    );
+    return res.profilePictureUrl || null;
+  } catch {
+    return null;
+  }
+}

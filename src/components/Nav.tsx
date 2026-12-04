@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Inbox, Users, Workflow, BookOpen, Bot, ShieldCheck, MessageSquare } from "lucide-react";
+import { Home, Inbox, Users, Workflow, BookOpen, Bot, ShieldCheck, MessageSquare, FileText } from "lucide-react";
 
 const baseItems = [
   { href: "/app", label: "Início", icon: Home, exact: true },
@@ -11,6 +11,7 @@ const baseItems = [
   { href: "/app/knowledge", label: "Conhecimento", icon: BookOpen },
   { href: "/app/inbox", label: "Inbox", icon: Inbox },
   { href: "/app/contacts", label: "Contatos", icon: Users },
+  { href: "/app/templates", label: "Templates", icon: FileText },
   { href: "/app/settings", label: "Conexões", icon: MessageSquare },
 ];
 

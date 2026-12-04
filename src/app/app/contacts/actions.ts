@@ -1,0 +1,363 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireSession } from "@/lib/supabase/server";
+import { admin } from "@/lib/supabase/admin";
+import { decrypt } from "@/lib/crypto";
+import { getUserProfile } from "@/lib/instagram/api";
+import { sendWaText } from "@/lib/whatsapp/api";
+import {
+  DEFAULT_INSTANCE_NAME,
+  fetchEvolutionProfilePic,
+  getEvolutionConnectionState,
+  sendEvolutionText,
+} from "@/lib/whatsapp/evolution";
+import type { ContactAddress, ContactSocialLinks, ParsedContactRow } from "@/lib/contacts/constants";
+
+export interface CrmContact {
+  id: string;
+  workspace_id: string;
+  channel?: string | null;
+  username: string | null;
+  name: string | null;
+  email?: string | null;
+  phone_number?: string | null;
+  igsid?: string | null;
+  wa_jid?: string | null;
+  profile_pic: string | null;
+  company?: string | null;
+  birth_date?: string | null;
+  address?: ContactAddress | null;
+  lead_source?: string | null;
+  social_links?: ContactSocialLinks | null;
+  interest?: string | null;
+  responsible?: string | null;
+  notes?: string | null;
+  tags: string[];
+  fields: Record<string, unknown>;
+  last_interaction_at: string | null;
+  created_at: string;
+}
+
+export interface ContactInput {
+  id?: string;
+  name: string;
+  email?: string;
+  phone_number?: string;
+  username?: string;
+  company?: string;
+  birth_date?: string;
+  address?: ContactAddress;
+  lead_source?: string;
+  social_links?: ContactSocialLinks;
+  interest?: string;
+  responsible?: string;
+  notes?: string;
+  profile_pic?: string;
+  tags?: string[];
+}
+
+export interface ActiveWaSender {
+  id: string;
+  label: string;
+  provider: "evolution" | "cloud";
+  instanceName?: string;
+  phoneNumberId: string;
+}
+
+export async function listActiveWaSenders(workspaceId: string): Promise<ActiveWaSender[]> {
+  const { data } = await admin()
+    .from("whatsapp_accounts")
+    .select("id, name, display_phone_number, provider, instance_name, phone_number_id, status")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "active");
+
+  const senders: ActiveWaSender[] = (data ?? [])
+    .filter((r) => !String(r.phone_number_id).startsWith("deleted:"))
+    .map((r) => ({
+      id: r.id,
+      label: `${r.name || r.instance_name || "WhatsApp"} (${r.display_phone_number || (r.provider === "evolution" ? "Evolution" : "Meta Oficial")})`,
+      provider: r.provider === "evolution" ? "evolution" : "cloud",
+      instanceName: r.instance_name || String(r.phone_number_id).replace(/^evo:/, ""),
+      phoneNumberId: r.phone_number_id,
+    }));
+
+  if (senders.length === 0) {
+    const state = await getEvolutionConnectionState(DEFAULT_INSTANCE_NAME);
+    if (state === "open") {
+      senders.push({
+        id: `default:${DEFAULT_INSTANCE_NAME}`,
+        label: `${DEFAULT_INSTANCE_NAME} (Evolution API)`,
+        provider: "evolution",
+        instanceName: DEFAULT_INSTANCE_NAME,
+        phoneNumberId: `evo:${DEFAULT_INSTANCE_NAME}`,
+      });
+    }
+  }
+
+  return senders;
+}
+
+export async function saveContactAction(input: ContactInput) {
+  const { workspaceId } = await requireSession();
+  const db = admin();
+
+  const cleanPhone = input.phone_number?.replace(/\D/g, "") || null;
+  const cleanUser = input.username?.trim().replace(/^@/, "") || null;
+  let profilePic = input.profile_pic?.trim() || null;
+
+  // Tenta recuperar foto do WhatsApp automaticamente se não houver foto ainda
+  if (!profilePic && cleanPhone) {
+    const senders = await listActiveWaSenders(workspaceId);
+    const evo = senders.find((s) => s.provider === "evolution" && s.instanceName);
+    if (evo?.instanceName) {
+      profilePic = await fetchEvolutionProfilePic(evo.instanceName, cleanPhone);
+    }
+  }
+
+  const payload = {
+    workspace_id: workspaceId,
+    name: input.name.trim() || null,
+    email: input.email?.trim() || null,
+    phone_number: cleanPhone,
+    username: cleanUser,
+    company: input.company?.trim() || null,
+    birth_date: input.birth_date?.trim() || null,
+    address: input.address ?? {},
+    lead_source: input.lead_source?.trim() || null,
+    social_links: input.social_links ?? {},
+    interest: input.interest?.trim() || null,
+    responsible: input.responsible?.trim() || null,
+    notes: input.notes?.trim() || null,
+    profile_pic: profilePic,
+    tags: input.tags ?? [],
+    updated_at: new Date().toISOString(),
+  };
+
+  if (input.id) {
+    const { data, error } = await db
+      .from("contacts")
+      .update(payload)
+      .eq("id", input.id)
+      .eq("workspace_id", workspaceId)
+      .select("*")
+      .single<CrmContact>();
+    if (error) return { ok: false, error: error.message };
+    revalidatePath("/app/contacts");
+    revalidatePath("/app/inbox");
+    return { ok: true, contact: data };
+  }
+
+  const { data, error } = await db
+    .from("contacts")
+    .insert({
+      ...payload,
+      channel: cleanPhone ? "whatsapp" : "manual",
+      fields: {},
+    })
+    .select("*")
+    .single<CrmContact>();
+
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/app/contacts");
+  return { ok: true, contact: data };
+}
+
+export async function deleteContactAction(id: string) {
+  const { workspaceId } = await requireSession();
+  const { error } = await admin()
+    .from("contacts")
+    .delete()
+    .eq("id", id)
+    .eq("workspace_id", workspaceId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/app/contacts");
+  revalidatePath("/app/inbox");
+  return { ok: true };
+}
+
+export async function fetchContactAvatarAction(input: {
+  contactId?: string;
+  phoneNumber?: string | null;
+  igsid?: string | null;
+}) {
+  const { workspaceId } = await requireSession();
+  const db = admin();
+  let pic: string | null = null;
+
+  if (input.phoneNumber) {
+    const senders = await listActiveWaSenders(workspaceId);
+    const evo = senders.find((s) => s.provider === "evolution" && s.instanceName);
+    if (evo?.instanceName) {
+      pic = await fetchEvolutionProfilePic(evo.instanceName, input.phoneNumber);
+    }
+  }
+
+  if (!pic && input.igsid) {
+    const { data: igAcc } = await db
+      .from("ig_accounts")
+      .select("access_token_enc")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .limit(1)
+      .maybeSingle();
+    if (igAcc?.access_token_enc) {
+      const prof = await getUserProfile(decrypt(igAcc.access_token_enc), input.igsid);
+      pic = prof?.profile_pic ?? null;
+    }
+  }
+
+  if (!pic) {
+    return {
+      ok: false,
+      error: "Não foi possível recuperar a foto (verifique se há telefone com WhatsApp conectado ou IGSID do Instagram).",
+    };
+  }
+
+  if (input.contactId) {
+    await db
+      .from("contacts")
+      .update({ profile_pic: pic, updated_at: new Date().toISOString() })
+      .eq("id", input.contactId)
+      .eq("workspace_id", workspaceId);
+    revalidatePath("/app/contacts");
+    revalidatePath("/app/inbox");
+  }
+
+  return { ok: true, profilePic: pic };
+}
+
+export async function importContactsAction(rows: ParsedContactRow[]) {
+  const { workspaceId } = await requireSession();
+  if (!rows.length) return { ok: false, error: "Nenhum contato válido encontrado para importar." };
+
+  const cleanRows = rows.slice(0, 500).map((r) => ({
+    workspace_id: workspaceId,
+    channel: r.phone_number ? "whatsapp" : "manual",
+    name: r.name || null,
+    email: r.email || null,
+    phone_number: r.phone_number?.replace(/\D/g, "") || null,
+    username: r.username?.replace(/^@/, "") || null,
+    company: r.company || null,
+    birth_date: r.birth_date || null,
+    address: r.address ?? {},
+    lead_source: r.lead_source || null,
+    social_links: r.social_links ?? {},
+    interest: r.interest || null,
+    responsible: r.responsible || null,
+    notes: r.notes || null,
+    tags: r.tags ?? [],
+    fields: {},
+  }));
+
+  const { data, error } = await admin().from("contacts").insert(cleanRows).select("*");
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/app/contacts");
+  return { ok: true, contacts: (data ?? []) as CrmContact[], count: data?.length ?? 0 };
+}
+
+export async function sendDirectWhatsAppToContactAction(input: {
+  contactId: string;
+  phone: string;
+  message: string;
+  senderId?: string;
+}) {
+  try {
+    const { workspaceId } = await requireSession();
+    const cleanPhone = input.phone.replace(/\D/g, "");
+    const text = input.message.trim();
+    if (cleanPhone.length < 10) return { ok: false, error: "Informe um telefone válido com DDI e DDD." };
+    if (!text) return { ok: false, error: "Digite a mensagem antes de enviar." };
+
+    const db = admin();
+    const senders = await listActiveWaSenders(workspaceId);
+    const chosen = (input.senderId ? senders.find((s) => s.id === input.senderId) : undefined) ?? senders[0];
+    if (!chosen) {
+      return { ok: false, error: "Nenhuma conexão de WhatsApp ativa encontrada. Conecte em Conexões." };
+    }
+
+    let mid: string | undefined;
+    let waAccountId: string | null = chosen.id.startsWith("default:") ? null : chosen.id;
+
+    if (chosen.provider === "evolution") {
+      const sent = await sendEvolutionText(chosen.instanceName!, cleanPhone, text);
+      mid = sent.key?.id;
+    } else {
+      const { data: waAcc } = await db
+        .from("whatsapp_accounts")
+        .select("id, phone_number_id, access_token_enc")
+        .eq("id", chosen.id)
+        .single();
+      if (!waAcc) return { ok: false, error: "Conta WhatsApp Oficial não encontrada." };
+      const sent = await sendWaText(decrypt(waAcc.access_token_enc), waAcc.phone_number_id, cleanPhone, text);
+      mid = sent.messages?.[0]?.id;
+      waAccountId = waAcc.id;
+    }
+
+    // Atualiza telefone no contato se estava vazio e garante conversa no Inbox
+    const { data: contact } = await db
+      .from("contacts")
+      .select("id, phone_number, wa_account_id")
+      .eq("id", input.contactId)
+      .eq("workspace_id", workspaceId)
+      .single();
+
+    if (contact) {
+      const patch: Record<string, unknown> = { last_interaction_at: new Date().toISOString() };
+      if (!contact.phone_number) patch.phone_number = cleanPhone;
+      if (!contact.wa_account_id && waAccountId) patch.wa_account_id = waAccountId;
+      await db.from("contacts").update(patch).eq("id", contact.id);
+
+      const { data: existingConv } = await db
+        .from("conversations")
+        .select("id")
+        .eq("contact_id", contact.id)
+        .maybeSingle();
+
+      let convId = existingConv?.id;
+      if (!convId) {
+        const { data: createdConv } = await db
+          .from("conversations")
+          .insert({
+            workspace_id: workspaceId,
+            contact_id: contact.id,
+            wa_account_id: waAccountId,
+            channel: "whatsapp",
+            status: "human",
+          })
+          .select("id")
+          .single();
+        convId = createdConv?.id;
+      }
+
+      if (convId) {
+        await db.from("messages").insert({
+          workspace_id: workspaceId,
+          conversation_id: convId,
+          direction: "out",
+          source: "agent",
+          mid: mid ?? `wa_out_${Date.now()}`,
+          kind: "text",
+          text,
+        });
+        await db
+          .from("conversations")
+          .update({
+            last_message_at: new Date().toISOString(),
+            last_message_preview: text.slice(0, 120),
+          })
+          .eq("id", convId);
+      }
+    }
+
+    revalidatePath("/app/inbox");
+    revalidatePath("/app/contacts");
+    return { ok: true, message: `Mensagem enviada para +${cleanPhone}!` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao enviar mensagem pelo WhatsApp",
+    };
+  }
+}
