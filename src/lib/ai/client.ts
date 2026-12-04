@@ -1,4 +1,4 @@
-import { AI_PROVIDER_MAP, type AiProviderId } from "./providers";
+import { AI_PROVIDER_MAP, type AiModelOption, type AiProviderId } from "./providers";
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -139,6 +139,105 @@ export async function callLlm(opts: LlmCallOptions): Promise<string> {
   if (opts.provider === "gemini") return await callGemini(opts);
   if (opts.provider === "claude") return await callClaude(opts);
   return await callOpenAiCompat(opts);
+}
+
+/** Lista em tempo real os modelos disponíveis para a API Key informada. */
+export async function listProviderModels(opts: {
+  provider: AiProviderId;
+  apiKey: string;
+  baseUrl?: string | null;
+}): Promise<{ ok: true; models: AiModelOption[] } | { ok: false; error: string }> {
+  const base = cleanBaseUrl(opts.provider, opts.baseUrl);
+  const apiKey = opts.apiKey.trim();
+
+  if (opts.provider === "perplexity") {
+    return { ok: true, models: AI_PROVIDER_MAP.perplexity.models };
+  }
+
+  try {
+    if (opts.provider === "gemini") {
+      const res = await fetch(`${base}/models?pageSize=100`, {
+        headers: { "x-goog-api-key": apiKey },
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      });
+      const raw = await res.text();
+      if (!res.ok) return { ok: false, error: extractApiError(res.status, raw) };
+      const json = JSON.parse(raw);
+      const list = Array.isArray(json?.models) ? json.models : [];
+      const models: AiModelOption[] = list
+        .filter(
+          (m: { name?: string; supportedGenerationMethods?: string[] }) =>
+            typeof m.name === "string" &&
+            Array.isArray(m.supportedGenerationMethods) &&
+            m.supportedGenerationMethods.includes("generateContent") &&
+            !/embedding|imagen|veo|tts|aqa/i.test(m.name),
+        )
+        .map((m: { name: string; displayName?: string }) => {
+          const id = m.name.replace(/^models\//, "");
+          const isLite = /flash-lite/i.test(id);
+          return {
+            id,
+            label: m.displayName || id,
+            badge: isLite ? "Mais barato e eficiente" : undefined,
+          };
+        })
+        .sort((a: AiModelOption, b: AiModelOption) => {
+          // Prioriza flash-lite mais recente primeiro
+          const score = (id: string) =>
+            (/flash-lite/i.test(id) ? 0 : /flash/i.test(id) ? 1 : 2);
+          return score(a.id) - score(b.id) || b.id.localeCompare(a.id);
+        });
+      return { ok: true, models };
+    }
+
+    if (opts.provider === "claude") {
+      const res = await fetch(`${base}/models`, {
+        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      });
+      const raw = await res.text();
+      if (!res.ok) return { ok: false, error: extractApiError(res.status, raw) };
+      const json = JSON.parse(raw);
+      const list = Array.isArray(json?.data) ? json.data : [];
+      const models: AiModelOption[] = list.map((m: { id: string; display_name?: string }) => ({
+        id: m.id,
+        label: m.display_name || m.id,
+        badge: /haiku/i.test(m.id) ? "Mais barato" : undefined,
+      }));
+      return { ok: true, models };
+    }
+
+    // OpenAI / Grok / OpenRouter
+    const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+    if (opts.provider === "openrouter") {
+      headers["HTTP-Referer"] = "https://app.nexusia.work";
+      headers["X-Title"] = "NexusReply";
+    }
+    const res = await fetch(`${base}/models`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    });
+    const raw = await res.text();
+    if (!res.ok) return { ok: false, error: extractApiError(res.status, raw) };
+    const json = JSON.parse(raw);
+    const list = Array.isArray(json?.data) ? json.data : [];
+    const filtered =
+      opts.provider === "openai"
+        ? list.filter((m: { id?: string }) => /^(gpt-|o1|o3|o4|chatgpt-)/i.test(m.id ?? "") && !/audio|realtime|transcribe|tts|image|search/i.test(m.id ?? ""))
+        : list;
+    const models: AiModelOption[] = filtered
+      .slice(0, 60)
+      .map((m: { id: string; name?: string }) => ({
+        id: m.id,
+        label: m.name || m.id,
+      }));
+    return { ok: true, models };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /** Valida chave, endpoint e modelo executando uma chamada mínima real. */

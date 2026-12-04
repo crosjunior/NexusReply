@@ -5,7 +5,7 @@ import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { AI_PROVIDERS, AI_PROVIDER_MAP, isAiProviderId, type AiProviderId } from "@/lib/ai/providers";
-import { testProviderConnection } from "@/lib/ai/client";
+import { listProviderModels, testProviderConnection } from "@/lib/ai/client";
 import { invalidateAiProviderCache } from "@/lib/ai/global-config";
 
 function ensureSuperAdmin(email?: string | null) {
@@ -90,6 +90,38 @@ export async function listAiProviderConfigs(): Promise<{
   });
 
   return { providers, migrationPending: false };
+}
+
+export async function fetchProviderModelsAction(input: {
+  provider: string;
+  apiKey?: string;
+  baseUrl?: string;
+}) {
+  const { user } = await requireSession();
+  ensureSuperAdmin(user.email);
+  if (!isAiProviderId(input.provider)) {
+    return { ok: false as const, error: "Provedor inválido." };
+  }
+
+  let keyToUse = input.apiKey?.trim() || "";
+  if (!keyToUse) {
+    const { data: existing } = await admin()
+      .from("ai_provider_configs")
+      .select("api_key_enc")
+      .eq("provider", input.provider)
+      .maybeSingle();
+    if (existing?.api_key_enc) keyToUse = decrypt(existing.api_key_enc);
+  }
+
+  if (!keyToUse) {
+    return { ok: false as const, error: "Informe a API Key para buscar os modelos disponíveis na sua conta." };
+  }
+
+  return await listProviderModels({
+    provider: input.provider,
+    apiKey: keyToUse,
+    baseUrl: input.baseUrl,
+  });
 }
 
 export async function testAiProviderAction(input: {

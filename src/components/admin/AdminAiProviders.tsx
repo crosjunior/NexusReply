@@ -17,9 +17,10 @@ import {
   Star,
   XCircle,
 } from "lucide-react";
-import { AI_PROVIDERS, AI_PROVIDER_MAP, type AiProviderId } from "@/lib/ai/providers";
+import { AI_PROVIDERS, AI_PROVIDER_MAP, type AiModelOption, type AiProviderId } from "@/lib/ai/providers";
 import {
   type AiProviderState,
+  fetchProviderModelsAction,
   saveAiProviderAction,
   setDefaultAiProviderAction,
   testAiProviderAction,
@@ -48,6 +49,9 @@ export function AdminAiProviders({
   const [isDefault, setIsDefault] = useState(false);
 
   const [testing, setTesting] = useState(false);
+  const [liveModels, setLiveModels] = useState<AiModelOption[] | null>(null);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     latencyMs: number;
@@ -62,6 +66,28 @@ export function AdminAiProviders({
     providers.find((p) => p.isEnabled && p.hasKey) ??
     null;
 
+  async function loadLiveModels(providerId: AiProviderId, keyOverride?: string, baseOverride?: string) {
+    setLoadingModels(true);
+    setModelsError(null);
+    const res = await fetchProviderModelsAction({
+      provider: providerId,
+      apiKey: keyOverride,
+      baseUrl: baseOverride,
+    });
+    setLoadingModels(false);
+    if (!res.ok) {
+      setModelsError(res.error);
+      return;
+    }
+    if (res.models.length === 0) {
+      setModelsError("Nenhum modelo compatível encontrado para esta chave.");
+      return;
+    }
+    setLiveModels(res.models);
+    setCustomModel(false);
+    setModel((curr) => (res.models.some((m) => m.id === curr) ? curr : res.models[0].id));
+  }
+
   function openConfig(p: AiProviderState) {
     const meta = AI_PROVIDER_MAP[p.provider];
     const inRecommended = meta.models.some((m) => m.id === p.model);
@@ -73,8 +99,13 @@ export function AdminAiProviders({
     setBaseUrl(p.baseUrl || meta.defaultBaseUrl);
     setIsEnabled(p.hasKey ? p.isEnabled : true);
     setIsDefault(p.isDefault || (p.provider === "gemini" && !activeDefault));
+    setLiveModels(null);
+    setModelsError(null);
     setTestResult(null);
     setModalError(null);
+    if (p.hasKey) {
+      void loadLiveModels(p.provider, undefined, p.baseUrl || meta.defaultBaseUrl);
+    }
   }
 
   async function handleTestConnection() {
@@ -204,7 +235,7 @@ export function AdminAiProviders({
           </h2>
           <p className="text-xs text-zinc-500">
             Conecte, autentique, valide e disponibilize os modelos de IA para os agentes de atendimento. Padrão recomendado:{" "}
-            <strong className="text-zinc-800">Google Gemini (gemini-2.5-flash-lite)</strong>.
+            <strong className="text-zinc-800">Google Gemini (gemini-3.5-flash-lite)</strong>.
           </p>
         </div>
 
@@ -441,14 +472,27 @@ export function AdminAiProviders({
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-zinc-700">Modelo</label>
-                    <button
-                      type="button"
-                      onClick={() => setCustomModel((v) => !v)}
-                      className="text-[11px] font-medium text-brand-600 hover:underline"
-                    >
-                      {customModel ? "Escolher da lista" : "Informar ID manual"}
-                    </button>
+                    <label className="text-xs font-semibold text-zinc-700">
+                      Modelo {liveModels ? `(${liveModels.length} encontrados na sua conta)` : ""}
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        disabled={loadingModels}
+                        onClick={() => editingId && loadLiveModels(editingId, apiKey || undefined, baseUrl)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${loadingModels ? "animate-spin" : ""}`} />
+                        {loadingModels ? "Buscando..." : "Buscar modelos da conta"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomModel((v) => !v)}
+                        className="text-[11px] font-medium text-brand-600 hover:underline"
+                      >
+                        {customModel ? "Escolher da lista" : "Informar ID manual"}
+                      </button>
+                    </div>
                   </div>
 
                   {customModel ? (
@@ -466,12 +510,16 @@ export function AdminAiProviders({
                       onChange={(e) => setModel(e.target.value)}
                       className="input w-full text-xs"
                     >
-                      {editingMeta.models.map((m) => (
+                      {(liveModels ?? editingMeta.models).map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.label} ({m.id}){m.badge ? ` — ${m.badge}` : ""}
                         </option>
                       ))}
                     </select>
+                  )}
+
+                  {modelsError && (
+                    <p className="mt-1 text-[11px] text-amber-700">{modelsError}</p>
                   )}
                 </div>
 
@@ -527,7 +575,16 @@ export function AdminAiProviders({
                         <code>{testResult.reply}</code>
                       </span>
                     ) : (
-                      <span>✗ {testResult.error}</span>
+                      <div className="space-y-1">
+                        <div>✗ {testResult.error}</div>
+                        {editingId === "gemini" && /403|permission denied/i.test(testResult.error ?? "") && (
+                          <div className="text-[11px] text-red-700">
+                            Dica: no Google AI Studio / Google Cloud, confirme que a API{" "}
+                            <code>Generative Language API</code> está ativada no projeto desta chave e que a chave não tem
+                            restrição bloqueando esse serviço.
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

@@ -41,13 +41,13 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
       "Copie a chave gerada (começa com AIza...) e cole abaixo.",
     ],
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    defaultModel: "gemini-2.5-flash-lite",
+    defaultModel: "gemini-3.5-flash-lite",
     keyPlaceholder: "AIzaSy...",
     models: [
-      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", badge: "Mais barato e eficiente" },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", badge: "Equilibrado" },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", badge: "Mais barato e eficiente" },
+      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", badge: "Equilibrado" },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
       { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", badge: "Alta complexidade" },
-      { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
     ],
   },
   {
