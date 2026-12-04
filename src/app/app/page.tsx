@@ -14,7 +14,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { requireSession } from "@/lib/supabase/server";
-import { getEvolutionStatus } from "./settings/evolution-actions";
+import { listEvolutionConnections } from "./settings/evolution-actions";
 
 export default async function Dashboard() {
   const { supabase, workspaceId } = await requireSession();
@@ -22,7 +22,7 @@ export default async function Dashboard() {
 
   const [
     account,
-    evoStatus,
+    evoConnections,
     contacts,
     newContacts,
     flows,
@@ -37,7 +37,7 @@ export default async function Dashboard() {
       .eq("workspace_id", workspaceId)
       .neq("status", "disconnected")
       .maybeSingle(),
-    getEvolutionStatus(),
+    listEvolutionConnections(),
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
     supabase
       .from("contacts")
@@ -83,11 +83,12 @@ export default async function Dashboard() {
   const igRecent = igMsgs.filter((m) => m.created_at >= since).length;
   const waRecent = waMsgs.filter((m) => m.created_at >= since).length;
 
-  const isWaConnected = evoStatus.status === "open";
+  const primaryEvo = evoConnections.find((c) => c.status === "open") ?? evoConnections[0] ?? null;
+  const isWaConnected = evoConnections.some((c) => c.status === "open");
 
   const steps = [
     { done: !!account.data, label: "Conectar conta do Instagram", href: "/app/settings" },
-    { done: isWaConnected || !!evoStatus.instanceName, label: "Conectar WhatsApp (Evolution API)", href: "/app/settings" },
+    { done: isWaConnected || evoConnections.length > 0, label: "Conectar WhatsApp (Evolution API)", href: "/app/settings" },
     { done: (flows.count ?? 0) > 0, label: "Criar o primeiro fluxo", href: "/app/flows" },
     { done: (published.count ?? 0) > 0, label: "Publicar um fluxo", href: "/app/flows" },
     { done: (contacts.count ?? 0) > 0, label: "Receber o primeiro contato", href: "/app/contacts" },
@@ -186,10 +187,17 @@ export default async function Dashboard() {
               </div>
 
               <div className="font-bold text-zinc-900 text-base truncate">
-                {evoStatus.instanceName}{" "}
-                <span className="font-normal font-mono text-xs text-zinc-500">
-                  (+55 34 95330-9898)
-                </span>
+                {primaryEvo ? primaryEvo.displayName : "Nenhuma instância"}{" "}
+                {primaryEvo?.phoneNumber && (
+                  <span className="font-normal font-mono text-xs text-zinc-500">
+                    (+{primaryEvo.phoneNumber})
+                  </span>
+                )}
+                {evoConnections.length > 1 && (
+                  <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    +{evoConnections.length - 1}
+                  </span>
+                )}
               </div>
 
               <div

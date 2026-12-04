@@ -8,11 +8,12 @@ import { TEMPLATES } from "@/lib/flow-templates";
 import { validateGraph } from "@/lib/engine/validate";
 import type { FlowGraph, StartData } from "@/lib/engine/types";
 import { decrypt, encrypt } from "@/lib/crypto";
-import { sendMessage, IgApiError, getAccountMedia, type IgMediaItem } from "@/lib/instagram/api";
-import { getWaPhoneNumberDetails, WaApiError } from "@/lib/whatsapp/api";
+import { sendMessage, IgApiError, getAccountMedia, getMe, type IgMediaItem } from "@/lib/instagram/api";
+import { getWaPhoneNumberDetails, sendWaText, WaApiError } from "@/lib/whatsapp/api";
 import { EvolutionApiError } from "@/lib/whatsapp/evolution";
 import { waSendText } from "@/lib/runtime/wa-send";
 import { recordOutbound } from "@/lib/runtime/effects";
+import { checkDuplicateWhatsAppPhone } from "@/app/app/settings/evolution-actions";
 
 // ---------------------------------------------------------------------
 // Fluxos
@@ -247,6 +248,71 @@ export async function disconnectAccount(id: string) {
   revalidatePath("/app/settings");
 }
 
+export async function verifyInstagramConnectionAction(accountId: string) {
+  try {
+    const { workspaceId } = await requireSession();
+    const { data: acc } = await admin()
+      .from("ig_accounts")
+      .select("id, username, ig_user_id, access_token_enc")
+      .eq("id", accountId)
+      .eq("workspace_id", workspaceId)
+      .single();
+    if (!acc) return { ok: false, error: "Conta do Instagram não encontrada." };
+
+    const info = await getMe(decrypt(acc.access_token_enc));
+    return {
+      ok: true,
+      message: `API do Instagram autenticada! Conta @${info.username || acc.username} (ID: ${info.user_id || info.id}) respondendo normalmente.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof IgApiError ? err.message : err instanceof Error ? err.message : "Falha ao validar token do Instagram",
+    };
+  }
+}
+
+export async function testInstagramMessageAction(accountId: string, recipientIgsid: string, message: string) {
+  try {
+    const { workspaceId } = await requireSession();
+    const igsid = recipientIgsid.trim();
+    if (!igsid) {
+      return { ok: false, error: "Selecione um contato ou informe o IGSID do destinatário." };
+    }
+    const text = message.trim() || "Teste de mensagem Instagram Direct (NexusReply) ✅";
+
+    const { data: acc } = await admin()
+      .from("ig_accounts")
+      .select("id, ig_user_id, access_token_enc")
+      .eq("id", accountId)
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .single();
+    if (!acc) return { ok: false, error: "Conta do Instagram desconectada ou inativa." };
+
+    const sent = await sendMessage(
+      decrypt(acc.access_token_enc),
+      { id: igsid },
+      { text: text.slice(0, 1000) },
+      { igUserId: acc.ig_user_id },
+    );
+    return {
+      ok: true,
+      message: `Mensagem enviada pelo Instagram Direct com sucesso! (ID: ${sent.message_id})`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof IgApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Falha ao enviar mensagem pelo Instagram",
+    };
+  }
+}
+
 // ---------------------------------------------------------------------
 // Conta WhatsApp (Meta Cloud API)
 // ---------------------------------------------------------------------
@@ -272,10 +338,21 @@ export async function saveWhatsAppAccount(formData: FormData) {
     return { ok: false, error: `Falha na validação com a Meta: ${msg}` };
   }
 
+  if (realDisplayPhone) {
+    const dup = await checkDuplicateWhatsAppPhone(workspaceId, realDisplayPhone, phoneNumberId);
+    if (dup) {
+      return {
+        ok: false,
+        error: `O telefone ${realDisplayPhone} já está conectado em ${dup}. Você pode usar Evolution e Meta API Oficial juntos, desde que sejam números diferentes.`,
+      };
+    }
+  }
+
   const db = admin();
   const { error } = await db.from("whatsapp_accounts").upsert(
     {
       workspace_id: workspaceId,
+      provider: "cloud",
       phone_number_id: phoneNumberId,
       waba_id: wabaId,
       display_phone_number: realDisplayPhone,
@@ -299,6 +376,60 @@ export async function disconnectWhatsAppAccount(id: string) {
   const { data } = await db.from("whatsapp_accounts").select("id").eq("id", id).eq("workspace_id", workspaceId).single();
   if (data) await db.from("whatsapp_accounts").update({ status: "disconnected" }).eq("id", id);
   revalidatePath("/app/settings");
+}
+
+export async function deleteWhatsAppAccount(id: string) {
+  const { workspaceId } = await requireSession();
+  const db = admin();
+  const { data } = await db
+    .from("whatsapp_accounts")
+    .select("id, phone_number_id")
+    .eq("id", id)
+    .eq("workspace_id", workspaceId)
+    .single();
+  if (!data) return { ok: false, error: "Conexão não encontrada." };
+
+  await db
+    .from("whatsapp_accounts")
+    .update({
+      phone_number_id: `deleted:cloud:${data.phone_number_id}:${Date.now()}`,
+      status: "disconnected",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id);
+  revalidatePath("/app/settings");
+  return { ok: true };
+}
+
+export async function testMetaWhatsAppMessageAction(accountId: string, toPhone: string, message: string) {
+  try {
+    const { workspaceId } = await requireSession();
+    const cleanPhone = toPhone.replace(/\D/g, "");
+    if (cleanPhone.length < 10) {
+      return { ok: false, error: "Informe o número de destino com DDI e DDD (ex: 5531999999999)." };
+    }
+    const text = message.trim() || "Teste de conexão WhatsApp Oficial Meta (NexusReply) ✅";
+
+    const { data: acc } = await admin()
+      .from("whatsapp_accounts")
+      .select("id, phone_number_id, access_token_enc, status")
+      .eq("id", accountId)
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .single();
+    if (!acc) return { ok: false, error: "Conta do WhatsApp Oficial não encontrada ou desconectada." };
+
+    const sent = await sendWaText(decrypt(acc.access_token_enc), acc.phone_number_id, cleanPhone, text);
+    return {
+      ok: true,
+      message: `Mensagem enviada pela API Oficial da Meta para +${cleanPhone}${sent.messages?.[0]?.id ? ` (ID: ${sent.messages[0].id})` : ""}!`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof WaApiError ? err.message : err instanceof Error ? err.message : "Falha ao enviar pela Meta Cloud API",
+    };
+  }
 }
 
 export async function signOut() {

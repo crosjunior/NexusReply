@@ -1,10 +1,14 @@
 import { requireSession } from "@/lib/supabase/server";
+import { admin } from "@/lib/supabase/admin";
 import { disconnectAccount } from "../actions";
 import { env } from "@/lib/env";
 import { EvolutionWhatsAppCard } from "@/components/settings/EvolutionWhatsAppCard";
 import { WhatsAppCard } from "@/components/settings/WhatsAppCard";
-import { getEvolutionStatus } from "./evolution-actions";
-import { MessageSquare, Camera } from "lucide-react";
+import { InstagramTestControls, type IgTestContact } from "@/components/settings/InstagramTestButton";
+import { listEvolutionConnections } from "./evolution-actions";
+import { Camera } from "lucide-react";
+
+export const dynamic = "force-dynamic";
 
 export default async function SettingsPage({
   searchParams,
@@ -13,17 +17,34 @@ export default async function SettingsPage({
 }) {
   const { connected, error } = await searchParams;
   const { supabase, workspaceId } = await requireSession();
+  const db = admin();
 
-  const [igRes, evoState] = await Promise.all([
+  const [igRes, evoConnections, cloudWaRes, igContactsRes] = await Promise.all([
     supabase
       .from("ig_accounts")
       .select("id, username, name, profile_picture_url, status, webhook_subscribed, token_expires_at")
       .eq("workspace_id", workspaceId)
       .neq("status", "disconnected"),
-    getEvolutionStatus(),
+    listEvolutionConnections(),
+    db
+      .from("whatsapp_accounts")
+      .select("id, phone_number_id, waba_id, display_phone_number, name, status")
+      .eq("workspace_id", workspaceId)
+      .eq("provider", "cloud")
+      .not("phone_number_id", "like", "deleted:%")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("contacts")
+      .select("id, igsid, username, name, window_expires_at")
+      .eq("workspace_id", workspaceId)
+      .not("igsid", "is", null)
+      .order("last_interaction_at", { ascending: false, nullsFirst: false })
+      .limit(20),
   ]);
 
   const accounts = igRes.data ?? [];
+  const cloudAccounts = cloudWaRes.data ?? [];
+  const igContacts = (igContactsRes.data ?? []).filter((c): c is IgTestContact => Boolean(c.igsid));
   const igWebhookUrl = `${env.appUrl}/api/webhooks/instagram`;
   const waWebhookUrl = `${env.appUrl}/api/webhooks/whatsapp`;
 
@@ -32,17 +53,26 @@ export default async function SettingsPage({
       <div>
         <h1 className="text-2xl font-bold text-zinc-900">Canais de Conexão</h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Gerencie suas conexões de atendimento para WhatsApp (Evolution API) e Instagram Direct.
+          Gerencie suas conexões de atendimento para WhatsApp (Evolution API e API Oficial da Meta) e Instagram Direct.
         </p>
       </div>
 
       {connected && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{connected} ✓</p>}
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
 
-      {/* 1. WhatsApp Evolution API (Principal / Rápido Baileys) */}
-      <EvolutionWhatsAppCard initialState={evoState} />
+      {/* 1. WhatsApp Evolution API (Multi-instâncias / Baileys) */}
+      <EvolutionWhatsAppCard initialConnections={evoConnections} />
 
-      {/* 2. Instagram Direct */}
+      {/* 2. WhatsApp Oficial (Meta Cloud API) */}
+      <div className="pt-4 border-t border-zinc-200">
+        <WhatsAppCard
+          accounts={cloudAccounts}
+          webhookUrl={waWebhookUrl}
+          verifyToken={env.waVerifyToken || env.igVerifyToken}
+        />
+      </div>
+
+      {/* 3. Instagram Direct */}
       <div className="space-y-6 pt-4 border-t border-zinc-200">
         <div>
           <h2 className="text-lg font-semibold text-zinc-900 flex items-center gap-2">
@@ -58,29 +88,35 @@ export default async function SettingsPage({
 
         <div className="card divide-y divide-zinc-100">
           {accounts.map((a) => (
-            <div key={a.id} className="flex items-center gap-3 p-4">
-              {a.profile_picture_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={a.profile_picture_url} alt="" className="h-11 w-11 rounded-full object-cover shadow-xs" />
-              ) : (
-                <div className="h-11 w-11 rounded-full bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold">
-                  {a.username.slice(0, 2).toUpperCase()}
+            <div key={a.id} className="p-4 space-y-3">
+              <div className="flex items-center gap-3">
+                {a.profile_picture_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={a.profile_picture_url} alt="" className="h-11 w-11 rounded-full object-cover shadow-xs" />
+                ) : (
+                  <div className="h-11 w-11 rounded-full bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold">
+                    {a.username.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-sm text-zinc-900">@{a.username}</div>
+                  <div className="text-xs text-zinc-500">
+                    {a.status === "active" ? (
+                      <span className="text-emerald-600 font-medium">● Conectada e ativa</span>
+                    ) : (
+                      <span className="text-red-500 font-medium">● Token expirado — reconecte</span>
+                    )}
+                    {a.token_expires_at && ` · token até ${new Date(a.token_expires_at).toLocaleDateString("pt-BR")}`}
+                  </div>
                 </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-sm text-zinc-900">@{a.username}</div>
-                <div className="text-xs text-zinc-500">
-                  {a.status === "active" ? (
-                    <span className="text-emerald-600 font-medium">● Conectada e ativa</span>
-                  ) : (
-                    <span className="text-red-500 font-medium">● Token expirado — reconecte</span>
-                  )}
-                  {a.token_expires_at && ` · token até ${new Date(a.token_expires_at).toLocaleDateString("pt-BR")}`}
-                </div>
+                <form action={disconnectAccount.bind(null, a.id)}>
+                  <button className="btn-danger text-xs">Desconectar</button>
+                </form>
               </div>
-              <form action={disconnectAccount.bind(null, a.id)}>
-                <button className="btn-danger text-xs">Desconectar</button>
-              </form>
+
+              {a.status === "active" && (
+                <InstagramTestControls accountId={a.id} username={a.username} contacts={igContacts} />
+              )}
             </div>
           ))}
           <div className="p-4">
@@ -102,19 +138,20 @@ export default async function SettingsPage({
           </div>
           <div>
             <div className="label">Verify token</div>
-            <code className="block rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">valor de INSTAGRAM_WEBHOOK_VERIFY_TOKEN</code>
+            <code className="block rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">
+              valor de INSTAGRAM_WEBHOOK_VERIFY_TOKEN
+            </code>
           </div>
           <div>
             <div className="label">Redirect OAuth</div>
-            <code className="block break-all rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">{env.appUrl}/api/instagram/callback</code>
+            <code className="block break-all rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">
+              {env.appUrl}/api/instagram/callback
+            </code>
           </div>
-          <p className="text-xs text-zinc-500">Campos a assinar: comments, messages, messaging_postbacks, messaging_seen, messaging_referral.</p>
+          <p className="text-xs text-zinc-500">
+            Campos a assinar: comments, messages, messaging_postbacks, messaging_seen, messaging_referral.
+          </p>
         </div>
-      </div>
-
-      {/* 3. WhatsApp Oficial (Meta Cloud API com Templates - Avançado) */}
-      <div className="space-y-4 pt-4 border-t border-zinc-200">
-        <WhatsAppCard accounts={[]} webhookUrl={waWebhookUrl} verifyToken={env.waVerifyToken || env.igVerifyToken} />
       </div>
     </div>
   );
