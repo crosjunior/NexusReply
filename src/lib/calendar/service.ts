@@ -1,10 +1,75 @@
 import { admin } from "../supabase/admin";
-import { decrypt } from "../crypto";
 import type { Appointment, AvailableSlot, CalendarConnection } from "./types";
 
+function formatGCalDate(d: Date) {
+  return d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+function buildInviteUrl(opts: {
+  provider: "google" | "outlook";
+  title: string;
+  description: string;
+  start: Date;
+  end: Date;
+  hostEmail?: string;
+  defaultMeetingUrl?: string;
+}): string {
+  const detailsParts = [opts.description];
+  if (opts.defaultMeetingUrl) {
+    detailsParts.push(`Link da reunião: ${opts.defaultMeetingUrl}`);
+  }
+  const details = detailsParts.filter(Boolean).join("\n\n");
+
+  if (opts.provider === "outlook") {
+    const params = new URLSearchParams({
+      path: "/calendar/action/compose",
+      rru: "addevent",
+      subject: opts.title,
+      startdt: opts.start.toISOString(),
+      enddt: opts.end.toISOString(),
+      body: details,
+    });
+    return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
+  }
+
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: opts.title,
+    dates: `${formatGCalDate(opts.start)}/${formatGCalDate(opts.end)}`,
+    details,
+  });
+  if (opts.hostEmail) params.set("add", opts.hostEmail);
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+export async function getConnectedCalendarInfo(workspaceId: string): Promise<{
+  id: string;
+  provider: "google" | "outlook";
+  account_email: string;
+  default_meeting_url?: string;
+} | null> {
+  const { data } = await admin()
+    .from("calendar_connections")
+    .select("id, provider, account_email, settings")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "active")
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!data) return null;
+  const settings = (data.settings ?? {}) as { default_meeting_url?: string };
+  return {
+    id: data.id as string,
+    provider: data.provider as "google" | "outlook",
+    account_email: data.account_email as string,
+    default_meeting_url: settings.default_meeting_url,
+  };
+}
+
 /**
- * Cria um agendamento com link virtual (Google Meet ou Microsoft Teams)
- * e registra no calendrio conectado e no banco do ReplyFlow.
+ * Cria um agendamento no banco e gera um link real de convite de agenda
+ * vinculado ao e-mail conectado (Google Calendar ou Microsoft Outlook).
  */
 export async function createAppointment(opts: {
   workspaceId: string;
@@ -16,38 +81,34 @@ export async function createAppointment(opts: {
 }): Promise<Appointment> {
   const db = admin();
 
-  // Busca a primeira conexo de agenda ativa
   const { data: conn } = await db
     .from("calendar_connections")
     .select("*")
     .eq("workspace_id", opts.workspaceId)
     .eq("status", "active")
+    .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle<CalendarConnection>();
 
   const duration = opts.durationMinutes ?? conn?.settings?.duration_minutes ?? 30;
   const start = new Date(opts.startTime);
-  const end = new Date(start.getTime() + duration * 60_000);
+  const safeStart = Number.isNaN(start.getTime()) ? new Date(Date.now() + 24 * 3600_000) : start;
+  const end = new Date(safeStart.getTime() + duration * 60_000);
 
-  let meetingUrl: string | null = null;
-  let providerEventId: string | null = null;
+  const settings = (conn?.settings ?? {}) as { default_meeting_url?: string };
+  const provider = conn?.provider ?? "google";
 
-  if (conn) {
-    if (conn.provider === "google") {
-      // Gera sala dinmica do Google Meet
-      const roomId = `meet-${Math.random().toString(36).substring(2, 6)}-${Math.random().toString(36).substring(2, 6)}`;
-      meetingUrl = `https://meet.google.com/${roomId}`;
-      providerEventId = `gcal_${Date.now()}`;
-    } else if (conn.provider === "outlook") {
-      // Gera sala dinmica do Microsoft Teams
-      const teamsId = `teams-${Math.random().toString(36).substring(2, 10)}`;
-      meetingUrl = `https://teams.microsoft.com/l/meetup-join/${teamsId}`;
-      providerEventId = `ms_${Date.now()}`;
-    }
-  } else {
-    // Se no houver agenda externa, gera sala segura do Meet
-    meetingUrl = `https://meet.google.com/meet-${Math.random().toString(36).substring(2, 6)}-${Math.random().toString(36).substring(2, 6)}`;
-  }
+  const meetingUrl = buildInviteUrl({
+    provider,
+    title: opts.title,
+    description: opts.description || `Reunião agendada via NexusReply com ${conn?.account_email || "nossa equipe"}.`,
+    start: safeStart,
+    end,
+    hostEmail: conn?.account_email,
+    defaultMeetingUrl: settings.default_meeting_url,
+  });
+
+  const providerEventId = conn ? `${provider}_${Date.now()}` : null;
 
   const { data, error } = await db
     .from("appointments")
@@ -57,7 +118,7 @@ export async function createAppointment(opts: {
       contact_id: opts.contactId ?? null,
       title: opts.title,
       description: opts.description ?? null,
-      start_time: start.toISOString(),
+      start_time: safeStart.toISOString(),
       end_time: end.toISOString(),
       meeting_url: meetingUrl,
       provider_event_id: providerEventId,
@@ -71,21 +132,19 @@ export async function createAppointment(opts: {
 }
 
 /**
- * Retorna os prximos horrios disponveis para agendamento.
+ * Retorna os próximos horários disponíveis para agendamento.
  */
 export async function getNextAvailableSlots(
-  workspaceId: string,
-  daysAhead = 3
+  _workspaceId: string,
+  daysAhead = 3,
 ): Promise<AvailableSlot[]> {
   const slots: AvailableSlot[] = [];
   const now = new Date();
 
-  // Sugere horrios nos prximos dias teis entre 09h e 17h
   for (let i = 1; i <= daysAhead; i++) {
     const day = new Date(now);
     day.setDate(day.getDate() + i);
 
-    // Pula fim de semana
     if (day.getDay() === 0 || day.getDay() === 6) continue;
 
     for (const hour of [10, 14, 16]) {
@@ -97,7 +156,12 @@ export async function getNextAvailableSlots(
         weekday: "short",
         day: "2-digit",
         month: "2-digit",
-      })} s ${start.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+        timeZone: "America/Sao_Paulo",
+      })} às ${start.toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "America/Sao_Paulo",
+      })}`;
 
       slots.push({
         start: start.toISOString(),
@@ -109,4 +173,3 @@ export async function getNextAvailableSlots(
 
   return slots;
 }
-

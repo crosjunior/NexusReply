@@ -1,0 +1,126 @@
+"use client";
+
+import { Calendar, CheckCircle2, Mail, Trash2 } from "lucide-react";
+import { disconnectCalendar, saveCalendarConnection } from "@/app/app/connections/actions";
+
+export interface CalendarConnectionSummary {
+  id: string;
+  provider: "google" | "outlook";
+  account_email: string;
+  status: string;
+  settings?: {
+    duration_minutes?: number;
+    default_meeting_url?: string;
+  } | null;
+}
+
+export function CalendarConnectionsCard({
+  connections,
+}: {
+  connections: CalendarConnectionSummary[];
+}) {
+  return (
+    <div className="space-y-4 pt-4 border-t border-zinc-200">
+      <div>
+        <h2 className="text-lg font-semibold text-zinc-900 flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-600 text-white shadow-xs">
+            <Calendar className="h-4 w-4" />
+          </span>
+          Agenda & E-mail para Convites de Reunião
+        </h2>
+        <p className="mt-1 text-xs text-zinc-500">
+          Conecte o e-mail (Google Calendar ou Outlook) para o agente gerar e enviar links reais de convite quando o cliente agendar uma reunião pelo WhatsApp.
+        </p>
+      </div>
+
+      {connections.length > 0 && (
+        <div className="card divide-y divide-zinc-100">
+          {connections.map((c) => (
+            <div key={c.id} className="p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <Mail className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-zinc-900 truncate">{c.account_email}</span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" />
+                      {c.provider === "google" ? "Google Calendar" : "Outlook"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 truncate">
+                    Duração padrão: {c.settings?.duration_minutes ?? 30} min
+                    {c.settings?.default_meeting_url ? ` • Sala: ${c.settings.default_meeting_url}` : ""}
+                  </p>
+                </div>
+              </div>
+              <form action={disconnectCalendar.bind(null, c.id)}>
+                <button
+                  type="submit"
+                  className="text-zinc-400 hover:text-red-600 p-1.5 transition-colors"
+                  title="Desconectar agenda"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </form>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <form action={saveCalendarConnection} className="card p-5 space-y-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-zinc-700">Provedor</label>
+            <select name="provider" className="input w-full text-sm">
+              <option value="google">Google Calendar (Gmail / Workspace)</option>
+              <option value="outlook">Microsoft Outlook / Teams</option>
+            </select>
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <label className="text-xs font-medium text-zinc-700">E-mail conectado para os convites *</label>
+            <input
+              name="email"
+              type="email"
+              required
+              placeholder="Ex: comercial@suaempresa.com.br"
+              className="input w-full text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-zinc-700">Duração padrão (min)</label>
+            <input
+              name="duration"
+              type="number"
+              defaultValue={30}
+              min={15}
+              max={180}
+              className="input w-full text-sm"
+            />
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <label className="text-xs font-medium text-zinc-700">
+              Link fixo da sala de vídeo (opcional — Meet, Teams ou Zoom)
+            </label>
+            <input
+              name="defaultMeetingUrl"
+              type="url"
+              placeholder="Ex: https://meet.google.com/abc-defg-hij"
+              className="input w-full text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button type="submit" className="btn-primary text-xs">
+            Salvar E-mail / Agenda Conectada
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

@@ -7,7 +7,8 @@ export type DocumentSourceType =
   | "txt"
   | "url"
   | "gdrive"
-  | "onedrive";
+  | "onedrive"
+  | "image";
 
 export interface KnowledgeBase {
   id: string;
@@ -60,5 +61,8 @@ export interface KnowledgeSearchResult {
   content: string;
   metadata: Record<string, unknown>;
   rank: number;
+  doc_updated_at?: string;
+  source_type?: string;
+  file_url?: string | null;
 }
 

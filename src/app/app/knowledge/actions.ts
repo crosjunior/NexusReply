@@ -214,3 +214,188 @@ export async function deleteKnowledgeDocument(docId: string, baseId: string) {
   await db.from("knowledge_documents").delete().eq("id", docId).eq("workspace_id", workspaceId);
   revalidatePath(`/app/knowledge/${baseId}`);
 }
+
+export async function getKnowledgeDocumentContent(docId: string): Promise<{
+  id: string;
+  title: string;
+  source_type: string;
+  file_url: string | null;
+  content: string;
+  updated_at: string;
+} | null> {
+  const { workspaceId } = await requireSession();
+  const db = admin();
+
+  const { data: doc } = await db
+    .from("knowledge_documents")
+    .select("id, title, source_type, file_url, content_json, updated_at")
+    .eq("id", docId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+
+  if (!doc) return null;
+
+  const { data: chunks } = await db
+    .from("knowledge_chunks")
+    .select("content")
+    .eq("document_id", docId)
+    .eq("workspace_id", workspaceId)
+    .order("created_at", { ascending: true });
+
+  const cj = (doc.content_json ?? {}) as { fullText?: string; sections?: Array<{ content?: string }> };
+  const fromJson = cj.fullText || cj.sections?.map((s) => s.content).filter(Boolean).join("\n\n") || "";
+  const fromChunks = (chunks ?? []).map((c) => c.content).join("\n\n");
+
+  return {
+    id: doc.id as string,
+    title: doc.title as string,
+    source_type: doc.source_type as string,
+    file_url: (doc.file_url as string | null) ?? null,
+    content: fromJson || fromChunks,
+    updated_at: doc.updated_at as string,
+  };
+}
+
+export async function updateKnowledgeDocument(input: {
+  docId: string;
+  baseId: string;
+  title: string;
+  content: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { workspaceId } = await requireSession();
+  const title = input.title.trim();
+  const content = input.content.trim();
+  if (!title || !content) return { ok: false, error: "Título e conteúdo são obrigatórios." };
+
+  const db = admin();
+  const { data: existing } = await db
+    .from("knowledge_documents")
+    .select("id, source_type, file_url")
+    .eq("id", input.docId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+
+  if (!existing) return { ok: false, error: "Documento não encontrado." };
+
+  const sourceType = (existing.source_type as DocumentSourceType) || "txt";
+  const parsed = parseAndChunkContent(title, sourceType, content, {
+    url: (existing.file_url as string | null) ?? undefined,
+  });
+
+  const { error: updErr } = await db
+    .from("knowledge_documents")
+    .update({
+      title,
+      file_size: content.length,
+      content_json: parsed.contentJson,
+      chunks_count: parsed.chunks.length,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.docId)
+    .eq("workspace_id", workspaceId);
+
+  if (updErr) return { ok: false, error: updErr.message };
+
+  await db.from("knowledge_chunks").delete().eq("document_id", input.docId).eq("workspace_id", workspaceId);
+
+  if (parsed.chunks.length > 0) {
+    await db.from("knowledge_chunks").insert(
+      parsed.chunks.map((c) => ({
+        workspace_id: workspaceId,
+        knowledge_base_id: input.baseId,
+        document_id: input.docId,
+        content: c.content,
+        metadata: {
+          ...c.metadata,
+          ...(existing.file_url ? { image_url: existing.file_url } : {}),
+        },
+      })),
+    );
+  }
+
+  revalidatePath(`/app/knowledge/${input.baseId}`);
+  revalidatePath("/app/knowledge");
+  return { ok: true };
+}
+
+export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const { workspaceId } = await requireSession();
+  const baseId = String(formData.get("baseId") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const imageUrlInput = String(formData.get("imageUrl") ?? "").trim();
+  const file = formData.get("file") as File | null;
+
+  if (!baseId) return { ok: false, error: "Base inválida." };
+
+  const db = admin();
+  let publicUrl = imageUrlInput;
+  let fileSize = 0;
+  let finalTitle = title;
+
+  if (file && file.size > 0) {
+    if (file.size > 8 * 1024 * 1024) {
+      return { ok: false, error: "Imagem muito grande (máx. 8 MB)." };
+    }
+    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+    const safeExt = ["jpg", "jpeg", "png", "webp", "gif"].includes(ext) ? ext : "jpg";
+    const path = `${workspaceId}/${baseId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+
+    const { error: upErr } = await db.storage
+      .from("knowledge-media")
+      .upload(path, bytes, { contentType: file.type || `image/${safeExt}`, upsert: false });
+
+    if (upErr) {
+      return { ok: false, error: `Falha ao enviar imagem: ${upErr.message}` };
+    }
+
+    const { data: pub } = db.storage.from("knowledge-media").getPublicUrl(path);
+    publicUrl = pub.publicUrl;
+    fileSize = file.size;
+    if (!finalTitle) finalTitle = file.name.replace(/\.[^.]+$/, "");
+  }
+
+  if (!publicUrl) return { ok: false, error: "Selecione uma imagem ou informe uma URL." };
+  if (!finalTitle) finalTitle = "Foto da Base de Conhecimento";
+
+  const fullText = description || `Foto/Imagem: ${finalTitle}`;
+  const parsed = parseAndChunkContent(finalTitle, "image", fullText, { url: publicUrl });
+
+  const { data: doc, error: docErr } = await db
+    .from("knowledge_documents")
+    .insert({
+      workspace_id: workspaceId,
+      knowledge_base_id: baseId,
+      title: finalTitle,
+      source_type: "image",
+      file_url: publicUrl,
+      file_size: fileSize || fullText.length,
+      content_json: parsed.contentJson,
+      chunks_count: parsed.chunks.length,
+      status: "ready",
+    })
+    .select("id")
+    .single();
+
+  if (docErr || !doc) {
+    return { ok: false, error: docErr?.message || "Falha ao salvar foto na base." };
+  }
+
+  await db.from("knowledge_chunks").insert(
+    parsed.chunks.map((c) => ({
+      workspace_id: workspaceId,
+      knowledge_base_id: baseId,
+      document_id: doc.id,
+      content: c.content,
+      metadata: { ...c.metadata, image_url: publicUrl },
+    })),
+  );
+
+  revalidatePath(`/app/knowledge/${baseId}`);
+  revalidatePath("/app/knowledge");
+  return { ok: true };
+}

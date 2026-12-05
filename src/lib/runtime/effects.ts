@@ -240,7 +240,7 @@ export async function loadHistory(conversationId: string) {
     .not("text", "is", null)
     .neq("source", "system")
     .order("created_at", { ascending: false })
-    .limit(12);
+    .limit(24);
   return (data ?? [])
     .reverse()
     .map((m) => ({ role: m.direction === "in" ? ("user" as const) : ("assistant" as const), content: m.text as string }));

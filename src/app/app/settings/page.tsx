@@ -4,6 +4,7 @@ import { disconnectAccount } from "../actions";
 import { env } from "@/lib/env";
 import { EvolutionWhatsAppCard } from "@/components/settings/EvolutionWhatsAppCard";
 import { WhatsAppCard } from "@/components/settings/WhatsAppCard";
+import { CalendarConnectionsCard, type CalendarConnectionSummary } from "@/components/settings/CalendarConnectionsCard";
 import { InstagramTestControls, type IgTestContact } from "@/components/settings/InstagramTestButton";
 import { listEvolutionConnections } from "./evolution-actions";
 import { Camera } from "lucide-react";
@@ -19,7 +20,7 @@ export default async function SettingsPage({
   const { supabase, workspaceId } = await requireSession();
   const db = admin();
 
-  const [igRes, evoConnections, cloudWaRes, igContactsRes] = await Promise.all([
+  const [igRes, evoConnections, cloudWaRes, igContactsRes, calRes] = await Promise.all([
     supabase
       .from("ig_accounts")
       .select("id, username, name, profile_picture_url, status, webhook_subscribed, token_expires_at")
@@ -40,10 +41,17 @@ export default async function SettingsPage({
       .not("igsid", "is", null)
       .order("last_interaction_at", { ascending: false, nullsFirst: false })
       .limit(20),
+    db
+      .from("calendar_connections")
+      .select("id, provider, account_email, status, settings")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .order("updated_at", { ascending: false }),
   ]);
 
   const accounts = igRes.data ?? [];
   const cloudAccounts = cloudWaRes.data ?? [];
+  const calendarConnections = (calRes.data ?? []) as CalendarConnectionSummary[];
   const igContacts = (igContactsRes.data ?? []).filter((c): c is IgTestContact => Boolean(c.igsid));
   const igWebhookUrl = `${env.appUrl}/api/webhooks/instagram`;
   const waWebhookUrl = `${env.appUrl}/api/webhooks/whatsapp`;
@@ -71,6 +79,9 @@ export default async function SettingsPage({
           verifyToken={env.waVerifyToken || env.igVerifyToken}
         />
       </div>
+
+      {/* 3. Agenda & E-mail Conectado */}
+      <CalendarConnectionsCard connections={calendarConnections} />
 
       {/* 3. Instagram Direct */}
       <div className="space-y-6 pt-4 border-t border-zinc-200">

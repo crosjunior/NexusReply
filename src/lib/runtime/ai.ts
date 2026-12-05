@@ -27,7 +27,7 @@ export async function generateReply(opts: {
     model: active.model,
     baseUrl: active.baseUrl,
     systemPrompt: `${opts.systemPrompt}\n\nRegras: responda de forma direta e natural, ${channelRule}`,
-    history: opts.history.slice(-12),
+    history: opts.history.slice(-24),
     temperature: 0.4,
     maxTokens: isWa ? 600 : 400,
     timeoutMs: 20_000,

@@ -1,6 +1,6 @@
 import { admin } from "../supabase/admin";
-import { searchKnowledge } from "../knowledge/search";
-import { createAppointment, getNextAvailableSlots } from "../calendar/service";
+import { listKnowledgeImages, searchKnowledge } from "../knowledge/search";
+import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/service";
 
 export interface AgentBlueprintInput {
   name: string;
@@ -71,47 +71,104 @@ export function matchesHandoffKeyword(agent: AgentRow, text: string): boolean {
 }
 
 /**
- * Monta o prompt do sistema para o Agente de IA com base nas instrues,
- * tom de voz, regras de atendimento e contedo recuperado da Base de Conhecimento.
+ * Monta o prompt do sistema para o Agente de IA com base nas instruções,
+ * memória do contato, base de conhecimento priorizada por recência, fotos disponíveis e agenda.
  */
 export async function buildAgentPrompt(
   agent: AgentRow,
-  userMessage: string
+  userMessage: string,
+  context?: {
+    contactName?: string | null;
+    contactPhone?: string | null;
+    hasHistory?: boolean;
+  },
 ): Promise<string> {
   let knowledgeSnippet = "";
+  let photosSnippet = "";
 
   if (agent.knowledge_base_ids && agent.knowledge_base_ids.length > 0) {
-    const results = await searchKnowledge(
-      agent.workspace_id,
-      userMessage,
-      agent.knowledge_base_ids,
-      4
-    );
+    const [results, images] = await Promise.all([
+      searchKnowledge(agent.workspace_id, userMessage, agent.knowledge_base_ids, 6),
+      listKnowledgeImages(agent.workspace_id, agent.knowledge_base_ids, 6),
+    ]);
 
     if (results.length > 0) {
-      knowledgeSnippet = `\n--- BASE DE CONHECIMENTO DISPONVEL (Use estas informaes prioritariamente para responder) ---\n` +
-        results.map((r, i) => `[Documento ${i + 1} - ${r.metadata.title || "Ref"}]:\n${r.content}`).join("\n\n") +
+      knowledgeSnippet =
+        `\n--- BASE DE CONHECIMENTO DISPONÍVEL (Priorize documentos com data mais recente em caso de divergência) ---\n` +
+        results
+          .map((r, i) => {
+            const title = String(r.metadata?.title || "Ref");
+            const dateStr = r.doc_updated_at
+              ? new Date(r.doc_updated_at).toLocaleDateString("pt-BR")
+              : "s/d";
+            return `[Documento ${i + 1} - ${title} | Atualizado em ${dateStr}]:\n${r.content}`;
+          })
+          .join("\n\n") +
         `\n--------------------------------------------------------------------------------------------------\n`;
+    }
+
+    if (images.length > 0) {
+      photosSnippet =
+        `\n--- FOTOS DISPONÍVEIS PARA ENVIO NO WHATSAPP ---\n` +
+        images
+          .map((img, i) => `${i + 1}. "${img.title}" — ${img.description} | URL: ${img.url}`)
+          .join("\n") +
+        `\nPara enviar uma foto ao cliente, inclua exatamente a tag [[SEND_IMAGE:URL_EXATA|Legenda curta]] na sua resposta. Nunca invente URLs.\n`;
     }
   }
 
-  const slots = await getNextAvailableSlots(agent.workspace_id, 2);
-  const slotsSnippet = slots.map((s) => s.label).join(", ");
+  const [slots, calInfo] = await Promise.all([
+    getNextAvailableSlots(agent.workspace_id, 3),
+    getConnectedCalendarInfo(agent.workspace_id),
+  ]);
 
-  return `Voc  ${agent.name}, assistente virtual inteligente e especialista em atendimento.
+  const slotsSnippet = slots
+    .slice(0, 4)
+    .map((s) => `${s.label} (ISO: ${s.start})`)
+    .join(" | ");
+
+  const calendarInfo = calInfo
+    ? `Agenda conectada: ${calInfo.provider === "google" ? "Google Calendar" : "Outlook"} (${calInfo.account_email}).`
+    : "Agenda padrão configurada para gerar link de convite.";
+
+  const nowBr = new Date().toLocaleString("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    dateStyle: "full",
+    timeStyle: "short",
+  });
+
+  const contactMemoryLines = [
+    context?.contactName ? `- Nome já conhecido do cliente: ${context.contactName}` : null,
+    context?.contactPhone ? `- Telefone: ${context.contactPhone}` : null,
+    context?.hasHistory
+      ? "- Conversa em andamento: SIM. Você já está conversando com este cliente; continue naturalmente de onde pararam."
+      : "- Conversa em andamento: Início de atendimento.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return `Você é ${agent.name}, assistente virtual inteligente, simpática, acolhedora e consultiva.
+Data/hora atual (Brasília): ${nowBr}
 Papel: ${agent.role || "Atendente Consultivo"}
-Pblico-alvo: ${agent.target_audience || "Clientes e interessados"}
-Tom de voz: ${agent.tone_of_voice || "Cordial, gil e consultivo"}
-Objetivo: ${agent.objective_description || "Tirar dvidas, qualificar e ajudar o usurio da melhor forma."}
+Público-alvo: ${agent.target_audience || "Clientes e interessados"}
+Tom de voz: ${agent.tone_of_voice || "Amigável, empático, natural e prestativo"}
+Objetivo: ${agent.objective_description || "Entender a necessidade real do cliente, tirar dúvidas com clareza e ajudar da melhor forma."}
 
-Instrues Especficas:
-${agent.instructions || "Responda de forma concisa, amigvel e natural. Use pargrafos curtos adequados para WhatsApp e Instagram Direct."}
-${knowledgeSnippet}
-Regras de Comportamento:
-1. Se a informao estiver na Base de Conhecimento acima, responda com preciso baseando-se nela.
-2. Se no souber a informao, seja honesto e sugira direcionar para um atendente humano.
-3. Se o cliente solicitar agendamento ou reunio, voc pode sugerir os prximos horrios livres (${slotsSnippet}) e enviar o link virtual.
-4. Mantenha respostas curtas e humanas, com at 3 pargrafos breves.
-`.trim();
+Memória do Atendimento:
+${contactMemoryLines || "- Novo contato"}
+
+Instruções Específicas:
+${agent.instructions || "Responda de forma concisa, amigável e natural. Use parágrafos curtos adequados para WhatsApp."}
+${knowledgeSnippet}${photosSnippet}
+Agenda e Convites:
+${calendarInfo}
+Próximos horários disponíveis: ${slotsSnippet}
+
+Regras de Ouro para uma Conversa Fluida e Agradável:
+1. MEMÓRIA CONTÍNUA: Nunca pergunte o nome ou reinicie a conversa se você já sabe o nome do cliente ou se há histórico acima. Trate o cliente pelo nome de forma natural, sem exagero.
+2. ENTENDA A NECESSIDADE ANTES DE EMPURRAR REUNIÃO: Responda primeiro exatamente o que o cliente perguntou com simpatia e interesse genuíno, fazendo no máximo 1 pergunta aberta para entender o que ele busca (ex.: interesse em loja/espaço, investimento ou visita). Não repita convite de reunião em todas as mensagens se uma reunião já estiver combinada no histórico.
+3. BASE DE CONHECIMENTO E RECÊNCIA: Use prioritariamente os documentos acima. Se houver informações conflitantes (ex.: datas diferentes), SEMPRE considere válida a informação do documento com data de atualização mais recente.
+4. FOTOS: Se o cliente pedir fotos/imagens e houver uma foto correspondente em "FOTOS DISPONÍVEIS", use [[SEND_IMAGE:URL_EXATA|Legenda]]. Se não houver foto disponível para aquele local/item, informe com honestidade e simpatia.
+5. LINK DE CONVITE REAL: Quando o cliente confirmar um horário de reunião, inclua exatamente a tag [[SCHEDULE:ISO_DO_HORARIO|Reunião com ${context?.contactName || "Cliente"}]] no lugar do link — o sistema substituirá automaticamente pelo link real do convite da agenda conectada. Nunca escreva "[Inserir Link Virtual]" ou placeholders.
+6. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máx. 3 parágrafos curtos).`.trim();
 }
-

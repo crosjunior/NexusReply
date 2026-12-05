@@ -10,12 +10,13 @@ import { markWaRead } from "../whatsapp/api";
 import { markEvolutionRead } from "../whatsapp/evolution";
 import type { NormalizedWaEvent } from "../whatsapp/webhook";
 import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
+import { createAppointment } from "../calendar/service";
 import { generateReply } from "./ai";
 import { loadHistory, publicReply, recordOutbound } from "./effects";
 import { contextFor, latestSessionForFlow, latestWaitingSession, loadFlow, runSession } from "./sessions";
 import type { ContactRow, ConversationRow, FlowRow, IgAccountRow, RunContext, WaAccountRow } from "./types";
 import { enqueue } from "./jobs";
-import { isEvolutionAccount, waSendText } from "./wa-send";
+import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
 
 export class LockBusy extends Error {}
 
@@ -474,10 +475,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     if (kw && (await startFlow(ctx, kw, { type: "dm", text: ev.text }))) return "done";
 
-    const def = pickTrigger(triggers, "default_reply", "") ?? pickTrigger(triggers, "wa_default" as any, "");
-    if (def && (await startFlow(ctx, def, { type: "dm", text: ev.text }))) return "done";
-
-    // Nenhum fluxo tratado: responde diretamente com o Agente de IA ativo para WhatsApp
+    // Prioriza o Agente de IA ativo para WhatsApp (evita que default_reply genérico reinicie a conversa)
     const agent = await findActiveAgentForChannel(account.workspace_id, "whatsapp");
     if (agent && ev.text) {
       if (matchesHandoffKeyword(agent, ev.text)) {
@@ -491,11 +489,68 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       }
 
       const history = await loadHistory(conversation.id);
+      const hasHistory = history.length > 1;
       if (history.at(-1)?.content !== ev.text) history.push({ role: "user", content: ev.text });
-      const prompt = await buildAgentPrompt(agent, ev.text);
-      const reply = await generateReply({ systemPrompt: prompt, history, channel: "whatsapp" });
-      const mid = await waSendText(ctx, reply);
-      await recordOutbound(ctx, { mid, text: reply, kind: "text", source: "bot" });
+      const prompt = await buildAgentPrompt(agent, ev.text, {
+        contactName: contact.name,
+        contactPhone: contact.phone_number,
+        hasHistory,
+      });
+      let reply = await generateReply({ systemPrompt: prompt, history, channel: "whatsapp" });
+
+      // 1. Processa agendamentos [[SCHEDULE:ISO|Título]] gerando link real de convite
+      const scheduleMatches = [...reply.matchAll(/\[\[SCHEDULE:([^|\]]+)(?:\|([^\]]*))?\]\]/g)];
+      for (const m of scheduleMatches) {
+        const isoStart = m[1].trim();
+        const title = (m[2] || `Reunião com ${contact.name || "Cliente"}`).trim();
+        try {
+          const appt = await createAppointment({
+            workspaceId: account.workspace_id,
+            contactId: contact.id,
+            title,
+            startTime: isoStart,
+          });
+          reply = reply.replace(m[0], appt.meeting_url || "");
+        } catch (err) {
+          console.error("[processWaEvent] Falha ao criar agendamento:", err);
+          reply = reply.replace(m[0], "");
+        }
+      }
+
+      // 2. Extrai fotos solicitadas [[SEND_IMAGE:URL|Legenda]]
+      const imageMatches = [...reply.matchAll(/\[\[SEND_IMAGE:(https?:\/\/[^|\]]+)(?:\|([^\]]*))?\]\]/g)];
+      for (const m of imageMatches) {
+        reply = reply.replace(m[0], "");
+      }
+      const cleanReply = reply.replace(/\n{3,}/g, "\n\n").trim();
+
+      if (cleanReply) {
+        const mid = await waSendText(ctx, cleanReply);
+        await recordOutbound(ctx, { mid, text: cleanReply, kind: "text", source: "bot" });
+      }
+
+      for (const m of imageMatches) {
+        const imageUrl = m[1].trim();
+        const caption = m[2]?.trim() || undefined;
+        try {
+          const imgMid = await waSendImage(ctx, imageUrl, caption);
+          await recordOutbound(ctx, {
+            mid: imgMid,
+            text: caption || "[foto]",
+            kind: "image",
+            payload: { imageUrl },
+            source: "bot",
+          });
+        } catch (err) {
+          console.error("[processWaEvent] Falha ao enviar imagem da base:", imageUrl, err);
+        }
+      }
+      return "done";
+    }
+
+    const def = pickTrigger(triggers, "default_reply", "") ?? pickTrigger(triggers, "wa_default" as any, "");
+    if (def && (await cooldownOk(contact.id, def)) && (await startFlow(ctx, def, { type: "dm", text: ev.text }))) {
+      return "done";
     }
 
     return "done";

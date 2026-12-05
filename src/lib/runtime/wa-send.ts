@@ -47,6 +47,29 @@ export async function waSendText(ctx: RunContext, text: string): Promise<string 
   return sent.messages?.[0]?.id;
 }
 
+/** Envia uma imagem no WhatsApp (Evolution API ou Cloud API). */
+export async function waSendImage(
+  ctx: RunContext,
+  imageUrl: string,
+  caption?: string,
+): Promise<string | undefined> {
+  const acc = ctx.account as WaAccountRow;
+  if (isEvolutionAccount(acc)) {
+    const { instance, cfg } = evoTarget(acc, ctx.token);
+    const sent = await sendEvolutionImage(instance, evoRecipient(ctx), imageUrl, caption, cfg);
+    return sent.key?.id;
+  }
+  const sent = await sendWaMessage(
+    ctx.token,
+    acc.phone_number_id,
+    ctx.contact.phone_number ?? "",
+    { text: caption, imageUrl },
+    "agent",
+    "image",
+  );
+  return sent.message_id;
+}
+
 /** Envia uma mensagem de fluxo (texto/imagem/botões) no WhatsApp. */
 export async function waSendMessage(
   ctx: RunContext,

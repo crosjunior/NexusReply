@@ -10,34 +10,42 @@ export async function saveCalendarConnection(formData: FormData): Promise<void> 
   const provider = String(formData.get("provider") ?? "google").trim() as "google" | "outlook";
   const email = String(formData.get("email") ?? "").trim();
   const calendarId = String(formData.get("calendarId") ?? "primary").trim() || "primary";
-  const duration = Number(formData.get("duration") ?? 30);
-  const createMeetingLink = formData.get("createMeetingLink") === "on";
+  const duration = Number(formData.get("duration") ?? 30) || 30;
+  const defaultMeetingUrl = String(formData.get("defaultMeetingUrl") ?? "").trim() || undefined;
 
   if (!email) return;
 
   const db = admin();
-  // Cria ou atualiza a conexão de agenda
-  const { error } = await db
+  const { data: existing } = await db
     .from("calendar_connections")
-    .upsert(
-      {
-        workspace_id: workspaceId,
-        provider,
-        account_email: email,
-        calendar_id: calendarId,
-        access_token_enc: encrypt("calendar_dummy_or_oauth_token"),
-        status: "active",
-        settings: {
-          duration_minutes: duration,
-          create_meeting_link: createMeetingLink,
-          business_hours: { start: "09:00", end: "18:00" },
-        },
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "id" }
-    );
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("account_email", email)
+    .maybeSingle();
 
-  if (error) console.error("Erro ao salvar conexão de agenda:", error.message);
+  const payload = {
+    workspace_id: workspaceId,
+    provider,
+    account_email: email,
+    calendar_id: calendarId,
+    access_token_enc: encrypt("calendar_invite_connected"),
+    status: "active",
+    settings: {
+      duration_minutes: duration,
+      create_meeting_link: true,
+      default_meeting_url: defaultMeetingUrl,
+      business_hours: { start: "09:00", end: "18:00" },
+    },
+    updated_at: new Date().toISOString(),
+  };
+
+  if (existing?.id) {
+    await db.from("calendar_connections").update(payload).eq("id", existing.id);
+  } else {
+    await db.from("calendar_connections").insert(payload);
+  }
+
+  revalidatePath("/app/settings");
   revalidatePath("/app/connections");
 }
 
@@ -46,8 +54,9 @@ export async function disconnectCalendar(id: string) {
   const db = admin();
   await db
     .from("calendar_connections")
-    .update({ status: "disconnected" })
+    .update({ status: "disconnected", updated_at: new Date().toISOString() })
     .eq("id", id)
     .eq("workspace_id", workspaceId);
+  revalidatePath("/app/settings");
   revalidatePath("/app/connections");
 }
