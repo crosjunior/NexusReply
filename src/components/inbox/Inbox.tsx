@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { ArrowLeft, Bot, Send, User, CheckCheck, FileText } from "lucide-react";
+import { ArrowLeft, Bot, Send, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { markRead, sendAgentMessage, setConversationStatus } from "@/app/app/actions";
+import { loadInboxCrmContext, quickDealFromInbox, quickTicketFromInbox, type InboxCrmContext } from "@/app/app/inbox/context-actions";
 import { applyTemplateVariables } from "@/lib/contacts/constants";
+import { fmtMoney } from "@/lib/crm/format";
 
 interface Conv {
   id: string;
@@ -99,6 +101,12 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [templates, setTemplates] = useState<QuickTemplate[]>([]);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showContext, setShowContext] = useState(true);
+  const [crmCtx, setCrmCtx] = useState<InboxCrmContext | null>(null);
+  const [quickMode, setQuickMode] = useState<"deal" | "ticket" | null>(null);
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickValue, setQuickValue] = useState("0");
+  const [quickMsg, setQuickMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const end = useRef<HTMLDivElement>(null);
   const activeRef = useRef<string | null>(null);
@@ -181,6 +189,21 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
 
   const active = convs.find((c) => c.id === activeId);
   const isWa = active ? isWaConversation(active) : false;
+
+  const refreshCrmContext = useCallback(async (contactId?: string) => {
+    if (!contactId) {
+      setCrmCtx(null);
+      return;
+    }
+    const res = await loadInboxCrmContext(contactId);
+    if (res.ok && res.data) setCrmCtx(res.data);
+  }, []);
+
+  useEffect(() => {
+    setQuickMode(null);
+    setQuickMsg(null);
+    refreshCrmContext(active?.contacts?.id);
+  }, [active?.contacts?.id, refreshCrmContext]);
   const lastUser = active?.contacts?.last_interaction_at ? new Date(active.contacts.last_interaction_at).getTime() : 0;
   const windowState = isWa
     ? "open"
@@ -218,7 +241,7 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-4rem)] md:h-full">
+    <div className="flex h-[calc(100dvh-7.5rem)] md:h-[calc(100dvh-3.5rem)]">
       {/* Lista */}
       <section className={`w-full flex-col border-r border-zinc-200 bg-white md:flex md:w-84 ${activeId ? "hidden" : "flex"}`}>
         <div className="border-b border-zinc-200 p-3 space-y-2.5">
@@ -347,6 +370,14 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
                   <CheckCheck className="h-4 w-4" />
                 </button>
               )}
+              <button
+                type="button"
+                className={`btn-ghost px-2 ${showContext ? "bg-zinc-100 text-brand-700" : ""}`}
+                title="Contexto CRM"
+                onClick={() => setShowContext((v) => !v)}
+              >
+                <PanelRight className="h-4 w-4" />
+              </button>
             </header>
 
             <div className="flex-1 space-y-2 overflow-y-auto p-4">
@@ -454,6 +485,179 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
           </>
         )}
       </section>
+
+      {active && showContext && active.contacts && (
+        <aside className="hidden w-80 shrink-0 flex-col overflow-y-auto border-l border-zinc-200 bg-white p-4 lg:flex">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+            <div>
+              <div className="text-xs font-bold uppercase text-zinc-400">Visão CRM 360°</div>
+              <div className="truncate text-sm font-bold text-zinc-900">{getContactDisplay(active)}</div>
+            </div>
+            <a
+              href={`/app/contacts/${active.contacts.id}`}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50"
+            >
+              360° <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+
+          <div className="space-y-4 py-3 text-xs">
+            <div className="space-y-1 rounded-xl bg-zinc-50 p-3">
+              <div>
+                <span className="text-zinc-500">Telefone:</span>{" "}
+                <span className="font-medium text-zinc-800">{crmCtx?.contact?.phone_number || active.contacts.phone_number || "—"}</span>
+              </div>
+              <div>
+                <span className="text-zinc-500">E-mail:</span>{" "}
+                <span className="font-medium text-zinc-800">{crmCtx?.contact?.email || active.contacts.email || "—"}</span>
+              </div>
+              <div>
+                <span className="text-zinc-500">Empresa:</span>{" "}
+                <span className="font-medium text-zinc-800">{crmCtx?.contact?.company || active.contacts.company || "—"}</span>
+              </div>
+              <div>
+                <span className="text-zinc-500">Score IA:</span>{" "}
+                <span className="font-bold text-brand-700">{crmCtx?.contact?.score ?? 0}/100</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickMode(quickMode === "deal" ? null : "deal");
+                  setQuickTitle(`Negócio — ${getContactDisplay(active)}`);
+                  setQuickMsg(null);
+                }}
+                className="btn-secondary justify-center text-[11px]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Negócio
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickMode(quickMode === "ticket" ? null : "ticket");
+                  setQuickTitle(`Atendimento — ${getContactDisplay(active)}`);
+                  setQuickMsg(null);
+                }}
+                className="btn-secondary justify-center text-[11px]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Chamado
+              </button>
+            </div>
+
+            {quickMode && (
+              <div className="space-y-2 rounded-xl border border-brand-200 bg-brand-50/40 p-3">
+                <div className="font-bold text-zinc-900">
+                  {quickMode === "deal" ? "Criar Negócio no Funil" : "Abrir Chamado com SLA"}
+                </div>
+                <input
+                  className="input bg-white text-xs"
+                  value={quickTitle}
+                  onChange={(e) => setQuickTitle(e.target.value)}
+                  placeholder={quickMode === "deal" ? "Título do negócio" : "Assunto do chamado"}
+                />
+                {quickMode === "deal" && (
+                  <input
+                    type="number"
+                    className="input bg-white text-xs"
+                    value={quickValue}
+                    onChange={(e) => setQuickValue(e.target.value)}
+                    placeholder="Valor estimado (R$)"
+                  />
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => {
+                      const contactId = active.contacts?.id;
+                      if (!contactId || !quickTitle.trim()) return;
+                      start(async () => {
+                        if (quickMode === "deal") {
+                          if (!crmCtx?.defaultPipelineId) return setQuickMsg("Nenhum funil ativo encontrado.");
+                          const res = await quickDealFromInbox({
+                            title: quickTitle,
+                            value: Number(quickValue) || 0,
+                            pipelineId: crmCtx.defaultPipelineId,
+                            contactId,
+                            conversationId: active.id,
+                          });
+                          if (!res.ok) return setQuickMsg(res.error);
+                          setQuickMsg("Negócio criado!");
+                        } else {
+                          const res = await quickTicketFromInbox({
+                            subject: quickTitle,
+                            contactId,
+                            conversationId: active.id,
+                            channel: isWa ? "whatsapp" : "instagram",
+                          });
+                          if (!res.ok) return setQuickMsg(res.error);
+                          setQuickMsg(`Chamado #${res.data?.number} aberto!`);
+                        }
+                        setQuickMode(null);
+                        refreshCrmContext(contactId);
+                      });
+                    }}
+                    className="btn-primary flex-1 justify-center text-xs"
+                  >
+                    Salvar
+                  </button>
+                  <button type="button" onClick={() => setQuickMode(null)} className="btn-ghost text-xs">
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {quickMsg && <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-700">{quickMsg}</div>}
+
+            <div>
+              <div className="mb-1.5 flex items-center gap-1.5 font-bold text-zinc-700">
+                <Kanban className="h-3.5 w-3.5 text-brand-600" /> Negócios ({crmCtx?.deals.length ?? 0})
+              </div>
+              <div className="space-y-1.5">
+                {(crmCtx?.deals ?? []).map((d) => (
+                  <a
+                    key={d.id}
+                    href={`/app/deals/${d.id}`}
+                    className="block rounded-lg border border-zinc-200 p-2 hover:border-brand-300"
+                  >
+                    <div className="truncate font-semibold text-zinc-800">{d.title}</div>
+                    <div className="text-[11px] text-zinc-500">
+                      {fmtMoney(Number(d.value) || 0)} · {d.status}
+                    </div>
+                  </a>
+                ))}
+                {(crmCtx?.deals.length ?? 0) === 0 && <p className="text-[11px] text-zinc-400">Nenhum negócio vinculado.</p>}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center gap-1.5 font-bold text-zinc-700">
+                <Ticket className="h-3.5 w-3.5 text-brand-600" /> Chamados ({crmCtx?.tickets.length ?? 0})
+              </div>
+              <div className="space-y-1.5">
+                {(crmCtx?.tickets ?? []).map((t) => (
+                  <a
+                    key={t.id}
+                    href={`/app/tickets/${t.id}`}
+                    className="block rounded-lg border border-zinc-200 p-2 hover:border-brand-300"
+                  >
+                    <div className="truncate font-semibold text-zinc-800">
+                      #{t.number} · {t.subject}
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      {t.priority} · {t.status}
+                    </div>
+                  </a>
+                ))}
+                {(crmCtx?.tickets.length ?? 0) === 0 && <p className="text-[11px] text-zinc-400">Nenhum chamado vinculado.</p>}
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

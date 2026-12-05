@@ -12,8 +12,14 @@ import {
   TrendingUp,
   Clock,
   ArrowUpRight,
+  Kanban,
+  Ticket,
+  CalendarCheck,
+  Wand2,
 } from "lucide-react";
 import { requireSession } from "@/lib/supabase/server";
+import { admin } from "@/lib/supabase/admin";
+import { fmtMoney } from "@/lib/crm/format";
 import { listEvolutionConnections } from "./settings/evolution-actions";
 
 export default async function Dashboard() {
@@ -30,6 +36,10 @@ export default async function Dashboard() {
     sessions,
     openConvs,
     messagesRes,
+    dealsRes,
+    ticketsRes,
+    pendingActivitiesRes,
+    companiesCountRes,
   ] = await Promise.all([
     supabase
       .from("ig_accounts")
@@ -64,6 +74,10 @@ export default async function Dashboard() {
       .from("messages")
       .select("id, payload, created_at, kind, direction")
       .eq("workspace_id", workspaceId),
+    admin().from("deals").select("id, value, status").eq("workspace_id", workspaceId).is("deleted_at", null),
+    admin().from("tickets").select("id, status, sla_breached").eq("workspace_id", workspaceId).is("deleted_at", null),
+    admin().from("activities").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("status", "pending"),
+    admin().from("companies").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).is("deleted_at", null),
   ]);
 
   const allMsgs = messagesRes.data ?? [];
@@ -82,6 +96,13 @@ export default async function Dashboard() {
 
   const igRecent = igMsgs.filter((m) => m.created_at >= since).length;
   const waRecent = waMsgs.filter((m) => m.created_at >= since).length;
+
+  const openConvsRes = openConvs;
+  void openConvsRes;
+  const openDeals = (dealsRes.data ?? []).filter((d) => d.status === "open");
+  const openDealsValue = openDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
+  const openTickets = (ticketsRes.data ?? []).filter((t) => !["resolved", "closed", "cancelled"].includes(t.status as string));
+  const slaBreached = openTickets.filter((t) => !!t.sla_breached).length;
 
   const primaryEvo = evoConnections.find((c) => c.status === "open") ?? evoConnections[0] ?? null;
   const isWaConnected = evoConnections.some((c) => c.status === "open");
@@ -346,7 +367,63 @@ export default async function Dashboard() {
         </div>
       </div>
 
-      {/* 3. PRIMEIROS PASSOS */}
+      {/* 3. VISÃO CRM OMNICHANNEL (NEGÓCIOS, CHAMADOS & ATIVIDADES) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
+            CRM, Funis e Suporte Omnichannel
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/app/wizard" className="btn-secondary text-xs">
+              <Wand2 className="h-3.5 w-3.5 text-brand-600" /> Wizard de Implantação (12 etapas)
+            </Link>
+            <Link href="/app/reports" className="btn-secondary text-xs">
+              Ver Relatórios →
+            </Link>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Link href="/app/deals" className="card p-4 transition hover:border-brand-300">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
+              <span>Pipeline Comercial</span>
+              <Kanban className="h-4 w-4 text-brand-600" />
+            </div>
+            <div className="mt-2 text-2xl font-extrabold text-zinc-900">{fmtMoney(openDealsValue)}</div>
+            <div className="mt-1 text-xs text-zinc-500">{openDeals.length} negócio(s) aberto(s)</div>
+          </Link>
+
+          <Link href="/app/tickets" className="card p-4 transition hover:border-brand-300">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
+              <span>Chamados & SLA</span>
+              <Ticket className="h-4 w-4 text-sky-600" />
+            </div>
+            <div className="mt-2 text-2xl font-extrabold text-zinc-900">{openTickets.length}</div>
+            <div className="mt-1 text-xs text-zinc-500">
+              {slaBreached > 0 ? <span className="font-semibold text-red-600">{slaBreached} SLA vencido(s)</span> : "Todos dentro do SLA"}
+            </div>
+          </Link>
+
+          <Link href="/app/crm/activities" className="card p-4 transition hover:border-brand-300">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
+              <span>Atividades Pendentes</span>
+              <CalendarCheck className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="mt-2 text-2xl font-extrabold text-zinc-900">{pendingActivitiesRes.count ?? 0}</div>
+            <div className="mt-1 text-xs text-zinc-500">Tarefas, follow-ups e reuniões</div>
+          </Link>
+
+          <Link href="/app/crm/companies" className="card p-4 transition hover:border-brand-300">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
+              <span>Empresas B2B</span>
+              <Users className="h-4 w-4 text-purple-600" />
+            </div>
+            <div className="mt-2 text-2xl font-extrabold text-zinc-900">{companiesCountRes.count ?? 0}</div>
+            <div className="mt-1 text-xs text-zinc-500">Contas corporativas vinculadas</div>
+          </Link>
+        </div>
+      </div>
+
+      {/* 4. PRIMEIROS PASSOS */}
       <div className="card p-6 space-y-4">
         <h2 className="font-bold text-zinc-900 text-sm">Checklist de Configuração</h2>
         <ul className="space-y-3">

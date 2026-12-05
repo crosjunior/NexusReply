@@ -1,0 +1,148 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Briefcase, History } from "lucide-react";
+import { getCrmContext } from "@/lib/crm/context";
+import { admin } from "@/lib/supabase/admin";
+import { loadMembers, memberName } from "@/lib/crm/members";
+import { PageHeader, Badge } from "@/components/ui/page";
+import { DealEditor } from "@/components/crm/DealEditor";
+import { ActivitiesManager, type ActivityRow } from "@/components/crm/ActivitiesManager";
+import { daysInStage, weightedValue } from "@/lib/crm/pipelines";
+import { fmtDateTime, fmtMoney } from "@/lib/crm/format";
+
+export const dynamic = "force-dynamic";
+
+export default async function DealDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const ctx = await getCrmContext();
+  const db = admin();
+
+  const { data: deal } = await db
+    .from("deals")
+    .select("*, contacts(id, name, username, phone_number, email), companies(id, name, trade_name)")
+    .eq("id", id)
+    .eq("workspace_id", ctx.workspaceId)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!deal) notFound();
+
+  const [stagesRes, historyRes, actsRes, contactsRes, companiesRes, members, pipeRes] = await Promise.all([
+    db.from("pipeline_stages").select("id, name, position, probability, color, is_won, is_lost").eq("pipeline_id", deal.pipeline_id).order("position"),
+    db.from("deal_stage_history").select("id, from_stage_id, to_stage_id, from_value, to_value, reason, changed_by, created_at").eq("deal_id", id).order("created_at", { ascending: false }),
+    db
+      .from("activities")
+      .select("id, type, title, description, due_at, completed_at, priority, result, contact_id, deal_id, ticket_id, owner_user_id, created_at, contacts(name, username, phone_number), deals(title)")
+      .eq("deal_id", id)
+      .order("created_at", { ascending: false }),
+    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(500),
+    db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
+    loadMembers(ctx.workspaceId),
+    db.from("pipelines").select("name").eq("id", deal.pipeline_id).maybeSingle(),
+  ]);
+
+  const stages = stagesRes.data ?? [];
+  const stage = stages.find((s) => s.id === deal.stage_id);
+  const stageName = (sid?: string | null) => stages.find((s) => s.id === sid)?.name ?? "—";
+  const probability = deal.probability ?? stage?.probability ?? 0;
+  const contact = deal.contacts as { id: string; name: string | null; username: string | null; phone_number: string | null; email: string | null } | null;
+  const company = deal.companies as { id: string; name: string; trade_name: string | null } | null;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
+      <PageHeader
+        icon={Briefcase}
+        title={deal.title}
+        description={`${pipeRes.data?.name ?? "Funil"} · ${stage?.name ?? "—"} · ${daysInStage(deal.stage_entered_at)} dia(s) na etapa`}
+        breadcrumb={[{ label: "CRM" }, { label: "Funis", href: `/app/deals?pipeline=${deal.pipeline_id}` }, { label: deal.title }]}
+      />
+
+      {/* Barra de etapas */}
+      <ol className="flex gap-1 overflow-x-auto" aria-label="Etapas do funil">
+        {stages.map((s) => {
+          const reached = stage ? s.position <= stage.position && !s.is_lost : false;
+          const current = s.id === deal.stage_id;
+          return (
+            <li key={s.id} className={`min-w-28 flex-1 rounded-md px-2 py-1.5 text-center text-[11px] font-medium ${current ? "text-white" : reached ? "bg-brand-100 text-brand-800" : "bg-zinc-100 text-zinc-500"}`} style={current ? { backgroundColor: s.color } : undefined}>
+              {s.name}
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <DealEditor
+            deal={{
+              id: deal.id,
+              title: deal.title,
+              pipeline_id: deal.pipeline_id,
+              value: Number(deal.value),
+              recurring_value: Number(deal.recurring_value),
+              probability: deal.probability,
+              contact_id: deal.contact_id,
+              company_id: deal.company_id,
+              owner_user_id: deal.owner_user_id,
+              expected_close_date: deal.expected_close_date,
+              source: deal.source,
+              competitor: deal.competitor,
+              notes: deal.notes,
+            }}
+            status={deal.status}
+            stageId={deal.stage_id}
+            stages={stages.map((s) => ({ id: s.id, name: s.name, is_lost: s.is_lost, position: s.position }))}
+            contacts={(contactsRes.data ?? []).map((c) => ({ id: c.id, label: c.name || (c.username ? `@${c.username}` : c.phone_number) || "Contato" }))}
+            companies={(companiesRes.data ?? []).map((c) => ({ id: c.id, label: c.trade_name || c.name }))}
+            members={members.map((m) => ({ id: m.user_id, label: m.name }))}
+            canEdit={ctx.can("deals", "U")}
+            canDelete={ctx.can("deals", "D")}
+          />
+
+          <section className="space-y-2">
+            <h2 className="text-sm font-semibold text-zinc-900">Atividades do negócio</h2>
+            <ActivitiesManager
+              initial={(actsRes.data ?? []) as unknown as ActivityRow[]}
+              contacts={(contactsRes.data ?? []).map((c) => ({ id: c.id, label: c.name || c.username || c.phone_number || "Contato" }))}
+              deals={[{ id: deal.id, label: deal.title }]}
+              members={members.map((m) => ({ id: m.user_id, label: m.name }))}
+              currentUserId={ctx.userId}
+              defaultDealId={deal.id}
+              defaultContactId={deal.contact_id ?? undefined}
+              compact
+            />
+          </section>
+        </div>
+
+        <aside className="space-y-4">
+          <div className="card space-y-2 p-5 text-sm">
+            <div className="flex justify-between"><span className="text-zinc-500">Valor</span><span className="font-bold text-emerald-700">{fmtMoney(deal.value)}</span></div>
+            <div className="flex justify-between"><span className="text-zinc-500">Probabilidade</span><span>{probability}%</span></div>
+            <div className="flex justify-between"><span className="text-zinc-500">Ponderado</span><span className="font-semibold">{fmtMoney(weightedValue(Number(deal.value), probability))}</span></div>
+            <div className="flex justify-between"><span className="text-zinc-500">Status</span>
+              <Badge className={deal.status === "won" ? "bg-emerald-50 text-emerald-700" : deal.status === "lost" ? "bg-red-50 text-red-700" : "bg-brand-50 text-brand-700"}>{deal.status === "won" ? "Ganho" : deal.status === "lost" ? "Perdido" : "Aberto"}</Badge>
+            </div>
+            {deal.lost_reason && <div className="rounded-md bg-red-50 p-2 text-xs text-red-700">Motivo da perda: {deal.lost_reason}{deal.competitor ? ` · Concorrente: ${deal.competitor}` : ""}</div>}
+            <div className="flex justify-between"><span className="text-zinc-500">Responsável</span><span>{memberName(members, deal.owner_user_id)}</span></div>
+            {contact && <div className="flex justify-between gap-2"><span className="text-zinc-500">Contato</span><Link href={`/app/contacts/${contact.id}`} className="truncate text-brand-700 hover:underline">{contact.name || contact.username || contact.phone_number}</Link></div>}
+            {company && <div className="flex justify-between gap-2"><span className="text-zinc-500">Empresa</span><Link href={`/app/crm/companies/${company.id}`} className="truncate text-brand-700 hover:underline">{company.trade_name || company.name}</Link></div>}
+          </div>
+
+          <div className="card p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-brand-600" /> Histórico</h2>
+            <ol className="space-y-3 border-l border-zinc-200 pl-4">
+              {(historyRes.data ?? []).map((h) => (
+                <li key={h.id} className="relative text-xs">
+                  <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-brand-500" />
+                  <div className="font-medium text-zinc-800">
+                    {h.to_stage_id ? (h.from_stage_id ? `${stageName(h.from_stage_id)} → ${stageName(h.to_stage_id)}` : `Entrou em ${stageName(h.to_stage_id)}`) : `Valor: ${fmtMoney(h.from_value)} → ${fmtMoney(h.to_value)}`}
+                  </div>
+                  {h.reason && <div className="text-zinc-500">{h.reason}</div>}
+                  <div className="text-[10px] text-zinc-400">{fmtDateTime(h.created_at)} · {memberName(members, h.changed_by)}</div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

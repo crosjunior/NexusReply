@@ -17,6 +17,7 @@ import { contextFor, latestSessionForFlow, latestWaitingSession, loadFlow, runSe
 import type { ContactRow, ConversationRow, FlowRow, IgAccountRow, RunContext, WaAccountRow } from "./types";
 import { enqueue } from "./jobs";
 import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
+import { runAutomations } from "../crm/automation-runner";
 
 export class LockBusy extends Error {}
 
@@ -485,6 +486,21 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         await recordOutbound(ctx, { mid, text: handoffMsg, kind: "text", source: "bot" });
         await db.from("conversations").update({ status: "human", unread_count: 1 }).eq("id", conversation.id);
         await recordOutbound(ctx, { kind: "system", text: "Conversa transferida para atendimento humano", source: "system" });
+        try {
+          await runAutomations(account.workspace_id, "conversation_handoff", {
+            entityType: "conversation",
+            entityId: conversation.id,
+            data: {
+              channel: "whatsapp",
+              contact_id: contact.id,
+              contact_name: contact.name,
+              contact_phone: contact.phone_number,
+              message_text: ev.text,
+            },
+          });
+        } catch (err) {
+          console.error("[processWaEvent] Erro em automação pós-handoff:", err);
+        }
         return "done";
       }
 

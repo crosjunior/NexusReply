@@ -1,0 +1,386 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { admin } from "@/lib/supabase/admin";
+import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
+import { wouldRemoveLastAdmin, type AccessProfile } from "@/lib/crm/rbac";
+import { normalizeCnpj } from "@/lib/crm/import";
+
+export async function updateCompanyProfile(input: {
+  name: string;
+  legal_name?: string;
+  trade_name?: string;
+  cnpj?: string;
+  segment?: string;
+  company_size?: string;
+  service_nature?: string;
+  website?: string;
+  phone?: string;
+  contact_email?: string;
+  dpo_name?: string;
+  dpo_email?: string;
+  privacy_policy_url?: string;
+  terms_url?: string;
+  timezone?: string;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "company_profile", "U");
+    const db = admin();
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        name: input.name.trim() || "Minha Empresa",
+        legal_name: input.legal_name?.trim() || null,
+        trade_name: input.trade_name?.trim() || null,
+        cnpj: normalizeCnpj(input.cnpj) ?? (input.cnpj?.trim() || null),
+        segment: input.segment?.trim() || null,
+        company_size: input.company_size?.trim() || null,
+        service_nature: input.service_nature?.trim() || null,
+        website: input.website?.trim() || null,
+        phone: input.phone?.trim() || null,
+        contact_email: input.contact_email?.trim() || null,
+        dpo_name: input.dpo_name?.trim() || null,
+        dpo_email: input.dpo_email?.trim() || null,
+        privacy_policy_url: input.privacy_policy_url?.trim() || null,
+        terms_url: input.terms_url?.trim() || null,
+        timezone: input.timezone?.trim() || "America/Sao_Paulo",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_profile",
+      entityId: ctx.workspaceId,
+      summary: `Dados institucionais atualizados (${input.trade_name || input.name})`,
+    });
+    revalidatePath("/app/company");
+    revalidatePath("/app/wizard");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateCompanyBrand(brand: {
+  primary_color: string;
+  logo_url?: string;
+  portal_title?: string;
+  portal_greeting?: string;
+  support_email?: string;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "brand", "U");
+    const db = admin();
+    const { error } = await db
+      .from("workspaces")
+      .update({ brand, updated_at: new Date().toISOString() })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_brand",
+      entityId: ctx.workspaceId,
+      summary: "Identidade visual e portal white-label atualizados",
+    });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateBusinessHours(bh: {
+  days: number[];
+  start: string;
+  end: string;
+  holidays: string[];
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "sla", "U");
+    const db = admin();
+    const { data: ws } = await db.from("workspaces").select("settings").eq("id", ctx.workspaceId).maybeSingle();
+    const current = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        settings: { ...current, business_hours: bh },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "business_hours",
+      entityId: ctx.workspaceId,
+      summary: `Expediente atualizado (${bh.start}–${bh.end}, ${bh.holidays.length} feriado(s))`,
+    });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveTeam(input: { id?: string; name: string; kind: string; description?: string; capacity: number }): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "teams", input.id ? "U" : "C");
+    const db = admin();
+    const payload = {
+      name: input.name.trim(),
+      kind: input.kind || "atendimento",
+      description: input.description?.trim() || null,
+      capacity: Math.max(1, Number(input.capacity) || 5),
+      updated_at: new Date().toISOString(),
+    };
+    if (!payload.name) return { ok: false, error: "Informe o nome da equipe." };
+    if (input.id) {
+      await db.from("teams").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+    } else {
+      await db.from("teams").insert({ ...payload, workspace_id: ctx.workspaceId });
+    }
+    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: input.id ? "update" : "create", entity: "team", summary: `Equipe "${payload.name}" salva` });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function deleteTeam(id: string): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "teams", "D");
+    await admin().from("teams").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveQueue(input: { id?: string; name: string; description?: string; channels: string[]; is_default?: boolean }): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "tickets", input.id ? "U" : "C");
+    const db = admin();
+    const payload = {
+      name: input.name.trim(),
+      description: input.description?.trim() || null,
+      channels: input.channels.length ? input.channels : ["whatsapp", "instagram", "portal", "manual"],
+      is_default: !!input.is_default,
+    };
+    if (!payload.name) return { ok: false, error: "Informe o nome da fila." };
+    if (input.id) {
+      await db.from("queues").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+    } else {
+      await db.from("queues").insert({ ...payload, workspace_id: ctx.workspaceId });
+    }
+    revalidatePath("/app/company");
+    revalidatePath("/app/tickets");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveSlaPolicy(input: {
+  id?: string;
+  name: string;
+  priority: "P1" | "P2" | "P3" | "P4";
+  first_response_minutes: number;
+  resolution_minutes: number;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "sla", input.id ? "U" : "C");
+    const db = admin();
+    const firstMin = Math.max(5, Number(input.first_response_minutes) || 60);
+    const payload = {
+      name: input.name.trim(),
+      priority: input.priority,
+      first_response_minutes: firstMin,
+      update_minutes: firstMin * 2,
+      resolution_minutes: Math.max(15, Number(input.resolution_minutes) || 480),
+      updated_at: new Date().toISOString(),
+    };
+    if (!payload.name) return { ok: false, error: "Informe o nome da política de SLA." };
+    if (input.id) {
+      await db.from("sla_policies").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+    } else {
+      await db.from("sla_policies").insert({ ...payload, workspace_id: ctx.workspaceId });
+    }
+    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "update", entity: "sla_policy", summary: `Política SLA "${payload.name}" (${payload.priority}) salva` });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateMemberAccess(input: {
+  targetUserId: string;
+  access_profile: AccessProfile;
+  status: string;
+  team_id: string | null;
+  display_name?: string;
+  job_title?: string;
+  capacity?: number;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "users", "U");
+    const db = admin();
+    const { data: members } = await db
+      .from("workspace_members")
+      .select("user_id, access_profile, status, role")
+      .eq("workspace_id", ctx.workspaceId);
+
+    if (
+      wouldRemoveLastAdmin(
+        (members ?? []) as { user_id: string; access_profile: string; status: string; role?: string }[],
+        input.targetUserId,
+        { access_profile: input.access_profile, status: input.status },
+      )
+    ) {
+      return { ok: false, error: "Não é possível rebaixar ou suspender o último Administrador ativo da empresa." };
+    }
+
+    const { error } = await db
+      .from("workspace_members")
+      .update({
+        access_profile: input.access_profile,
+        status: input.status,
+        team_id: input.team_id || null,
+        display_name: input.display_name?.trim() || null,
+        job_title: input.job_title?.trim() || null,
+        capacity: Math.max(1, Number(input.capacity) || 5),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("user_id", input.targetUserId);
+    if (error) throw error;
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_member",
+      entityId: input.targetUserId,
+      summary: `Acesso atualizado para perfil "${input.access_profile}" (${input.status})`,
+      severity: "warning",
+    });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveCustomField(input: {
+  object: "contact" | "company" | "deal" | "ticket" | "product";
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  sensitive: boolean;
+  options: string[];
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "custom_fields", "C");
+    const cleanKey = input.key
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_");
+    if (!cleanKey || !input.label.trim()) return { ok: false, error: "Chave e rótulo são obrigatórios." };
+    const { error } = await admin().from("custom_field_definitions").insert({
+      workspace_id: ctx.workspaceId,
+      object: input.object,
+      key: cleanKey,
+      label: input.label.trim(),
+      field_type: input.field_type || "text",
+      required: !!input.required,
+      sensitive: !!input.sensitive,
+      options: input.options,
+    });
+    if (error) throw error;
+    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "custom_field", summary: `Campo customizado ${input.object}.${cleanKey} criado` });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function deleteCustomField(id: string): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "custom_fields", "D");
+    await admin().from("custom_field_definitions").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function createPrivacyRequest(input: {
+  requester_name: string;
+  requester_email?: string;
+  type: "access" | "correction" | "deletion" | "portability" | "anonymization" | "revoke_consent" | "information";
+  notes?: string;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "privacy", "C");
+    if (!input.requester_name.trim()) return { ok: false, error: "Informe o nome do titular." };
+    const due = new Date(Date.now() + 15 * 86_400_000).toISOString();
+    const { error } = await admin().from("privacy_requests").insert({
+      workspace_id: ctx.workspaceId,
+      requester_name: input.requester_name.trim(),
+      requester_email: input.requester_email?.trim() || null,
+      type: input.type,
+      status: "open",
+      due_at: due,
+      notes: input.notes?.trim() || null,
+    });
+    if (error) throw error;
+    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "privacy_request", summary: `Solicitação LGPD (${input.type}) de ${input.requester_name}`, severity: "warning" });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updatePrivacyStatus(id: string, status: "open" | "in_progress" | "done" | "rejected"): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "privacy", "U");
+    await admin()
+      .from("privacy_requests")
+      .update({
+        status,
+        resolved_at: status === "done" || status === "rejected" ? new Date().toISOString() : null,
+      })
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId);
+    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "update", entity: "privacy_request", entityId: id, summary: `Status LGPD alterado para ${status}` });
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}

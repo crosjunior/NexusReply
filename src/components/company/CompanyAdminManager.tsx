@@ -1,0 +1,982 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState, useTransition } from "react";
+import {
+  Building,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Globe,
+  Lock,
+  Palette,
+  Plus,
+  Save,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Users,
+} from "lucide-react";
+import {
+  createPrivacyRequest,
+  deleteCustomField,
+  deleteTeam,
+  saveCustomField,
+  saveQueue,
+  saveSlaPolicy,
+  saveTeam,
+  updateBusinessHours,
+  updateCompanyBrand,
+  updateCompanyProfile,
+  updateMemberAccess,
+  updatePrivacyStatus,
+} from "@/app/app/company/actions";
+import {
+  ACTIONS,
+  PROFILES,
+  RESOURCE_LABELS,
+  explain,
+  type AccessProfile,
+  type Action,
+  type Resource,
+} from "@/lib/crm/rbac";
+import { fmtDateTime } from "@/lib/crm/format";
+import { Badge, EmptyState, StatCard } from "@/components/ui/page";
+import { Feedback, Field } from "@/components/ui/Modal";
+
+export interface CompanyWorkspace {
+  id: string;
+  name: string;
+  legal_name: string | null;
+  trade_name: string | null;
+  cnpj: string | null;
+  segment: string | null;
+  company_size: string | null;
+  service_nature: string | null;
+  website: string | null;
+  phone: string | null;
+  contact_email: string | null;
+  dpo_name: string | null;
+  dpo_email: string | null;
+  privacy_policy_url: string | null;
+  terms_url: string | null;
+  timezone: string;
+  brand: {
+    primary_color?: string;
+    logo_url?: string;
+    portal_title?: string;
+    portal_greeting?: string;
+    support_email?: string;
+  } | null;
+  settings: {
+    business_hours?: {
+      days?: number[];
+      start?: string;
+      end?: string;
+      holidays?: string[];
+    };
+  } | null;
+}
+
+export interface TeamRow {
+  id: string;
+  name: string;
+  kind: string;
+  description: string | null;
+  capacity: number;
+}
+
+export interface QueueRow {
+  id: string;
+  name: string;
+  description: string | null;
+  channels: string[];
+  is_default: boolean;
+}
+
+export interface MemberRow {
+  user_id: string;
+  email: string | null;
+  display_name: string | null;
+  job_title: string | null;
+  access_profile: string;
+  status: string;
+  team_id: string | null;
+  capacity: number;
+}
+
+export interface SlaRow {
+  id: string;
+  name: string;
+  priority: "P1" | "P2" | "P3" | "P4";
+  first_response_minutes: number;
+  resolution_minutes: number;
+}
+
+export interface CustomFieldRow {
+  id: string;
+  object: string;
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  sensitive: boolean;
+  options: string[];
+}
+
+export interface PrivacyRow {
+  id: string;
+  requester_name: string;
+  requester_email: string | null;
+  type: string;
+  status: string;
+  due_at: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface AuditRow {
+  id: string;
+  actor_email: string | null;
+  action: string;
+  entity: string;
+  summary: string | null;
+  severity: string;
+  created_at: string;
+}
+
+type AdminTab = "overview" | "profile" | "brand" | "teams" | "rbac" | "sla" | "fields" | "governance";
+
+const WEEK_DAYS = [
+  { n: 1, label: "Seg" },
+  { n: 2, label: "Ter" },
+  { n: 3, label: "Qua" },
+  { n: 4, label: "Qui" },
+  { n: 5, label: "Sex" },
+  { n: 6, label: "Sáb" },
+  { n: 0, label: "Dom" },
+];
+
+export function CompanyAdminManager({
+  workspace,
+  teams,
+  queues,
+  members,
+  slas,
+  customFields,
+  privacyRequests,
+  auditLogs,
+  canManageCompany,
+  canManageUsers,
+}: {
+  workspace: CompanyWorkspace;
+  teams: TeamRow[];
+  queues: QueueRow[];
+  members: MemberRow[];
+  slas: SlaRow[];
+  customFields: CustomFieldRow[];
+  privacyRequests: PrivacyRow[];
+  auditLogs: AuditRow[];
+  canManageCompany: boolean;
+  canManageUsers: boolean;
+}) {
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const [pending, start] = useTransition();
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Cadastro institucional
+  const [prof, setProf] = useState({
+    name: workspace.name || "",
+    legal_name: workspace.legal_name || "",
+    trade_name: workspace.trade_name || "",
+    cnpj: workspace.cnpj || "",
+    segment: workspace.segment || "",
+    company_size: workspace.company_size || "",
+    service_nature: workspace.service_nature || "Misto (Comercial + Suporte)",
+    website: workspace.website || "",
+    phone: workspace.phone || "",
+    contact_email: workspace.contact_email || "",
+    dpo_name: workspace.dpo_name || "",
+    dpo_email: workspace.dpo_email || "",
+    privacy_policy_url: workspace.privacy_policy_url || "",
+    terms_url: workspace.terms_url || "",
+    timezone: workspace.timezone || "America/Sao_Paulo",
+  });
+
+  // Marca / White-label
+  const [brand, setBrand] = useState({
+    primary_color: workspace.brand?.primary_color || "#7c3aed",
+    logo_url: workspace.brand?.logo_url || "",
+    portal_title: workspace.brand?.portal_title || `Central de Atendimento — ${workspace.trade_name || workspace.name}`,
+    portal_greeting: workspace.brand?.portal_greeting || "Abra um chamado ou acompanhe o andamento pelo código de protocolo.",
+    support_email: workspace.brand?.support_email || workspace.contact_email || "",
+  });
+
+  // Equipes & Filas
+  const [teamForm, setTeamForm] = useState({ name: "", kind: "comercial", description: "", capacity: 5 });
+  const [queueForm, setQueueForm] = useState({ name: "", description: "" });
+
+  // Horário comercial
+  const bh = workspace.settings?.business_hours;
+  const [days, setDays] = useState<number[]>(bh?.days?.length ? bh.days : [1, 2, 3, 4, 5]);
+  const [bhStart, setBhStart] = useState(bh?.start || "09:00");
+  const [bhEnd, setBhEnd] = useState(bh?.end || "18:00");
+  const [holidaysRaw, setHolidaysRaw] = useState((bh?.holidays ?? []).join("\n"));
+
+  // Simulador RBAC
+  const [simProfile, setSimProfile] = useState<AccessProfile>("gestor");
+  const [simResource, setSimResource] = useState<Resource>("deals");
+  const [simAction, setSimAction] = useState<Action>("U");
+  const simResult = useMemo(() => explain(simProfile, simResource, simAction), [simProfile, simResource, simAction]);
+
+  // Campo customizado
+  const [cfForm, setCfForm] = useState({
+    object: "contact" as "contact" | "company" | "deal" | "ticket" | "product",
+    key: "",
+    label: "",
+    field_type: "text",
+    required: false,
+    sensitive: false,
+    optionsRaw: "",
+  });
+
+  // LGPD
+  const [lgpdForm, setLgpdForm] = useState({
+    requester_name: "",
+    requester_email: "",
+    type: "access" as "access" | "correction" | "deletion" | "portability" | "anonymization" | "revoke_consent" | "information",
+    notes: "",
+  });
+
+  const [auditSearch, setAuditSearch] = useState("");
+  const filteredAudit = auditLogs.filter((a) => {
+    if (!auditSearch.trim()) return true;
+    const q = auditSearch.toLowerCase();
+    return [a.actor_email, a.action, a.entity, a.summary].some((v) => (v ?? "").toLowerCase().includes(q));
+  });
+
+  function run(fn: () => Promise<{ ok: boolean; error?: string }>, okText: string) {
+    setFeedback(null);
+    start(async () => {
+      const res = await fn();
+      if (!res.ok) return setFeedback({ ok: false, text: res.error ?? "Erro ao salvar." });
+      setFeedback({ ok: true, text: okText });
+    });
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-4">
+        <StatCard icon={Building} label="Empresa" value={workspace.trade_name || workspace.name} hint={workspace.cnpj || "CNPJ não informado"} tone="brand" />
+        <StatCard icon={Users} label="Membros e equipes" value={`${members.length} usuários`} hint={`${teams.length} equipes · ${queues.length} filas`} tone="sky" />
+        <StatCard icon={Clock} label="Políticas de SLA" value={slas.length} hint={`Expediente ${bhStart}–${bhEnd}`} tone="emerald" />
+        <StatCard
+          icon={ShieldCheck}
+          label="Solicitações LGPD"
+          value={privacyRequests.filter((p) => p.status === "open").length}
+          hint={`${auditLogs.length} eventos recentes de auditoria`}
+          tone="amber"
+        />
+      </div>
+
+      <Feedback message={feedback} onClose={() => setFeedback(null)} />
+
+      <div className="flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-white p-1">
+        {[
+          { id: "overview" as const, label: "Visão Geral", icon: Building },
+          { id: "profile" as const, label: "Dados & LGPD DPO", icon: Globe },
+          { id: "brand" as const, label: "Marca & Portal", icon: Palette },
+          { id: "teams" as const, label: "Equipes & Filas", icon: Users },
+          { id: "rbac" as const, label: "Pessoas & RBAC", icon: Lock },
+          { id: "sla" as const, label: "Expediente & SLA", icon: Clock },
+          { id: "fields" as const, label: "Campos Customizados", icon: Sliders },
+          { id: "governance" as const, label: "LGPD & Auditoria", icon: ShieldCheck },
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                tab === t.id ? "bg-brand-600 text-white" : "text-zinc-600 hover:bg-zinc-100"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "overview" && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="card space-y-4 p-5">
+            <h2 className="text-base font-bold text-zinc-900">Portal Público de Chamados (White-Label)</h2>
+            <p className="text-xs text-zinc-500">
+              Compartilhe este link com seus clientes para que eles abram chamados diretamente na fila e acompanhem o protocolo e SLA em tempo real.
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <code className="truncate text-xs text-zinc-700">/portal/{workspace.id}</code>
+              <Link href={`/portal/${workspace.id}`} target="_blank" className="btn-secondary text-xs">
+                <ExternalLink className="h-3.5 w-3.5" /> Abrir Portal
+              </Link>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-2">
+              <Link href="/app/wizard" className="btn-primary text-xs">
+                Abrir Wizard de Implantação (12 passos)
+              </Link>
+              <Link href="/app/deals/pipelines" className="btn-secondary text-xs">
+                Configurar Funis Comerciais
+              </Link>
+            </div>
+          </div>
+
+          <div className="card space-y-3 p-5">
+            <h2 className="text-base font-bold text-zinc-900">Checklist de Governança da Empresa</h2>
+            <ul className="space-y-2 text-xs">
+              {[
+                { ok: !!workspace.cnpj, text: "CNPJ e Razão Social cadastrados" },
+                { ok: !!workspace.dpo_email, text: "Encarregado de Dados (DPO) e política de privacidade informados" },
+                { ok: teams.length > 0 && queues.length > 0, text: "Equipes e filas de atendimento configuradas" },
+                { ok: slas.length > 0, text: "Políticas de SLA e horário comercial definidos" },
+              ].map((item, i) => (
+                <li key={i} className="flex items-center gap-2">
+                  <CheckCircle2 className={`h-4 w-4 ${item.ok ? "text-emerald-600" : "text-zinc-300"}`} />
+                  <span className={item.ok ? "text-zinc-800" : "text-zinc-500"}>{item.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {tab === "profile" && (
+        <div className="card space-y-4 p-5">
+          <h2 className="text-base font-bold text-zinc-900">Cadastro Institucional e Encarregado (DPO / LGPD)</h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Nome da conta no Nexus" required>
+              <input className="input text-sm" value={prof.name} onChange={(e) => setProf({ ...prof, name: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Razão Social">
+              <input className="input text-sm" value={prof.legal_name} onChange={(e) => setProf({ ...prof, legal_name: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Nome Fantasia">
+              <input className="input text-sm" value={prof.trade_name} onChange={(e) => setProf({ ...prof, trade_name: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="CNPJ">
+              <input className="input text-sm" value={prof.cnpj} onChange={(e) => setProf({ ...prof, cnpj: e.target.value })} disabled={!canManageCompany} placeholder="00.000.000/0001-00" />
+            </Field>
+            <Field label="Segmento">
+              <input className="input text-sm" value={prof.segment} onChange={(e) => setProf({ ...prof, segment: e.target.value })} disabled={!canManageCompany} placeholder="Ex.: Imobiliário, Saúde, SaaS" />
+            </Field>
+            <Field label="Porte">
+              <select className="input text-sm" value={prof.company_size} onChange={(e) => setProf({ ...prof, company_size: e.target.value })} disabled={!canManageCompany}>
+                <option value="">Selecionar</option>
+                <option value="MEI">MEI</option>
+                <option value="Pequena">Pequena</option>
+                <option value="Média">Média</option>
+                <option value="Grande">Grande</option>
+              </select>
+            </Field>
+            <Field label="Natureza da operação">
+              <input className="input text-sm" value={prof.service_nature} onChange={(e) => setProf({ ...prof, service_nature: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Site oficial">
+              <input className="input text-sm" value={prof.website} onChange={(e) => setProf({ ...prof, website: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Telefone institucional">
+              <input className="input text-sm" value={prof.phone} onChange={(e) => setProf({ ...prof, phone: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="E-mail de contato">
+              <input className="input text-sm" value={prof.contact_email} onChange={(e) => setProf({ ...prof, contact_email: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Nome do DPO (Encarregado LGPD)">
+              <input className="input text-sm" value={prof.dpo_name} onChange={(e) => setProf({ ...prof, dpo_name: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="E-mail do DPO">
+              <input className="input text-sm" value={prof.dpo_email} onChange={(e) => setProf({ ...prof, dpo_email: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="URL Política de Privacidade">
+              <input className="input text-sm" value={prof.privacy_policy_url} onChange={(e) => setProf({ ...prof, privacy_policy_url: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="URL Termos de Uso">
+              <input className="input text-sm" value={prof.terms_url} onChange={(e) => setProf({ ...prof, terms_url: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Fuso horário">
+              <input className="input text-sm" value={prof.timezone} onChange={(e) => setProf({ ...prof, timezone: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+          </div>
+          {canManageCompany && (
+            <button onClick={() => run(() => updateCompanyProfile(prof), "Cadastro institucional atualizado.")} disabled={pending} className="btn-primary text-xs">
+              <Save className="h-4 w-4" /> Salvar cadastro institucional
+            </button>
+          )}
+        </div>
+      )}
+
+      {tab === "brand" && (
+        <div className="card space-y-4 p-5">
+          <h2 className="text-base font-bold text-zinc-900">Identidade Visual & Portal White-Label</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Cor primária da marca">
+              <div className="flex items-center gap-2">
+                <input type="color" value={brand.primary_color} onChange={(e) => setBrand({ ...brand, primary_color: e.target.value })} disabled={!canManageCompany} className="h-9 w-12 rounded border border-zinc-200" />
+                <input className="input text-sm" value={brand.primary_color} onChange={(e) => setBrand({ ...brand, primary_color: e.target.value })} disabled={!canManageCompany} />
+              </div>
+            </Field>
+            <Field label="URL do logotipo">
+              <input className="input text-sm" value={brand.logo_url} onChange={(e) => setBrand({ ...brand, logo_url: e.target.value })} disabled={!canManageCompany} placeholder="https://..." />
+            </Field>
+            <Field label="Título do Portal de Chamados">
+              <input className="input text-sm" value={brand.portal_title} onChange={(e) => setBrand({ ...brand, portal_title: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="E-mail de suporte exibido ao cliente">
+              <input className="input text-sm" value={brand.support_email} onChange={(e) => setBrand({ ...brand, support_email: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+          </div>
+          <Field label="Mensagem de boas-vindas do Portal">
+            <textarea rows={2} className="input text-sm" value={brand.portal_greeting} onChange={(e) => setBrand({ ...brand, portal_greeting: e.target.value })} disabled={!canManageCompany} />
+          </Field>
+          {canManageCompany && (
+            <button onClick={() => run(() => updateCompanyBrand(brand), "Identidade visual atualizada.")} disabled={pending} className="btn-primary text-xs">
+              <Save className="h-4 w-4" /> Salvar marca e portal
+            </button>
+          )}
+        </div>
+      )}
+
+      {tab === "teams" && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="card space-y-4 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Equipes internas ({teams.length})</h2>
+            <div className="space-y-2">
+              {teams.map((t) => (
+                <div key={t.id} className="flex items-center justify-between rounded-xl border border-zinc-200 p-3 text-xs">
+                  <div>
+                    <div className="font-bold text-zinc-900">{t.name}</div>
+                    <div className="text-zinc-500">
+                      {t.kind} · capacidade {t.capacity} {t.description ? `· ${t.description}` : ""}
+                    </div>
+                  </div>
+                  {canManageCompany && (
+                    <button onClick={() => run(() => deleteTeam(t.id), "Equipe removida.")} className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {teams.length === 0 && <EmptyState title="Nenhuma equipe criada" />}
+            </div>
+            {canManageCompany && (
+              <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                <div className="text-xs font-bold text-zinc-700">Nova equipe</div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input className="input bg-white text-xs" placeholder="Nome da equipe" value={teamForm.name} onChange={(e) => setTeamForm({ ...teamForm, name: e.target.value })} />
+                  <select className="input bg-white text-xs" value={teamForm.kind} onChange={(e) => setTeamForm({ ...teamForm, kind: e.target.value })}>
+                    <option value="comercial">Comercial</option>
+                    <option value="atendimento">Atendimento / Suporte</option>
+                    <option value="implantacao">Implantação / CS</option>
+                    <option value="financeiro">Financeiro</option>
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <input className="input bg-white text-xs" placeholder="Descrição breve" value={teamForm.description} onChange={(e) => setTeamForm({ ...teamForm, description: e.target.value })} />
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        const res = await saveTeam(teamForm);
+                        if (res.ok) setTeamForm({ name: "", kind: "comercial", description: "", capacity: 5 });
+                        return res;
+                      }, "Equipe criada.")
+                    }
+                    disabled={pending}
+                    className="btn-primary shrink-0 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Criar
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="card space-y-4 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Filas de Atendimento ({queues.length})</h2>
+            <div className="space-y-2">
+              {queues.map((q) => (
+                <div key={q.id} className="rounded-xl border border-zinc-200 p-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-zinc-900">{q.name}</span>
+                    {q.is_default && <Badge className="bg-brand-50 text-brand-700">Padrão</Badge>}
+                  </div>
+                  <div className="text-zinc-500">{q.description || "Fila operacional"} · Canais: {q.channels?.join(", ")}</div>
+                </div>
+              ))}
+            </div>
+            {canManageCompany && (
+              <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                <div className="text-xs font-bold text-zinc-700">Nova fila</div>
+                <input className="input bg-white text-xs" placeholder="Nome da fila (ex.: Suporte N2)" value={queueForm.name} onChange={(e) => setQueueForm({ ...queueForm, name: e.target.value })} />
+                <div className="flex gap-2">
+                  <input className="input bg-white text-xs" placeholder="Descrição" value={queueForm.description} onChange={(e) => setQueueForm({ ...queueForm, description: e.target.value })} />
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        const res = await saveQueue({ ...queueForm, channels: ["whatsapp", "instagram", "portal", "manual"] });
+                        if (res.ok) setQueueForm({ name: "", description: "" });
+                        return res;
+                      }, "Fila criada.")
+                    }
+                    disabled={pending}
+                    className="btn-primary shrink-0 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Criar fila
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "rbac" && (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="card space-y-3 p-5 lg:col-span-2">
+            <h2 className="text-sm font-bold text-zinc-900">Pessoas e Perfis de Acesso ({members.length})</h2>
+            <p className="text-xs text-zinc-500">
+              Perfis representam nível de permissão (não cargo). O sistema impede remover ou rebaixar o último Administrador ativo.
+            </p>
+            <div className="space-y-2.5">
+              {members.map((m) => (
+                <MemberRowEditor
+                  key={m.user_id}
+                  member={m}
+                  teams={teams}
+                  canEdit={canManageUsers}
+                  pending={pending}
+                  onSave={(patch) => run(() => updateMemberAccess(patch), "Permissões do membro atualizadas.")}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="card space-y-3 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Simulador de Permissões (RBAC)</h2>
+            <p className="text-xs text-zinc-500">Teste por que um perfil pode ou não executar determinada ação em qualquer módulo.</p>
+            <Field label="Perfil">
+              <select className="input text-xs" value={simProfile} onChange={(e) => setSimProfile(e.target.value as AccessProfile)}>
+                {PROFILES.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Módulo / Recurso">
+              <select className="input text-xs" value={simResource} onChange={(e) => setSimResource(e.target.value as Resource)}>
+                {(Object.keys(RESOURCE_LABELS) as Resource[]).map((r) => (
+                  <option key={r} value={r}>
+                    {RESOURCE_LABELS[r].label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Ação">
+              <select className="input text-xs" value={simAction} onChange={(e) => setSimAction(e.target.value as Action)}>
+                {ACTIONS.map((a) => (
+                  <option key={a.key} value={a.key}>
+                    {a.key} — {a.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className={`rounded-xl border p-3 text-xs ${simResult.allowed ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-red-200 bg-red-50 text-red-900"}`}>
+              <div className="font-bold">{simResult.allowed ? "Acesso PERMITIDO" : "Acesso NEGADO"}</div>
+              <p className="mt-1">{simResult.reason}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "sla" && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="card space-y-4 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Expediente e Feriados (cálculo de SLA)</h2>
+            <div className="flex flex-wrap gap-2">
+              {WEEK_DAYS.map((d) => {
+                const active = days.includes(d.n);
+                return (
+                  <button
+                    key={d.n}
+                    type="button"
+                    onClick={() => setDays((prev) => (active ? prev.filter((x) => x !== d.n) : [...prev, d.n].sort()))}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${active ? "bg-brand-600 text-white" : "bg-zinc-100 text-zinc-600"}`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Início do expediente">
+                <input type="time" className="input text-sm" value={bhStart} onChange={(e) => setBhStart(e.target.value)} />
+              </Field>
+              <Field label="Fim do expediente">
+                <input type="time" className="input text-sm" value={bhEnd} onChange={(e) => setBhEnd(e.target.value)} />
+              </Field>
+            </div>
+            <Field label="Feriados (um por linha no formato AAAA-MM-DD)">
+              <textarea rows={4} className="input font-mono text-xs" value={holidaysRaw} onChange={(e) => setHolidaysRaw(e.target.value)} placeholder="2026-12-25" />
+            </Field>
+            {canManageCompany && (
+              <button
+                onClick={() =>
+                  run(
+                    () =>
+                      updateBusinessHours({
+                        days,
+                        start: bhStart,
+                        end: bhEnd,
+                        holidays: holidaysRaw
+                          .split(/\r?\n/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      }),
+                    "Horário comercial e feriados salvos.",
+                  )
+                }
+                disabled={pending}
+                className="btn-primary text-xs"
+              >
+                <Save className="h-4 w-4" /> Salvar expediente
+              </button>
+            )}
+          </div>
+
+          <div className="card space-y-3 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Políticas de SLA por Prioridade</h2>
+            <div className="space-y-3">
+              {slas.map((s) => (
+                <SlaPolicyEditor
+                  key={s.id}
+                  policy={s}
+                  canEdit={canManageCompany}
+                  pending={pending}
+                  onSave={(patch) => run(() => saveSlaPolicy(patch), `SLA (${patch.priority}) atualizado.`)}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "fields" && (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="card space-y-3 p-5 lg:col-span-2">
+            <h2 className="text-sm font-bold text-zinc-900">Campos Customizados ({customFields.length})</h2>
+            {customFields.length === 0 ? (
+              <EmptyState title="Nenhum campo customizado criado ainda" />
+            ) : (
+              <div className="divide-y divide-zinc-100">
+                {customFields.map((cf) => (
+                  <div key={cf.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-zinc-900">{cf.label}</span>
+                        <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px]">{cf.object}.{cf.key}</code>
+                        <Badge className="bg-zinc-100 text-zinc-600">{cf.field_type}</Badge>
+                        {cf.required && <Badge className="bg-amber-50 text-amber-700">Obrigatório</Badge>}
+                        {cf.sensitive && <Badge className="bg-red-50 text-red-700">Sensível (LGPD)</Badge>}
+                      </div>
+                    </div>
+                    {canManageCompany && (
+                      <button onClick={() => run(() => deleteCustomField(cf.id), "Campo removido.")} className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="card space-y-3 p-5">
+            <h3 className="text-sm font-bold text-zinc-900">Novo campo no-code</h3>
+            <Field label="Objeto">
+              <select className="input text-xs" value={cfForm.object} onChange={(e) => setCfForm({ ...cfForm, object: e.target.value as typeof cfForm.object })}>
+                <option value="contact">Contato</option>
+                <option value="company">Empresa</option>
+                <option value="deal">Negócio</option>
+                <option value="ticket">Chamado</option>
+                <option value="product">Produto/Serviço</option>
+              </select>
+            </Field>
+            <Field label="Rótulo visível">
+              <input className="input text-xs" value={cfForm.label} onChange={(e) => setCfForm({ ...cfForm, label: e.target.value })} placeholder="Ex.: Unidade de interesse" />
+            </Field>
+            <Field label="Chave interna (snake_case)">
+              <input className="input text-xs font-mono" value={cfForm.key} onChange={(e) => setCfForm({ ...cfForm, key: e.target.value })} placeholder="unidade_interesse" />
+            </Field>
+            <Field label="Tipo">
+              <select className="input text-xs" value={cfForm.field_type} onChange={(e) => setCfForm({ ...cfForm, field_type: e.target.value })}>
+                <option value="text">Texto</option>
+                <option value="number">Número</option>
+                <option value="date">Data</option>
+                <option value="select">Lista de opções</option>
+                <option value="boolean">Sim / Não</option>
+              </select>
+            </Field>
+            {cfForm.field_type === "select" && (
+              <Field label="Opções (separadas por vírgula)">
+                <input className="input text-xs" value={cfForm.optionsRaw} onChange={(e) => setCfForm({ ...cfForm, optionsRaw: e.target.value })} />
+              </Field>
+            )}
+            <label className="flex items-center gap-2 text-xs text-zinc-700">
+              <input type="checkbox" checked={cfForm.required} onChange={(e) => setCfForm({ ...cfForm, required: e.target.checked })} />
+              Campo obrigatório
+            </label>
+            <label className="flex items-center gap-2 text-xs text-zinc-700">
+              <input type="checkbox" checked={cfForm.sensitive} onChange={(e) => setCfForm({ ...cfForm, sensitive: e.target.checked })} />
+              Dado sensível (oculto para scoring comercial)
+            </label>
+            {canManageCompany && (
+              <button
+                onClick={() =>
+                  run(async () => {
+                    const res = await saveCustomField({
+                      object: cfForm.object,
+                      key: cfForm.key,
+                      label: cfForm.label,
+                      field_type: cfForm.field_type,
+                      required: cfForm.required,
+                      sensitive: cfForm.sensitive,
+                      options: cfForm.optionsRaw.split(",").map((s) => s.trim()).filter(Boolean),
+                    });
+                    if (res.ok) setCfForm({ ...cfForm, key: "", label: "", optionsRaw: "" });
+                    return res;
+                  }, "Campo customizado criado.")
+                }
+                disabled={pending}
+                className="btn-primary w-full text-xs"
+              >
+                <Plus className="h-4 w-4" /> Adicionar campo
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "governance" && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="card space-y-4 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Solicitações de Titulares (LGPD)</h2>
+            <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input className="input bg-white text-xs" placeholder="Nome do titular" value={lgpdForm.requester_name} onChange={(e) => setLgpdForm({ ...lgpdForm, requester_name: e.target.value })} />
+                <input className="input bg-white text-xs" placeholder="E-mail do titular" value={lgpdForm.requester_email} onChange={(e) => setLgpdForm({ ...lgpdForm, requester_email: e.target.value })} />
+              </div>
+              <div className="flex gap-2">
+                <select className="input bg-white text-xs" value={lgpdForm.type} onChange={(e) => setLgpdForm({ ...lgpdForm, type: e.target.value as typeof lgpdForm.type })}>
+                  <option value="access">Acesso aos dados</option>
+                  <option value="correction">Correção</option>
+                  <option value="deletion">Exclusão</option>
+                  <option value="anonymization">Anonimização</option>
+                  <option value="portability">Portabilidade</option>
+                  <option value="revoke_consent">Revogar consentimento</option>
+                </select>
+                <button
+                  onClick={() =>
+                    run(async () => {
+                      const res = await createPrivacyRequest(lgpdForm);
+                      if (res.ok) setLgpdForm({ requester_name: "", requester_email: "", type: "access", notes: "" });
+                      return res;
+                    }, "Protocolo LGPD registrado.")
+                  }
+                  disabled={pending}
+                  className="btn-primary shrink-0 text-xs"
+                >
+                  Registrar
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {privacyRequests.map((p) => (
+                <div key={p.id} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
+                  <div>
+                    <div className="font-bold text-zinc-900">{p.requester_name}</div>
+                    <div className="text-zinc-500">
+                      {p.type} · {p.requester_email || "sem e-mail"} · Prazo: {p.due_at ? new Date(p.due_at).toLocaleDateString("pt-BR") : "—"}
+                    </div>
+                  </div>
+                  <select
+                    className="input w-36 text-xs"
+                    value={p.status}
+                    disabled={pending}
+                    onChange={(e) => run(() => updatePrivacyStatus(p.id, e.target.value as "open" | "in_progress" | "done" | "rejected"), "Status LGPD atualizado.")}
+                  >
+                    <option value="open">Aberto</option>
+                    <option value="in_progress">Em análise</option>
+                    <option value="done">Concluído</option>
+                    <option value="rejected">Indeferido</option>
+                  </select>
+                </div>
+              ))}
+              {privacyRequests.length === 0 && <EmptyState title="Nenhuma solicitação LGPD registrada" />}
+            </div>
+          </div>
+
+          <div className="card space-y-3 p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-zinc-900">Trilha de Auditoria</h2>
+              <input className="input max-w-48 text-xs" placeholder="Filtrar log..." value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} />
+            </div>
+            <div className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
+              {filteredAudit.map((a) => (
+                <div key={a.id} className="rounded-xl border border-zinc-200 p-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-zinc-900">{a.summary || `${a.action} ${a.entity}`}</span>
+                    <Badge className={a.severity === "warning" ? "bg-amber-50 text-amber-700" : "bg-zinc-100 text-zinc-600"}>
+                      {a.action}
+                    </Badge>
+                  </div>
+                  <div className="mt-1 text-[11px] text-zinc-400">
+                    {a.actor_email || "sistema"} · {a.entity} · {fmtDateTime(a.created_at)}
+                  </div>
+                </div>
+              ))}
+              {filteredAudit.length === 0 && <EmptyState title="Sem registros de auditoria para exibir" />}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MemberRowEditor({
+  member,
+  teams,
+  canEdit,
+  pending,
+  onSave,
+}: {
+  member: MemberRow;
+  teams: TeamRow[];
+  canEdit: boolean;
+  pending: boolean;
+  onSave: (patch: {
+    targetUserId: string;
+    access_profile: AccessProfile;
+    status: string;
+    team_id: string | null;
+    display_name?: string;
+    job_title?: string;
+    capacity?: number;
+  }) => void;
+}) {
+  const [profile, setProfile] = useState<AccessProfile>((member.access_profile as AccessProfile) || "administrador");
+  const [status, setStatus] = useState(member.status || "active");
+  const [teamId, setTeamId] = useState(member.team_id || "");
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 p-3 text-xs">
+      <div>
+        <div className="font-bold text-zinc-900">{member.display_name || member.email || member.user_id.slice(0, 8)}</div>
+        <div className="text-zinc-500">{member.email || "Membro da equipe"}</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <select className="input text-xs" value={profile} disabled={!canEdit} onChange={(e) => setProfile(e.target.value as AccessProfile)}>
+          {PROFILES.map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <select className="input text-xs" value={teamId} disabled={!canEdit} onChange={(e) => setTeamId(e.target.value)}>
+          <option value="">Sem equipe</option>
+          {teams.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <select className="input text-xs" value={status} disabled={!canEdit} onChange={(e) => setStatus(e.target.value)}>
+          <option value="active">Ativo</option>
+          <option value="suspended">Suspenso</option>
+        </select>
+        {canEdit && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() =>
+              onSave({
+                targetUserId: member.user_id,
+                access_profile: profile,
+                status,
+                team_id: teamId || null,
+                display_name: member.display_name ?? undefined,
+                job_title: member.job_title ?? undefined,
+                capacity: member.capacity,
+              })
+            }
+            className="btn-secondary text-xs"
+          >
+            Salvar
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SlaPolicyEditor({
+  policy,
+  canEdit,
+  pending,
+  onSave,
+}: {
+  policy: SlaRow;
+  canEdit: boolean;
+  pending: boolean;
+  onSave: (patch: { id: string; name: string; priority: SlaRow["priority"]; first_response_minutes: number; resolution_minutes: number }) => void;
+}) {
+  const [firstMin, setFirstMin] = useState(policy.first_response_minutes);
+  const [resMin, setResMin] = useState(policy.resolution_minutes);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
+      <div>
+        <div className="font-bold text-zinc-900">{policy.name}</div>
+        <div className="uppercase text-zinc-500">Prioridade: {policy.priority}</div>
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="text-[11px] text-zinc-500">
+          1ª resp. (min)
+          <input type="number" className="input mt-0.5 w-20 text-xs" value={firstMin} disabled={!canEdit} onChange={(e) => setFirstMin(Number(e.target.value) || 15)} />
+        </label>
+        <label className="text-[11px] text-zinc-500">
+          Resolução (min)
+          <input type="number" className="input mt-0.5 w-20 text-xs" value={resMin} disabled={!canEdit} onChange={(e) => setResMin(Number(e.target.value) || 60)} />
+        </label>
+        {canEdit && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() =>
+              onSave({
+                id: policy.id,
+                name: policy.name,
+                priority: policy.priority,
+                first_response_minutes: firstMin,
+                resolution_minutes: resMin,
+              })
+            }
+            className="btn-secondary mt-4 text-xs"
+          >
+            Salvar
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,10 +1,15 @@
 import { requireSession } from "@/lib/supabase/server";
-import { Nav } from "@/components/Nav";
+import { admin } from "@/lib/supabase/admin";
 import { signOut } from "./actions";
-import { Clock, AlertTriangle, ShieldCheck, Lock } from "lucide-react";
+import { Clock, AlertTriangle, Lock } from "lucide-react";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { MobileNav } from "@/components/layout/MobileNav";
+import { TopBar } from "@/components/layout/TopBar";
+import { NAV_GROUPS } from "@/components/layout/nav-config";
+import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { workspaceName, user, workspace } = await requireSession();
+  const { workspaceName, user, workspace, workspaceId } = await requireSession();
 
   // Se o usuário estiver bloqueado pelo administrador
   if (workspace.isBlocked) {
@@ -32,34 +37,57 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     );
   }
 
+  const db = admin();
+  const [memberRes, wsRes, unreadRes] = await Promise.all([
+    db
+      .from("workspace_members")
+      .select("role, access_profile, email")
+      .eq("workspace_id", workspaceId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    db.from("workspaces").select("brand").eq("id", workspaceId).maybeSingle(),
+    db
+      .from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .or(`user_id.is.null,user_id.eq.${user.id}`)
+      .is("read_at", null),
+  ]);
+
+  // Mantém o e-mail do membro sincronizado (usado em atribuições e automações)
+  if (memberRes.data && !memberRes.data.email && user.email) {
+    await db
+      .from("workspace_members")
+      .update({ email: user.email.toLowerCase() })
+      .eq("workspace_id", workspaceId)
+      .eq("user_id", user.id);
+  }
+
+  const profile = workspace.isSuperAdmin
+    ? "administrador"
+    : normalizeProfile(memberRes.data?.access_profile as string | undefined, memberRes.data?.role as string | undefined);
+  const profileLabel = PROFILES.find((p) => p.key === profile)?.name ?? "Administrador";
+
+  // Menu e cards aparecem apenas se o perfil possuir leitura no recurso (PRD §2.7.18)
+  const allowed = NAV_GROUPS.flatMap((g) => g.items)
+    .filter((i) => !i.superAdminOnly && (!i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C")))
+    .map((i) => i.href);
+
+  const brandColor = ((wsRes.data?.brand as { primary_color?: string } | null)?.primary_color ?? null) || null;
+
   return (
     <div className="flex h-full flex-col md:flex-row">
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-zinc-200 bg-white md:flex">
-        <div className="px-5 py-5">
-          <div className="text-lg font-semibold flex items-center justify-between">
-            <div>
-              <span className="text-brand-600">Nexus</span>Reply
-            </div>
-            {workspace.isSuperAdmin && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                ADMIN
-              </span>
-            )}
-          </div>
-          <div className="mt-0.5 truncate text-xs text-zinc-500">{workspaceName}</div>
-        </div>
-
-        <Nav variant="side" isAdmin={workspace.isSuperAdmin} />
-
-        <div className="mt-auto border-t border-zinc-200 p-4">
-          <div className="truncate text-xs text-zinc-500">{user.email}</div>
-          <form action={signOut}>
-            <button className="mt-2 text-xs text-zinc-600 hover:text-zinc-900">Sair</button>
-          </form>
-        </div>
-      </aside>
+      <Sidebar
+        allowed={allowed}
+        workspaceName={workspaceName}
+        isSuperAdmin={workspace.isSuperAdmin}
+        profileLabel={profileLabel}
+        brandColor={brandColor}
+      />
 
       <main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0 flex flex-col">
+        <TopBar userEmail={user.email ?? ""} unreadCount={unreadRes.count ?? 0} signOutAction={signOut} />
+
         {/* Banner de Período de Teste Gratuito */}
         {!workspace.isUnlimited && (
           <div
@@ -98,7 +126,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="flex-1">{children}</div>
       </main>
 
-      <Nav variant="bottom" isAdmin={workspace.isSuperAdmin} />
+      <MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} />
     </div>
   );
 }

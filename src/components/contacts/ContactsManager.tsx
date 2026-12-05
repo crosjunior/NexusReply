@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import {
   Plus,
@@ -15,6 +16,7 @@ import {
   Search,
   MapPin,
   FileText,
+  UserRound,
 } from "lucide-react";
 import {
   LEAD_SOURCES,
@@ -472,6 +474,13 @@ export function ContactsManager({
                           <Send className="h-3.5 w-3.5" />
                           <span className="hidden lg:inline">WhatsApp</span>
                         </button>
+                        <Link
+                          href={`/app/contacts/${c.id}`}
+                          title="Visão 360° do cliente"
+                          className="rounded-lg border border-brand-200 bg-brand-50 p-1.5 text-brand-700 hover:bg-brand-100"
+                        >
+                          <UserRound className="h-3.5 w-3.5" />
+                        </Link>
                         <button
                           type="button"
                           onClick={() => setViewContact(c)}

@@ -143,5 +143,14 @@ export async function tick(budgetMs = 45_000) {
   }
 
   await refreshExpiringTokens();
+
+  // Monitor de SLA dos chamados (alertas 75/90% e violação) — falhas não afetam o worker
+  try {
+    const { checkAllSlas } = await import("../crm/sla-monitor");
+    await checkAllSlas();
+  } catch (err) {
+    console.error("[tick] monitor de SLA falhou", err);
+  }
+
   return { processed, ms: Date.now() - started };
 }
