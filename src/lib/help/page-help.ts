@@ -308,6 +308,19 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     };
   }
 
+  if (pathname === "/app/admin/kickoff") {
+    return {
+      title: "Respostas de Kickoff — Shopping Villamar",
+      module: "Administração Global",
+      whatItDoes: "Exibe todas as respostas enviadas pelo formulário público de Kickoff (/kickoff) com nome, cargo, e-mail, telefone e questionário completo.",
+      objective: "Centralizar o alinhamento dos profissionais do projeto e exportar individualmente ou em lote para Markdown (.md).",
+      requiredInfo: [
+        "Compartilhe a rota pública /kickoff com os participantes (sem necessidade de login).",
+        "Use 'Exportar .md' ou 'Exportar tudo (.md)' para gerar a documentação.",
+      ],
+    };
+  }
+
   if (pathname === "/app/admin") {
     return {
       title: "Console Global (SuperAdmin)",

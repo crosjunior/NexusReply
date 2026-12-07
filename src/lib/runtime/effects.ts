@@ -37,10 +37,24 @@ export async function recordOutbound(
     },
     { onConflict: "mid", ignoreDuplicates: true },
   );
-  await db
+  const nowIso = new Date().toISOString();
+  const basePatch = {
+    last_message_at: nowIso,
+    last_message_preview: (opts.text ?? `[${opts.kind}]`).slice(0, 120),
+  };
+  const { error: outErr } = await db
     .from("conversations")
-    .update({ last_message_at: new Date().toISOString(), last_message_preview: (opts.text ?? `[${opts.kind}]`).slice(0, 120) })
+    .update(basePatch)
     .eq("id", ctx.conversation.id);
+  void outErr;
+  if (opts.source === "bot" || opts.source === "agent") {
+    // Registra first_response_at apenas uma vez (O(1) quando migration 0015 aplicada)
+    await db
+      .from("conversations")
+      .update({ first_response_at: nowIso })
+      .eq("id", ctx.conversation.id)
+      .is("first_response_at", null);
+  }
 }
 
 function windowOpen(ctx: RunContext) {

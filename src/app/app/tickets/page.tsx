@@ -1,5 +1,6 @@
 import { after } from "next/server";
-import { Ticket } from "lucide-react";
+import Link from "next/link";
+import { BellRing, Ticket } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
@@ -31,6 +32,10 @@ export default async function TicketsPage() {
     loadMembers(ctx.workspaceId),
   ]);
 
+  const tickets = (ticketsRes.data ?? []) as unknown as TicketRow[];
+  const queueNameMap = new Map((queuesRes.data ?? []).map((q) => [q.id as string, q.name as string]));
+  const newDemands = tickets.filter((t) => t.status === "new");
+
   return (
     <div className="space-y-5 p-4 sm:p-6">
       <PageHeader
@@ -39,8 +44,36 @@ export default async function TicketsPage() {
         description="Service desk com matriz impacto × urgência, filas, SLA em horário útil, pausas e escalonamento."
         breadcrumb={[{ label: "Atendimento" }, { label: "Chamados" }]}
       />
+
+      {newDemands.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-200/70 text-amber-900">
+              <BellRing className="h-4 w-4 animate-pulse" />
+            </span>
+            <div>
+              <div className="font-bold">
+                {newDemands.length} {newDemands.length === 1 ? "nova demanda aguardando triagem/atendimento" : "novas demandas aguardando triagem/atendimento"}
+              </div>
+              <div className="text-[11px] text-amber-800">
+                Última entrada: #{newDemands[0].number} · {newDemands[0].subject}
+                {newDemands[0].queue_id && queueNameMap.get(newDemands[0].queue_id)
+                  ? ` (${queueNameMap.get(newDemands[0].queue_id)})`
+                  : ""}
+              </div>
+            </div>
+          </div>
+          <Link
+            href={`/app/tickets/${newDemands[0].id}`}
+            className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            Abrir #{newDemands[0].number} →
+          </Link>
+        </div>
+      )}
+
       <TicketsManager
-        initial={(ticketsRes.data ?? []) as unknown as TicketRow[]}
+        initial={tickets}
         contacts={(contactsRes.data ?? []).map((c) => ({ id: c.id, label: c.name || (c.username ? `@${c.username}` : c.phone_number) || "Contato" }))}
         companies={(companiesRes.data ?? []).map((c) => ({ id: c.id, label: c.trade_name || c.name }))}
         products={(productsRes.data ?? []).map((p) => ({ id: p.id, label: p.name }))}

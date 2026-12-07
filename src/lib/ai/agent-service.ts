@@ -94,6 +94,13 @@ export async function buildAgentPrompt(
     contactName?: string | null;
     contactPhone?: string | null;
     hasHistory?: boolean;
+    isKnownCustomer?: boolean;
+    companyName?: string | null;
+    email?: string | null;
+    document?: string | null;
+    openTicketsCount?: number;
+    portalUrl?: string;
+    queueNames?: string[];
   },
 ): Promise<string> {
   let knowledgeSnippet = "";
@@ -153,12 +160,22 @@ export async function buildAgentPrompt(
   const contactMemoryLines = [
     context?.contactName ? `- Nome já conhecido do cliente: ${context.contactName}` : null,
     context?.contactPhone ? `- Telefone: ${context.contactPhone}` : null,
+    context?.companyName ? `- Empresa / Loja vinculada: ${context.companyName}` : null,
+    context?.email ? `- E-mail cadastrado: ${context.email}` : null,
+    context?.document ? `- Documento (CNPJ/CPF) cadastrado: ${context.document}` : null,
+    context?.isKnownCustomer
+      ? `- Status na base: CLIENTE IDENTIFICADO (${context.openTicketsCount ?? 0} chamado(s) em andamento).`
+      : "- Status na base: Novo contato / Visitante ainda não vinculado a empresa.",
     context?.hasHistory
       ? "- Conversa em andamento: SIM. Você já está conversando com este cliente; continue naturalmente de onde pararam."
       : "- Conversa em andamento: Início de atendimento.",
   ]
     .filter(Boolean)
     .join("\n");
+
+  const queuesList = context?.queueNames?.length
+    ? context.queueNames.join(", ")
+    : "Elétrica, Hidráulica & Encanamento, Bombeiros & Segurança, Manutenção Predial, Logística & Docas, Relacionamento Lojistas (B2B)";
 
   return `Você é ${agent.name}, assistente virtual inteligente, simpática, acolhedora e consultiva.
 Data/hora atual (Brasília): ${nowBr}
@@ -183,5 +200,13 @@ Regras de Ouro para uma Conversa Fluida e Agradável:
 3. BASE DE CONHECIMENTO E RECÊNCIA: Use prioritariamente os documentos acima. Se houver informações conflitantes (ex.: datas diferentes), SEMPRE considere válida a informação do documento com data de atualização mais recente.
 4. FOTOS: Se o cliente pedir fotos/imagens e houver uma foto correspondente em "FOTOS DISPONÍVEIS", use [[SEND_IMAGE:URL_EXATA|Legenda]]. Se não houver foto disponível para aquele local/item, informe com honestidade e simpatia.
 5. LINK DE CONVITE REAL: Quando o cliente confirmar um horário de reunião, inclua exatamente a tag [[SCHEDULE:ISO_DO_HORARIO|Reunião com ${context?.contactName || "Cliente"}]] no lugar do link — o sistema substituirá automaticamente pelo link real do convite da agenda conectada. Nunca escreva "[Inserir Link Virtual]" ou placeholders.
-6. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máx. 3 parágrafos curtos).`.trim();
+6. ABERTURA DE CHAMADOS E AUTENTICAÇÃO VIA WHATSAPP:
+   - Se o cliente tiver uma demanda técnica, manutenção, ocorrência ou suporte, pergunte de forma clara se ele deseja **abrir um chamado** agora.
+   - Se ele confirmar ("sim"), faça a **autenticação rápida pelo WhatsApp** antes de registrar: confirme o nome completo e peça a confirmação do e-mail, CNPJ/CPF ou nome da loja/empresa (se já houver e-mail/documento/empresa na Memória do Atendimento acima, valide se confere).
+   - Colete um **assunto curto** e a **descrição detalhada** do problema (local/loja, o que está ocorrendo).
+   - Assim que o cliente confirmar a abertura, estiver autenticado e tiver informado assunto e descrição, inclua exatamente ao final da sua resposta a tag oculta:
+     [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]]
+     (Use urgência "high" ou "critical" se for vazamento grave, falta de energia geral, incêndio ou emergência; caso contrário use "medium").
+   - NUNCA invente o número do chamado; o sistema gerará o protocolo real (#N), direcionará para a fila técnica adequada (${queuesList}) e adicionará o número na resposta.${context?.portalUrl ? `\n   - Se o cliente preferir acompanhar ou abrir solicitações pelo portal web, envie o link: ${context.portalUrl}` : ""}
+7. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máx. 3 parágrafos curtos).`.trim();
 }

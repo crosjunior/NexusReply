@@ -19,6 +19,12 @@ import { enqueue } from "./jobs";
 import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
 import { runAutomations } from "../crm/automation-runner";
 import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
+import { loadCustomerIdentityContext } from "../crm/customer-identity";
+import { classifyTicketQueue, parseOpenTicketTag } from "../crm/ticket-routing";
+import { createTicketRecord } from "../crm/tickets-server";
+import { notify } from "../crm/audit";
+import { classifyConversationTopic } from "../crm/agent-analytics";
+import { env } from "../env";
 
 const wsSettingsCache = new Map<string, { at: number; settings: Record<string, unknown> | null }>();
 async function loadWorkspaceSettings(workspaceId: string): Promise<Record<string, unknown> | null> {
@@ -306,16 +312,26 @@ async function insertInbound(
     .select("id");
   const inserted = (data?.length ?? 0) > 0;
   if (inserted) {
-    const { data: conv } = await db.from("conversations").select("unread_count").eq("id", ctx.conversation.id).single();
-    await db
-      .from("conversations")
-      .update({
-        last_message_at: new Date().toISOString(),
-        last_message_preview: (m.text ?? `[${m.kind}]`).slice(0, 120),
-        unread_count: m.direction === "in" ? (conv?.unread_count ?? 0) + 1 : conv?.unread_count ?? 0,
-        ...(m.direction === "in" && ctx.conversation.status === "closed" ? { status: "bot" } : {}),
-      })
-      .eq("id", ctx.conversation.id);
+    const nowIso = new Date().toISOString();
+    const { data: conv } = await db.from("conversations").select("unread_count, topic, first_inbound_at, reopen_count").eq("id", ctx.conversation.id).maybeSingle();
+    const baseUpdate = {
+      last_message_at: nowIso,
+      last_message_preview: (m.text ?? `[${m.kind}]`).slice(0, 120),
+      unread_count: m.direction === "in" ? (conv?.unread_count ?? 0) + 1 : conv?.unread_count ?? 0,
+      ...(m.direction === "in" && ctx.conversation.status === "closed" ? { status: "bot" } : {}),
+    };
+    const detectedTopic = m.direction === "in" ? classifyConversationTopic(m.text) : null;
+    const isReopen = m.direction === "in" && ctx.conversation.status === "closed";
+    const metricsUpdate = {
+      ...baseUpdate,
+      ...(m.direction === "in" && !conv?.first_inbound_at ? { first_inbound_at: nowIso } : {}),
+      ...(detectedTopic && (!conv?.topic || conv.topic === "outros") ? { topic: detectedTopic } : {}),
+      ...(isReopen ? { reopen_count: (Number(conv?.reopen_count) || 0) + 1, resolved_at: null } : {}),
+    };
+    const { error: mErr } = await db.from("conversations").update(metricsUpdate).eq("id", ctx.conversation.id);
+    if (mErr) {
+      await db.from("conversations").update(baseUpdate).eq("id", ctx.conversation.id);
+    }
     if (m.direction === "in" && ctx.conversation.status === "closed") ctx.conversation.status = "bot";
   }
   return inserted;
@@ -526,7 +542,13 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
           "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";
         const mid = await waSendText(ctx, handoffMsg);
         await recordOutbound(ctx, { mid, text: handoffMsg, kind: "text", source: "bot" });
-        await db.from("conversations").update({ status: "human", unread_count: 1 }).eq("id", conversation.id);
+        const { error: hErr } = await db
+          .from("conversations")
+          .update({ status: "human", unread_count: 1, human_handoff: true })
+          .eq("id", conversation.id);
+        if (hErr) {
+          await db.from("conversations").update({ status: "human", unread_count: 1 }).eq("id", conversation.id);
+        }
         await recordOutbound(ctx, { kind: "system", text: "Conversa transferida para atendimento humano", source: "system" });
         try {
           await runAutomations(account.workspace_id, "conversation_handoff", {
@@ -549,10 +571,18 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       const history = await loadHistory(conversation.id);
       const hasHistory = history.length > 1;
       if (history.at(-1)?.content !== ev.text) history.push({ role: "user", content: ev.text });
+      const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
       let prompt = await buildAgentPrompt(agent, ev.text, {
-        contactName: contact.name,
-        contactPhone: contact.phone_number,
+        contactName: customerIdentity.contactName || contact.name,
+        contactPhone: customerIdentity.phoneNumber || contact.phone_number,
         hasHistory,
+        isKnownCustomer: customerIdentity.isKnownCustomer,
+        companyName: customerIdentity.companyName,
+        email: customerIdentity.email,
+        document: customerIdentity.document,
+        openTicketsCount: customerIdentity.openTicketsCount,
+        portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
+        queueNames: customerIdentity.queues.map((q) => q.name),
       });
       if (waRouting.areas.length > 1) {
         prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (comercial = compra/locação/lead; relationship = cliente B2B/lojista/suporte/manutenção; public = visitante/dúvida geral/horários/eventos). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
@@ -574,6 +604,67 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
           .from("conversations")
           .update({ area: targetArea, conv_tags: applyAreaTag([], targetArea) })
           .eq("id", conversation.id);
+      }
+
+      // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]]
+      const openTicketCmd = parseOpenTicketTag(reply);
+      if (openTicketCmd) {
+        const ticketRoute = classifyTicketQueue(
+          openTicketCmd.subject,
+          openTicketCmd.description,
+          customerIdentity.queues,
+        );
+        try {
+          const createdTicket = await createTicketRecord(
+            account.workspace_id,
+            {
+              subject: openTicketCmd.subject,
+              description: openTicketCmd.description || null,
+              category: ticketRoute.category,
+              impact: openTicketCmd.impact,
+              urgency: openTicketCmd.urgency,
+              channel: "whatsapp",
+              contactId: contact.id,
+              companyId: customerIdentity.companyId,
+              queueId: ticketRoute.queue?.id ?? null,
+              assigneeUserId: ticketRoute.queue?.responsible_user_id ?? null,
+              conversationId: conversation.id,
+              requesterName: customerIdentity.contactName || contact.name || contact.phone_number,
+              requesterEmail: customerIdentity.email,
+              type: "incident",
+            },
+            { source: "ai" },
+          );
+
+          const convPatch = {
+            queue_id: ticketRoute.queue?.id ?? null,
+            ticket_id: createdTicket.id,
+            conv_tags: applyAreaTag([], ticketRoute.area),
+          };
+          const { error: convAreaErr } = await db
+            .from("conversations")
+            .update({ ...convPatch, area: ticketRoute.area })
+            .eq("id", conversation.id);
+          if (convAreaErr) {
+            await db.from("conversations").update(convPatch).eq("id", conversation.id);
+          }
+
+          const queueLabel = ticketRoute.queue?.name || ticketRoute.category;
+          await notify(account.workspace_id, {
+            type: "new_ticket_ai",
+            title: `Novo chamado #${createdTicket.number} — ${queueLabel}`,
+            body: `${customerIdentity.companyName || customerIdentity.contactName || contact.phone_number}: ${openTicketCmd.subject}`,
+            link: `/app/tickets/${createdTicket.id}`,
+            severity: openTicketCmd.urgency === "critical" || openTicketCmd.urgency === "high" ? "critical" : "warning",
+            userId: ticketRoute.queue?.responsible_user_id ?? null,
+          });
+
+          const ticketNotice = `\n\n✅ *Chamado #${createdTicket.number} aberto com sucesso!*\n📌 Equipe direcionada: *${queueLabel}*`;
+          reply = `${openTicketCmd.cleanReply}${ticketNotice}`;
+        } catch (err) {
+          console.error("[processWaEvent] Falha ao abrir chamado pela IA:", err);
+          reply = openTicketCmd.cleanReply;
+        }
       }
 
       // 1. Processa agendamentos [[SCHEDULE:ISO|Título]] gerando link real de convite

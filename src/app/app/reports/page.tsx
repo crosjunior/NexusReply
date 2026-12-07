@@ -1,10 +1,17 @@
 import Link from "next/link";
-import { BarChart3, BookOpen, Bot, Kanban, MessageSquare, ShieldCheck, Ticket, TrendingUp } from "lucide-react";
+import { BarChart3, BookOpen, Bot, CheckCircle2, Clock, Coins, Kanban, MessageSquare, RotateCcw, ShieldCheck, Ticket, TrendingUp, Timer } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { fmtMoney, pct } from "@/lib/crm/format";
 import { forecastByMonth, weightedValue } from "@/lib/crm/pipelines";
 import { AREA_META, SERVICE_AREAS, isValidAreaFilter, resolveConversationArea } from "@/lib/crm/areas";
+import {
+  classifyConversationTopic,
+  computeAgentAnalytics,
+  formatMinutesCompact,
+  formatSecondsCompact,
+  type AnalyticsConversationRow,
+} from "@/lib/crm/agent-analytics";
 import { BarList, PageHeader, StatCard } from "@/components/ui/page";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +19,14 @@ export const dynamic = "force-dynamic";
 export default async function ReportsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ area?: string }>;
+  searchParams: Promise<{ area?: string; period?: string; channel?: string }>;
 }) {
   const params = await searchParams;
   const areaFilter = isValidAreaFilter(params.area) ? params.area : "all";
+  const periodDays = params.period === "7d" ? 7 : params.period === "90d" ? 90 : 30;
+  const channelFilter = params.channel === "whatsapp" || params.channel === "instagram" ? params.channel : "all";
+  const sinceIso = new Date(Date.now() - periodDays * 86400_000).toISOString();
+
   const ctx = await getCrmContext();
   const db = admin();
 
@@ -24,6 +35,7 @@ export default async function ReportsPage({
     stagesRes,
     ticketsRes,
     convsRes,
+    aiUsageRes,
     queuesRes,
     kbDocsRes,
     automationsRes,
@@ -46,9 +58,16 @@ export default async function ReportsPage({
       .is("deleted_at", null),
     db
       .from("conversations")
-      .select("id, channel, status, queue_id, conv_tags")
+      .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at, topic, first_inbound_at, first_response_at, resolved_at, human_handoff, reopen_count")
       .eq("workspace_id", ctx.workspaceId)
+      .gte("last_message_at", sinceIso)
       .limit(1000),
+    db
+      .from("ai_token_usage")
+      .select("estimated_usd, channel")
+      .eq("workspace_id", ctx.workspaceId)
+      .gte("created_at", sinceIso)
+      .limit(2000),
     db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId),
     db
       .from("knowledge_documents")
@@ -119,15 +138,48 @@ export default async function ReportsPage({
     color: p === "P1" ? "#dc2626" : p === "P2" ? "#d97706" : p === "P3" ? "#2563eb" : "#71717a",
   }));
 
-  // Canais & Áreas
-  const allConvs = convsRes.data ?? [];
+  // Canais & Áreas (com fallback caso migration 0015 ainda não tenha sido aplicada)
+  let rawConvs = (convsRes.data ?? []) as Array<
+    AnalyticsConversationRow & { queue_id?: string | null; conv_tags?: string[] | null; last_message_preview?: string | null }
+  >;
+  if (convsRes.error) {
+    const fb = await db
+      .from("conversations")
+      .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at")
+      .eq("workspace_id", ctx.workspaceId)
+      .gte("last_message_at", sinceIso)
+      .limit(1000);
+    rawConvs = ((fb.data ?? []) as typeof rawConvs).map((c) => ({
+      ...c,
+      topic: classifyConversationTopic(c.last_message_preview),
+      human_handoff: c.status === "human",
+      reopen_count: 0,
+    }));
+  }
+
+  const allConvs = rawConvs.map((c) => ({
+    ...c,
+    topic: c.topic || classifyConversationTopic(c.last_message_preview),
+  }));
   const queues = queuesRes.data ?? [];
   const queueNameMap = new Map(queues.map((q) => [q.id as string, q.name as string]));
 
-  const convs =
+  const areaConvs =
     areaFilter === "all"
       ? allConvs
       : allConvs.filter((c) => resolveConversationArea({ conv_tags: (c.conv_tags as string[]) ?? [] }) === areaFilter);
+
+  const convs =
+    channelFilter === "all"
+      ? areaConvs
+      : areaConvs.filter((c) => (c.channel || "instagram") === channelFilter);
+
+  const aiUsageRows = (aiUsageRes.data ?? []) as Array<{ estimated_usd?: number | null; channel?: string | null }>;
+  const totalAiCostUsd = aiUsageRows
+    .filter((u) => channelFilter === "all" || !u.channel || u.channel === channelFilter)
+    .reduce((acc, u) => acc + (Number(u.estimated_usd) || 0), 0);
+
+  const agentAnalytics = computeAgentAnalytics(convs, totalAiCostUsd);
 
   const convByChannel = [
     { label: "WhatsApp", value: convs.filter((c) => c.channel === "whatsapp").length, color: "#16a34a" },
@@ -165,28 +217,204 @@ export default async function ReportsPage({
         breadcrumb={[{ label: "Operação" }, { label: "Relatórios" }]}
       />
 
-      {/* Filtro por Módulo / Área */}
-      <div className="flex flex-wrap items-center gap-2">
-        {[
-          { key: "all", label: "Visão Geral" },
-          ...SERVICE_AREAS.map((ak) => ({ key: ak, label: AREA_META[ak].label })),
-        ].map((tab) => {
-          const active = areaFilter === tab.key;
-          return (
-            <Link
-              key={tab.key}
-              href={tab.key === "all" ? "/app/reports" : `/app/reports?area=${tab.key}`}
-              className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
-                active
-                  ? "border-brand-600 bg-brand-600 text-white shadow-xs"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-              }`}
-            >
-              {tab.label}
-            </Link>
-          );
-        })}
+      {/* Filtros por Módulo / Área, Período e Canal */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { key: "all", label: "Visão Geral" },
+            ...SERVICE_AREAS.map((ak) => ({ key: ak, label: AREA_META[ak].label })),
+          ].map((tab) => {
+            const active = areaFilter === tab.key;
+            return (
+              <Link
+                key={tab.key}
+                href={`/app/reports?area=${tab.key}&period=${periodDays}d&channel=${channelFilter}`}
+                className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "border-brand-600 bg-brand-600 text-white shadow-xs"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                }`}
+              >
+                {tab.label}
+              </Link>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-lg border border-zinc-200 bg-white p-0.5 text-xs">
+            {[
+              { key: "all", label: "Todos canais" },
+              { key: "whatsapp", label: "WhatsApp" },
+              { key: "instagram", label: "Instagram" },
+            ].map((ch) => (
+              <Link
+                key={ch.key}
+                href={`/app/reports?area=${areaFilter}&period=${periodDays}d&channel=${ch.key}`}
+                className={`rounded-md px-2.5 py-1 font-medium ${
+                  channelFilter === ch.key ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-50"
+                }`}
+              >
+                {ch.label}
+              </Link>
+            ))}
+          </div>
+
+          <div className="flex rounded-lg border border-zinc-200 bg-white p-0.5 text-xs">
+            {[7, 30, 90].map((d) => (
+              <Link
+                key={d}
+                href={`/app/reports?area=${areaFilter}&period=${d}d&channel=${channelFilter}`}
+                className={`rounded-md px-2.5 py-1 font-medium ${
+                  periodDays === d ? "bg-brand-600 text-white" : "text-zinc-600 hover:bg-zinc-50"
+                }`}
+              >
+                {d}d
+              </Link>
+            ))}
+          </div>
+        </div>
       </div>
+
+      {/* Painel: Eficiência e Eficácia do Agente de Atendimento */}
+      <section className="card space-y-5 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold text-zinc-900">
+              <Bot className="h-4 w-4 text-brand-600" /> Eficiência e Eficácia do Agente de Atendimento ({periodDays} dias)
+            </h2>
+            <p className="text-xs text-zinc-500">
+              Indicadores pré-agregados de volume por assunto, velocidade, resolução autônoma sem humano, reaberturas e custo por resultado.
+            </p>
+          </div>
+          <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+            Custo total IA: US$ {agentAnalytics.totalAiCostUsd.toFixed(4)}
+          </span>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+              <span>Conversas</span>
+              <MessageSquare className="h-3.5 w-3.5 text-brand-600" />
+            </div>
+            <div className="mt-1 text-xl font-extrabold text-zinc-900">{agentAnalytics.totalConversations}</div>
+            <div className="text-[11px] text-zinc-500">{agentAnalytics.resolvedCount} encerradas</div>
+          </div>
+
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+              <span>1ª Resposta</span>
+              <Timer className="h-3.5 w-3.5 text-sky-600" />
+            </div>
+            <div className="mt-1 text-xl font-extrabold text-zinc-900">
+              {formatSecondsCompact(agentAnalytics.avgFirstResponseSec)}
+            </div>
+            <div className="text-[11px] text-zinc-500">Média entrada → resposta</div>
+          </div>
+
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+              <span>Tempo Resolução</span>
+              <Clock className="h-3.5 w-3.5 text-indigo-600" />
+            </div>
+            <div className="mt-1 text-xl font-extrabold text-zinc-900">
+              {formatMinutesCompact(agentAnalytics.avgResolutionMin)}
+            </div>
+            <div className="text-[11px] text-zinc-500">Início → encerramento</div>
+          </div>
+
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+            <div className="flex items-center justify-between text-[11px] font-medium text-emerald-700">
+              <span>Sem Humano</span>
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+            </div>
+            <div className="mt-1 text-xl font-extrabold text-emerald-800">{agentAnalytics.autonomousPct}%</div>
+            <div className="text-[11px] text-emerald-700">
+              {agentAnalytics.autonomousResolvedCount} resolvidas pelo agente
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3">
+            <div className="flex items-center justify-between text-[11px] font-medium text-amber-800">
+              <span>Reaberturas</span>
+              <RotateCcw className="h-3.5 w-3.5 text-amber-600" />
+            </div>
+            <div className="mt-1 text-xl font-extrabold text-amber-900">{agentAnalytics.reopenRatePct}%</div>
+            <div className="text-[11px] text-amber-800">
+              {agentAnalytics.reopenedConversations} conversa(s) · {agentAnalytics.totalReopens}x
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+              <span>Custo / Resultado</span>
+              <Coins className="h-3.5 w-3.5 text-emerald-600" />
+            </div>
+            <div className="mt-1 text-xl font-extrabold text-zinc-900">
+              {agentAnalytics.costPerResultUsd !== null ? `US$ ${agentAnalytics.costPerResultUsd.toFixed(4)}` : "—"}
+            </div>
+            <div className="text-[11px] text-zinc-500">Custo ÷ resolvidas</div>
+          </div>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500">Volume por Assunto</h3>
+            <BarList
+              items={agentAnalytics.byTopic.map((t) => ({
+                label: t.label,
+                value: t.total,
+                color: t.color,
+              }))}
+            />
+          </div>
+
+          <div className="lg:col-span-2 overflow-x-auto">
+            <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500">
+              Eficiência por Assunto
+            </h3>
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-zinc-200 bg-zinc-50 text-[10px] font-semibold uppercase text-zinc-500">
+                <tr>
+                  <th className="px-2.5 py-2">Assunto</th>
+                  <th className="px-2 py-2 text-right">Vol.</th>
+                  <th className="px-2 py-2 text-right">1ª Resp.</th>
+                  <th className="px-2 py-2 text-right">Resolução</th>
+                  <th className="px-2 py-2 text-right">Sem Humano</th>
+                  <th className="px-2 py-2 text-right">Reabert.</th>
+                  <th className="px-2 py-2 text-right">Custo/Res.</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {agentAnalytics.byTopic.map((t) => (
+                  <tr key={t.topic} className="hover:bg-zinc-50/70">
+                    <td className="px-2.5 py-2 font-semibold text-zinc-800">
+                      <span className="inline-block h-2 w-2 rounded-full mr-1.5" style={{ backgroundColor: t.color }} />
+                      {t.label}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-mono">{t.total}</td>
+                    <td className="px-2.5 py-2 text-right font-mono">{formatSecondsCompact(t.avgFirstResponseSec)}</td>
+                    <td className="px-2.5 py-2 text-right font-mono">{formatMinutesCompact(t.avgResolutionMin)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">{t.autonomousPct}%</td>
+                    <td className="px-2.5 py-2 text-right text-amber-700">{t.reopenPct}%</td>
+                    <td className="px-2.5 py-2 text-right font-mono">
+                      {t.costPerResultUsd !== null ? `$${t.costPerResultUsd.toFixed(4)}` : "—"}
+                    </td>
+                  </tr>
+                ))}
+                {agentAnalytics.byTopic.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="px-3 py-6 text-center text-zinc-400">
+                      Nenhuma conversa registrada no período selecionado.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard

@@ -36,6 +36,8 @@ import {
   resolveConversationArea,
   stripAreaTags,
 } from "./areas";
+import { classifyTicketQueue, parseOpenTicketTag } from "./ticket-routing";
+import { classifyConversationTopic, computeAgentAnalytics } from "./agent-analytics";
 
 describe("RBAC por perfil de acesso", () => {
   it("administrador administra tudo e atendente não acessa auditoria", () => {
@@ -335,5 +337,90 @@ describe("Separação por áreas, tags e roteamento de canais", () => {
     for (const r of resources) {
       expect(can("administrador", r, "D")).toBe(true);
     }
+  });
+});
+
+describe("Roteamento automático de chamados e comando OPEN_TICKET", () => {
+  const queues = [
+    { id: "q-ele", name: "Elétrica", area: "relationship" },
+    { id: "q-hid", name: "Hidráulica & Encanamento", area: "relationship" },
+    { id: "q-bom", name: "Bombeiros & Segurança", area: "relationship" },
+    { id: "q-man", name: "Manutenção Predial", area: "relationship" },
+    { id: "q-log", name: "Logística & Docas", area: "relationship" },
+    { id: "q-com", name: "Comercial & Locação", area: "commercial" },
+    { id: "q-rel", name: "Relacionamento Lojistas (B2B)", area: "relationship" },
+    { id: "q-vis", name: "Visitantes & Público Geral", area: "public" },
+  ];
+
+  it("direciona energia/lâmpada para Elétrica e cano/vazamento para Hidráulica & Encanamento", () => {
+    const rEle = classifyTicketQueue("Troca de lâmpada queimada e disjuntor", "Loja 12 sem energia elétrica", queues);
+    expect(rEle.queue?.id).toBe("q-ele");
+    expect(rEle.category).toBe("Elétrica");
+
+    const rHid = classifyTicketQueue("Vazamento de água no cano da pia", "Cano estourado molhando o corredor", queues);
+    expect(rHid.queue?.id).toBe("q-hid");
+    expect(rHid.category).toBe("Hidráulica & Encanamento");
+
+    const rBom = classifyTicketQueue("Extintor vencido e alarme disparando", "Cheiro de fumaça na doca", queues);
+    expect(rBom.queue?.id).toBe("q-bom");
+  });
+
+  it("extrai corretamente o comando [[OPEN_TICKET:...]] da resposta da IA", () => {
+    const parsed = parseOpenTicketTag(
+      "Perfeito, já registrei seu chamado! [[OPEN_TICKET:Troca de lâmpada na loja 14|Lâmpadas do provador queimadas|individual|medium]]",
+    );
+    expect(parsed).toEqual({
+      subject: "Troca de lâmpada na loja 14",
+      description: "Lâmpadas do provador queimadas",
+      impact: "individual",
+      urgency: "medium",
+      cleanReply: "Perfeito, já registrei seu chamado!",
+    });
+  });
+});
+
+describe("Analytics de eficiência e eficácia do Agente de Atendimento", () => {
+  it("classifica assunto por palavras-chave sem custo de LLM", () => {
+    expect(classifyConversationTopic("Quero a segunda via do boleto")).toBe("segunda_via");
+    expect(classifyConversationTopic("Qual o status do meu chamado?")).toBe("status");
+    expect(classifyConversationTopic("Quero agendar uma visita")).toBe("agendamento");
+    expect(classifyConversationTopic("Tem vazamento de água no cano")).toBe("suporte_tecnico");
+  });
+
+  it("calcula KPIs de resolução autônoma, tempos, reabertura e custo por resultado", () => {
+    const summary = computeAgentAnalytics(
+      [
+        {
+          id: "1",
+          status: "closed",
+          topic: "segunda_via",
+          first_inbound_at: "2026-12-07T10:00:00Z",
+          first_response_at: "2026-12-07T10:00:10Z",
+          resolved_at: "2026-12-07T10:05:00Z",
+          human_handoff: false,
+          reopen_count: 0,
+        },
+        {
+          id: "2",
+          status: "closed",
+          topic: "segunda_via",
+          first_inbound_at: "2026-12-07T11:00:00Z",
+          first_response_at: "2026-12-07T11:00:20Z",
+          resolved_at: "2026-12-07T11:15:00Z",
+          human_handoff: true,
+          reopen_count: 1,
+        },
+      ],
+      1.0,
+    );
+    expect(summary.totalConversations).toBe(2);
+    expect(summary.resolvedCount).toBe(2);
+    expect(summary.autonomousResolvedCount).toBe(1);
+    expect(summary.autonomousPct).toBe(50);
+    expect(summary.avgFirstResponseSec).toBe(15);
+    expect(summary.avgResolutionMin).toBe(10);
+    expect(summary.reopenedConversations).toBe(1);
+    expect(summary.reopenRatePct).toBe(50);
+    expect(summary.costPerResultUsd).toBe(0.5);
   });
 });

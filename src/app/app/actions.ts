@@ -125,7 +125,17 @@ export async function deleteFlow(id: string) {
 // ---------------------------------------------------------------------
 export async function setConversationStatus(id: string, status: "bot" | "human" | "closed") {
   const { supabase } = await requireSession();
-  await supabase.from("conversations").update({ status }).eq("id", id);
+  const nowIso = new Date().toISOString();
+  const metricsPatch =
+    status === "human"
+      ? { human_handoff: true }
+      : status === "closed"
+        ? { resolved_at: nowIso }
+        : { resolved_at: null };
+  const { error } = await supabase.from("conversations").update({ status, ...metricsPatch }).eq("id", id);
+  if (error) {
+    await supabase.from("conversations").update({ status }).eq("id", id);
+  }
   revalidatePath("/app/inbox");
 }
 
