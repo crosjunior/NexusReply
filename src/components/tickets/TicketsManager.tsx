@@ -302,7 +302,7 @@ export function TicketsManager({
         open={open}
         onClose={() => setOpen(false)}
         title="Novo chamado"
-        size="lg"
+        size="xl"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Cancelar</button>
@@ -312,13 +312,13 @@ export function TicketsManager({
       >
         <form id="ticket-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
-          <Field label="Assunto" required>
-            <input className="input" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
-          </Field>
-          <Field label="Descrição">
-            <textarea className="input min-h-24" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </Field>
           <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Assunto" required className="sm:col-span-2">
+              <input className="input" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
+            </Field>
+            <Field label="Categoria">
+              <input className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Ex.: Financeiro, Comercial" />
+            </Field>
             <Field label="Tipo">
               <select className="input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
                 {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -333,15 +333,6 @@ export function TicketsManager({
               <select className="input" value={form.urgency} onChange={(e) => setForm({ ...form, urgency: e.target.value as Urgency })}>
                 {Object.entries(URGENCY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
-            </Field>
-          </div>
-          <p className="flex items-center gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-xs">
-            Prioridade calculada pela matriz: <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${PRIORITY_STYLES[previewPriority]}`}>{previewPriority}</span>
-            <span className="text-zinc-500">— o SLA é aplicado automaticamente.</span>
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Categoria">
-              <input className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Ex.: Financeiro, Acesso, Comercial" />
             </Field>
             <Field label="Fila">
               <select className="input" value={form.queueId} onChange={(e) => setForm({ ...form, queueId: e.target.value })}>
@@ -361,7 +352,7 @@ export function TicketsManager({
                 {companies.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </Field>
-            <Field label="Produto/serviço">
+            <Field label="Produto/serviço" className="sm:col-span-2">
               <select className="input" value={form.productId} onChange={(e) => setForm({ ...form, productId: e.target.value })}>
                 <option value="">—</option>
                 {products.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
@@ -374,6 +365,14 @@ export function TicketsManager({
               </select>
             </Field>
           </div>
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-zinc-50 px-3 py-1.5 text-xs">
+            <span>Prioridade pela matriz:</span>
+            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${PRIORITY_STYLES[previewPriority]}`}>{previewPriority}</span>
+            <span className="text-zinc-500">— SLA aplicado automaticamente.</span>
+          </div>
+          <Field label="Descrição">
+            <textarea rows={2} className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </Field>
         </form>
       </Modal>
     </div>

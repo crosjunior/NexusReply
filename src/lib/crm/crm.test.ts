@@ -25,6 +25,8 @@ import {
   parseMoney,
   parseTabular,
 } from "./import";
+import { buildBrandCssVars } from "../brand/theme";
+import { formatProductDescription, parseProductDetails } from "./products";
 
 describe("RBAC por perfil de acesso", () => {
   it("administrador administra tudo e atendente não acessa auditoria", () => {
@@ -251,5 +253,34 @@ describe("Importação e qualidade de dados", () => {
     expect(csvSafe("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
     expect(csvSafe("a;b")).toBe('"a;b"');
     expect(csvSafe("normal")).toBe("normal");
+  });
+});
+
+describe("Identidade da marca e catálogo genérico", () => {
+  it("gera paleta CSS dinâmica a partir das cores da empresa", () => {
+    expect(buildBrandCssVars("")).toEqual({});
+    const vars = buildBrandCssVars("#0c4a6e", "#0284c7");
+    expect(vars["--color-brand-600"]).toBe("#0c4a6e");
+    expect(vars["--color-brand-secondary"]).toBe("#0284c7");
+    expect(vars["--color-brand-50"]).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it("extrai e serializa metadados genéricos de produtos com compatibilidade retroativa", () => {
+    const desc = formatProductDescription("Unidade pronta para operação.", {
+      availability_status: "negotiating",
+      offer_type: "rent",
+      subcategory: "Âncora",
+      location: "1º Piso · Ala Kennedy",
+      attributes: { "Área (ABL)": "1.781,91 m²", "Piso": "1º" },
+      tags: ["ancora", "villamar"],
+    });
+    const parsed = parseProductDetails({ description: desc, kind: "product", recurrence: "monthly" });
+    expect(parsed.availability_status).toBe("negotiating");
+    expect(parsed.offer_type).toBe("rent");
+    expect(parsed.subcategory).toBe("Âncora");
+    expect(parsed.location).toBe("1º Piso · Ala Kennedy");
+    expect(parsed.attributes["Área (ABL)"]).toBe("1.781,91 m²");
+    expect(parsed.tags).toEqual(["ancora", "villamar"]);
+    expect(parsed.summary).toBe("Unidade pronta para operação.");
   });
 });

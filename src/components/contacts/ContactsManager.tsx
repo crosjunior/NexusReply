@@ -634,81 +634,80 @@ export function ContactsManager({
 
       {/* Modal Criar / Editar Contato Completo */}
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-zinc-900">{editingId ? "Editar Contato" : "Novo Contato"}</h3>
-              <button onClick={() => setFormOpen(false)} className="text-zinc-400 hover:text-zinc-600 text-sm font-bold">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label={editingId ? "Editar Contato" : "Novo Contato"}>
+          <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-2xl ring-1 ring-black/5">
+            <div className="flex items-center justify-between border-b border-zinc-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-6 py-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-900">{editingId ? "Editar Contato" : "Novo Contato"}</h3>
+                <p className="text-xs text-zinc-500">Dados cadastrais, origem, endereço e redes sociais</p>
+              </div>
+              <button type="button" onClick={() => setFormOpen(false)} className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700" aria-label="Fechar">
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleSaveContact} className="space-y-4">
+            <form id="contact-edit-form" onSubmit={handleSaveContact} className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
               {/* Foto + Recuperar do IG/WA */}
-              <div className="flex items-center gap-4 rounded-xl bg-zinc-50 p-3.5 border border-zinc-200">
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5">
                 {profilePic ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={profilePic} alt="" className="h-14 w-14 rounded-full object-cover border border-zinc-200" />
+                  <img src={profilePic} alt="" className="h-11 w-11 rounded-full border border-zinc-200 object-cover" />
                 ) : (
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-brand-100 text-lg font-bold text-brand-700">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-700">
                     {(name || username || "?").slice(0, 1).toUpperCase()}
                   </div>
                 )}
-                <div className="flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleRecoverPhoto}
-                      disabled={fetchingPhoto}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
-                    >
-                      {fetchingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
-                      Recuperar foto (WhatsApp / Instagram)
-                    </button>
-                  </div>
-                  <input
-                    type="url"
-                    value={profilePic}
-                    onChange={(e) => setProfilePic(e.target.value)}
-                    placeholder="Ou cole a URL da foto..."
-                    className="input w-full text-xs"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={handleRecoverPhoto}
+                  disabled={fetchingPhoto}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
+                >
+                  {fetchingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                  Recuperar foto (WA/IG)
+                </button>
+                <input
+                  type="url"
+                  value={profilePic}
+                  onChange={(e) => setProfilePic(e.target.value)}
+                  placeholder="Ou cole a URL da foto..."
+                  className="input min-w-52 flex-1 text-xs"
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Nome completo *</label>
-                  <input value={name} onChange={(e) => setName(e.target.value)} className="input w-full text-sm" required />
+                  <label className="label">Nome completo *</label>
+                  <input value={name} onChange={(e) => setName(e.target.value)} className="input" required />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">E-mail</label>
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input w-full text-sm" />
+                  <label className="label">E-mail</label>
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Telefone / WhatsApp (com DDI+DDD)</label>
+                  <label className="label">Telefone / WhatsApp</label>
                   <input
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="5531999999999"
-                    className="input w-full text-sm font-mono"
+                    className="input font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Empresa</label>
-                  <input value={company} onChange={(e) => setCompany(e.target.value)} className="input w-full text-sm" />
+                  <label className="label">Empresa</label>
+                  <input value={company} onChange={(e) => setCompany(e.target.value)} className="input" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Data de aniversário</label>
-                  <input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="input w-full text-sm" />
+                  <label className="label">Data de aniversário</label>
+                  <input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="input" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Responsável pelo contato</label>
-                  <input value={responsible} onChange={(e) => setResponsible(e.target.value)} className="input w-full text-sm" />
+                  <label className="label">Responsável</label>
+                  <input value={responsible} onChange={(e) => setResponsible(e.target.value)} className="input" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Origem do Lead</label>
-                  <select value={leadSource} onChange={(e) => setLeadSource(e.target.value)} className="input w-full text-sm">
+                  <label className="label">Origem do Lead</label>
+                  <select value={leadSource} onChange={(e) => setLeadSource(e.target.value)} className="input">
                     <option value="">Selecione...</option>
                     {LEAD_SOURCES.map((s) => (
                       <option key={s} value={s}>
@@ -718,8 +717,8 @@ export function ContactsManager({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Interesse</label>
-                  <select value={interest} onChange={(e) => setInterest(e.target.value)} className="input w-full text-sm">
+                  <label className="label">Interesse</label>
+                  <select value={interest} onChange={(e) => setInterest(e.target.value)} className="input">
                     <option value="">Selecione...</option>
                     {CONTACT_INTERESTS.map((i) => (
                       <option key={i} value={i}>
@@ -731,229 +730,218 @@ export function ContactsManager({
               </div>
 
               {/* Endereço com CEP automático */}
-              <div className="rounded-xl border border-zinc-200 p-4 space-y-3">
+              <div className="space-y-2 rounded-xl border border-zinc-200/80 p-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wide text-zinc-600">Endereço Completo</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">Endereço Completo</span>
                   {cepLoading && <span className="text-[11px] text-brand-600">Buscando CEP...</span>}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">CEP (busca automática)</label>
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">CEP</label>
                     <input
                       value={address.cep ?? ""}
                       onChange={(e) => handleCepChange(e.target.value)}
                       placeholder="00000000"
                       maxLength={8}
-                      className="input w-full text-xs font-mono"
+                      className="input text-xs font-mono"
                     />
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Logradouro / Rua</label>
+                  <div className="col-span-2 sm:col-span-3">
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Logradouro / Rua</label>
                     <input
                       value={address.street ?? ""}
                       onChange={(e) => setAddress((p) => ({ ...p, street: e.target.value }))}
-                      className="input w-full text-xs"
+                      className="input text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Número</label>
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Número</label>
                     <input
                       value={address.number ?? ""}
                       onChange={(e) => setAddress((p) => ({ ...p, number: e.target.value }))}
-                      className="input w-full text-xs"
+                      className="input text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Complemento</label>
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Complemento</label>
                     <input
                       value={address.complement ?? ""}
                       onChange={(e) => setAddress((p) => ({ ...p, complement: e.target.value }))}
-                      className="input w-full text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Bairro</label>
-                    <input
-                      value={address.neighborhood ?? ""}
-                      onChange={(e) => setAddress((p) => ({ ...p, neighborhood: e.target.value }))}
-                      className="input w-full text-xs"
+                      className="input text-xs"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Cidade</label>
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Bairro</label>
+                    <input
+                      value={address.neighborhood ?? ""}
+                      onChange={(e) => setAddress((p) => ({ ...p, neighborhood: e.target.value }))}
+                      className="input text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Cidade</label>
                     <input
                       value={address.city ?? ""}
                       onChange={(e) => setAddress((p) => ({ ...p, city: e.target.value }))}
-                      className="input w-full text-xs"
+                      className="input text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">UF</label>
+                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">UF</label>
                     <input
                       value={address.state ?? ""}
                       onChange={(e) => setAddress((p) => ({ ...p, state: e.target.value.toUpperCase().slice(0, 2) }))}
                       maxLength={2}
-                      className="input w-full text-xs uppercase"
+                      className="input text-xs uppercase"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Redes Sociais */}
-              <div className="rounded-xl border border-zinc-200 p-4 space-y-3">
-                <span className="block text-xs font-bold uppercase tracking-wide text-zinc-600">Redes Sociais</span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <input
-                    value={social.instagram ?? (username ? `@${username}` : "")}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setSocial((p) => ({ ...p, instagram: v }));
-                      if (!username) setUsername(v.replace(/^@/, ""));
-                    }}
-                    placeholder="Instagram (@usuario)"
-                    className="input w-full text-xs"
-                  />
-                  <input
-                    value={social.linkedin ?? ""}
-                    onChange={(e) => setSocial((p) => ({ ...p, linkedin: e.target.value }))}
-                    placeholder="LinkedIn (URL ou usuário)"
-                    className="input w-full text-xs"
-                  />
-                  <input
-                    value={social.facebook ?? ""}
-                    onChange={(e) => setSocial((p) => ({ ...p, facebook: e.target.value }))}
-                    placeholder="Facebook"
-                    className="input w-full text-xs"
-                  />
-                  <input
-                    value={social.website ?? ""}
-                    onChange={(e) => setSocial((p) => ({ ...p, website: e.target.value }))}
-                    placeholder="Site / Portfolio"
-                    className="input w-full text-xs"
+              {/* Redes Sociais + Comentários */}
+              <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+                <div className="space-y-2 rounded-xl border border-zinc-200/80 p-3">
+                  <span className="block text-[11px] font-bold uppercase tracking-wide text-zinc-500">Redes Sociais</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={social.instagram ?? (username ? `@${username}` : "")}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSocial((p) => ({ ...p, instagram: v }));
+                        if (!username) setUsername(v.replace(/^@/, ""));
+                      }}
+                      placeholder="Instagram (@usuario)"
+                      className="input text-xs"
+                    />
+                    <input
+                      value={social.linkedin ?? ""}
+                      onChange={(e) => setSocial((p) => ({ ...p, linkedin: e.target.value }))}
+                      placeholder="LinkedIn (URL ou usuário)"
+                      className="input text-xs"
+                    />
+                    <input
+                      value={social.facebook ?? ""}
+                      onChange={(e) => setSocial((p) => ({ ...p, facebook: e.target.value }))}
+                      placeholder="Facebook"
+                      className="input text-xs"
+                    />
+                    <input
+                      value={social.website ?? ""}
+                      onChange={(e) => setSocial((p) => ({ ...p, website: e.target.value }))}
+                      placeholder="Site / Portfolio"
+                      className="input text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 rounded-xl border border-zinc-200/80 p-3">
+                  <label className="block text-[11px] font-bold uppercase tracking-wide text-zinc-500">Comentários sobre o contato</label>
+                  <textarea
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Observações importantes, contexto da negociação, preferências..."
+                    className="input text-xs"
                   />
                 </div>
               </div>
 
-              {/* Comentários */}
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Comentários sobre o contato</label>
-                <textarea
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Observações importantes, contexto da negociação, preferências..."
-                  className="input w-full text-sm"
-                />
-              </div>
-
               {formError && (
-                <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-800">{formError}</div>
+                <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">{formError}</div>
               )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
-                >
-                  {saving ? "Salvando..." : "Salvar Contato"}
-                </button>
-              </div>
             </form>
+
+            <div className="flex justify-end gap-2 border-t border-zinc-100 bg-zinc-50/80 px-6 py-3">
+              <button type="button" onClick={() => setFormOpen(false)} className="btn-secondary text-xs">
+                Cancelar
+              </button>
+              <button type="submit" form="contact-edit-form" disabled={saving} className="btn-primary text-xs">
+                {saving ? "Salvando..." : "Salvar Contato"}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Modal Importar CSV / Markdown */}
       {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="font-bold text-zinc-900">Importar Contatos (CSV ou Markdown)</h3>
-              <button onClick={() => setImportOpen(false)} className="text-zinc-400 hover:text-zinc-600 text-sm font-bold">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-4 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Importar Contatos">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-2xl ring-1 ring-black/5">
+            <div className="flex items-center justify-between border-b border-zinc-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-6 py-3.5">
+              <h3 className="text-sm font-semibold text-zinc-900">Importar Contatos (CSV ou Markdown)</h3>
+              <button onClick={() => setImportOpen(false)} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700">
                 ✕
               </button>
             </div>
 
-            <p className="text-xs text-zinc-500">
-              Envie um arquivo <code>.csv</code> ou <code>.md</code> (tabela Markdown ou lista <code>- Nome: ...</code>), ou cole o conteúdo abaixo. Colunas aceitas:{" "}
-              <code>nome, email, telefone, empresa, aniversario, cep, origem, interesse, responsavel, comentarios, instagram</code>.
-            </p>
+            <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
+              <p className="text-xs text-zinc-500">
+                Envie um arquivo <code>.csv</code> ou <code>.md</code> (tabela Markdown ou lista <code>- Nome: ...</code>), ou cole o conteúdo abaixo. Colunas aceitas:{" "}
+                <code>nome, email, telefone, empresa, aniversario, cep, origem, interesse, responsavel, comentarios, instagram</code>.
+              </p>
 
-            <div>
               <input
                 type="file"
                 accept=".csv,.md,.txt"
                 onChange={handleImportFile}
                 className="block w-full text-xs text-zinc-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-brand-700 hover:file:bg-brand-100"
               />
+
+              <textarea
+                rows={5}
+                value={importRaw}
+                onChange={(e) => {
+                  setImportRaw(e.target.value);
+                  setParsedPreview(parseContactsImport(e.target.value));
+                }}
+                placeholder={`nome,email,telefone,empresa,origem,interesse\nMaria Silva,maria@empresa.com,5531999998888,Empresa X,WhatsApp,Orçamento / Proposta`}
+                className="input w-full font-mono text-xs"
+              />
+
+              {parsedPreview.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-zinc-200">
+                  <div className="bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700">
+                    Pré-visualização ({parsedPreview.length} contatos detectados)
+                  </div>
+                  <div className="max-h-40 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="border-b border-zinc-200 text-zinc-500">
+                        <tr>
+                          <th className="px-3 py-1.5 text-left">Nome</th>
+                          <th className="px-3 py-1.5 text-left">E-mail</th>
+                          <th className="px-3 py-1.5 text-left">Telefone</th>
+                          <th className="px-3 py-1.5 text-left">Empresa</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {parsedPreview.slice(0, 10).map((r, i) => (
+                          <tr key={i}>
+                            <td className="px-3 py-1.5">{r.name || "—"}</td>
+                            <td className="px-3 py-1.5">{r.email || "—"}</td>
+                            <td className="px-3 py-1.5 font-mono">{r.phone_number || "—"}</td>
+                            <td className="px-3 py-1.5">{r.company || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {importError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">{importError}</div>
+              )}
             </div>
 
-            <textarea
-              rows={6}
-              value={importRaw}
-              onChange={(e) => {
-                setImportRaw(e.target.value);
-                setParsedPreview(parseContactsImport(e.target.value));
-              }}
-              placeholder={`nome,email,telefone,empresa,origem,interesse\nMaria Silva,maria@empresa.com,5531999998888,Empresa X,WhatsApp,Orçamento / Proposta`}
-              className="input w-full font-mono text-xs"
-            />
-
-            {parsedPreview.length > 0 && (
-              <div className="rounded-xl border border-zinc-200 overflow-hidden">
-                <div className="bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700">
-                  Pré-visualização ({parsedPreview.length} contatos detectados)
-                </div>
-                <div className="max-h-40 overflow-y-auto">
-                  <table className="w-full text-xs">
-                    <thead className="border-b border-zinc-200 text-zinc-500">
-                      <tr>
-                        <th className="px-3 py-1.5 text-left">Nome</th>
-                        <th className="px-3 py-1.5 text-left">E-mail</th>
-                        <th className="px-3 py-1.5 text-left">Telefone</th>
-                        <th className="px-3 py-1.5 text-left">Empresa</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100">
-                      {parsedPreview.slice(0, 10).map((r, i) => (
-                        <tr key={i}>
-                          <td className="px-3 py-1.5">{r.name || "—"}</td>
-                          <td className="px-3 py-1.5">{r.email || "—"}</td>
-                          <td className="px-3 py-1.5 font-mono">{r.phone_number || "—"}</td>
-                          <td className="px-3 py-1.5">{r.company || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {importError && (
-              <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-800">{importError}</div>
-            )}
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-              >
+            <div className="flex justify-end gap-2 border-t border-zinc-100 bg-zinc-50/80 px-6 py-3">
+              <button type="button" onClick={() => setImportOpen(false)} className="btn-secondary text-xs">
                 Cancelar
               </button>
               <button
                 type="button"
                 disabled={importing || parsedPreview.length === 0}
                 onClick={handleConfirmImport}
-                className="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                className="btn-primary text-xs"
               >
                 {importing ? "Importando..." : `Importar ${parsedPreview.length} contato(s)`}
               </button>
@@ -964,99 +952,97 @@ export function ContactsManager({
 
       {/* Modal Enviar Mensagem Direta via WhatsApp + Seletor de Templates */}
       {waModalContact && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-4 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Enviar Mensagem via WhatsApp">
+          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-2xl ring-1 ring-black/5">
+            <div className="flex items-center justify-between border-b border-zinc-100 bg-gradient-to-r from-emerald-50/70 via-white to-white px-6 py-3.5">
               <div className="flex items-center gap-2">
-                <Send className="h-5 w-5 text-emerald-600" />
-                <h3 className="font-bold text-zinc-900">Enviar Mensagem via WhatsApp</h3>
+                <Send className="h-4 w-4 text-emerald-600" />
+                <h3 className="text-sm font-semibold text-zinc-900">Enviar Mensagem via WhatsApp</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setWaModalContact(null)}
-                className="text-zinc-400 hover:text-zinc-600 text-sm font-bold"
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleSendDirectWa} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-zinc-50 p-3 border border-zinc-200">
+            <form id="wa-direct-form" onSubmit={handleSendDirectWa} className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-zinc-500">Nome do contato</label>
-                  <div className="text-sm font-bold text-zinc-900 mt-0.5">
+                  <div className="mt-0.5 text-sm font-bold text-zinc-900">
                     {waModalContact.name || (waModalContact.username ? `@${waModalContact.username}` : "Sem nome")}
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-zinc-500 mb-1">Telefone (DDI + DDD)</label>
+                  <label className="mb-1 block text-[11px] font-semibold text-zinc-500">Telefone (DDI + DDD)</label>
                   <input
                     type="text"
                     value={waPhone}
                     onChange={(e) => setWaPhone(e.target.value)}
                     placeholder="5531999999999"
-                    className="input w-full text-xs font-mono"
+                    className="input w-full font-mono text-xs"
                     required
                   />
                 </div>
               </div>
 
-              {waSenders.length > 1 && (
+              <div className={`grid gap-3 ${waSenders.length > 1 ? "sm:grid-cols-2" : ""}`}>
+                {waSenders.length > 1 && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-zinc-700">Enviar pelo número:</label>
+                    <select value={waSenderId} onChange={(e) => setWaSenderId(e.target.value)} className="input w-full text-xs">
+                      {waSenders.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Enviar pelo número:</label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="flex items-center gap-1 text-xs font-semibold text-zinc-700">
+                      <FileText className="h-3.5 w-3.5 text-brand-600" /> Template rápido
+                    </label>
+                    <a href="/app/templates" className="text-[11px] text-brand-600 hover:underline">
+                      Gerenciar
+                    </a>
+                  </div>
                   <select
-                    value={waSenderId}
-                    onChange={(e) => setWaSenderId(e.target.value)}
+                    value={selectedTemplateId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedTemplateId(id);
+                      const tpl = waTemplates.find((t) => t.id === id);
+                      if (tpl) {
+                        setWaMsg(
+                          applyTemplateVariables(tpl.content, {
+                            ...waModalContact,
+                            phone_number: waPhone || waModalContact.phone_number,
+                          }),
+                        );
+                      }
+                    }}
                     className="input w-full text-xs"
                   >
-                    {waSenders.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.label}
+                    <option value="">
+                      {waTemplates.length > 0 ? "Selecione um template..." : "Nenhum template cadastrado"}
+                    </option>
+                    {waTemplates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        [{t.category}] {t.name}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1">
-                    <FileText className="h-3.5 w-3.5 text-brand-600" /> Preenchimento rápido com Template
-                  </label>
-                  <a href="/app/templates" className="text-[11px] text-brand-600 hover:underline">
-                    Gerenciar templates
-                  </a>
-                </div>
-                <select
-                  value={selectedTemplateId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setSelectedTemplateId(id);
-                    const tpl = waTemplates.find((t) => t.id === id);
-                    if (tpl) {
-                      setWaMsg(
-                        applyTemplateVariables(tpl.content, {
-                          ...waModalContact,
-                          phone_number: waPhone || waModalContact.phone_number,
-                        }),
-                      );
-                    }
-                  }}
-                  className="input w-full text-xs"
-                >
-                  <option value="">
-                    {waTemplates.length > 0 ? "Selecione um template para preencher..." : "Nenhum template cadastrado ainda"}
-                  </option>
-                  {waTemplates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      [{t.category}] {t.name}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Mensagem</label>
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">Mensagem</label>
                 <textarea
                   rows={4}
                   value={waMsg}
@@ -1071,44 +1057,41 @@ export function ContactsManager({
                 <div
                   className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
                     waResult.ok
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                      : "bg-red-50 border-red-200 text-red-800"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-red-200 bg-red-50 text-red-800"
                   }`}
                 >
                   {waResult.ok ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                   ) : (
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
                   )}
                   <span>{waResult.text}</span>
                 </div>
               )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setWaModalContact(null)}
-                  className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-                >
-                  Fechar
-                </button>
-                <button
-                  type="submit"
-                  disabled={sendingWa}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {sendingWa ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Enviando...
-                    </>
-                  ) : (
-                    <>
-                      <Send className="h-3.5 w-3.5" /> Enviar WhatsApp
-                    </>
-                  )}
-                </button>
-              </div>
             </form>
+
+            <div className="flex justify-end gap-2 border-t border-zinc-100 bg-zinc-50/80 px-6 py-3">
+              <button type="button" onClick={() => setWaModalContact(null)} className="btn-secondary text-xs">
+                Fechar
+              </button>
+              <button
+                type="submit"
+                form="wa-direct-form"
+                disabled={sendingWa}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {sendingWa ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Enviando...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" /> Enviar WhatsApp
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

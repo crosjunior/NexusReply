@@ -70,6 +70,7 @@ export async function updateCompanyProfile(input: {
 
 export async function updateCompanyBrand(brand: {
   primary_color: string;
+  secondary_color?: string;
   logo_url?: string;
   portal_title?: string;
   portal_greeting?: string;
@@ -94,6 +95,7 @@ export async function updateCompanyBrand(brand: {
     });
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
     return { ok: true };
   } catch (err) {
     return fail(err);
@@ -130,6 +132,7 @@ export async function updateBusinessHours(bh: {
     });
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
     return { ok: true };
   } catch (err) {
     return fail(err);
@@ -287,6 +290,7 @@ export async function updateMemberAccess(input: {
     });
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
     return { ok: true };
   } catch (err) {
     return fail(err);

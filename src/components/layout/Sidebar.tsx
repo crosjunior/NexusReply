@@ -12,12 +12,14 @@ export function Sidebar({
   isSuperAdmin,
   profileLabel,
   brandColor,
+  logoUrl,
 }: {
   allowed: string[];
   workspaceName: string;
   isSuperAdmin: boolean;
   profileLabel: string;
   brandColor?: string | null;
+  logoUrl?: string | null;
 }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
@@ -58,18 +60,24 @@ export function Sidebar({
     >
       <div className="flex h-14 items-center gap-2 border-b border-zinc-100 px-3">
         {!collapsed && (
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-base font-semibold">
-              <span style={brandColor ? { color: brandColor } : undefined} className={brandColor ? "" : "text-brand-600"}>
-                Nexus
-              </span>
-              <span className="-ml-2">Reply</span>
-              {isSuperAdmin && (
-                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">ADMIN</span>
-              )}
-            </div>
-            <div className="truncate text-[11px] text-zinc-500">
-              {workspaceName} · {profileLabel}
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            {logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={logoUrl} alt="" className="h-7 w-7 shrink-0 rounded-lg border border-zinc-200 object-cover" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-base font-semibold">
+                <span style={brandColor ? { color: brandColor } : undefined} className={brandColor ? "" : "text-brand-600"}>
+                  Nexus
+                </span>
+                <span className="-ml-2">Reply</span>
+                {isSuperAdmin && (
+                  <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">ADMIN</span>
+                )}
+              </div>
+              <div className="truncate text-[11px] text-zinc-500">
+                {workspaceName} · {profileLabel}
+              </div>
             </div>
           </div>
         )}

@@ -218,6 +218,7 @@ export function ActivitiesManager({
         open={open}
         onClose={() => setOpen(false)}
         title="Nova atividade"
+        size="lg"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>Cancelar</button>
@@ -227,7 +228,7 @@ export function ActivitiesManager({
       >
         <form id="activity-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Tipo">
               <select className="input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
                 {Object.entries(ACTIVITY_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -240,13 +241,11 @@ export function ActivitiesManager({
                 <option value="high">Alta</option>
               </select>
             </Field>
-          </div>
-          <Field label="Título" required>
-            <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required placeholder="Ex.: Ligar para apresentar proposta" />
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Prazo">
               <input className="input" type="datetime-local" value={toLocalInput(form.due_at)} onChange={(e) => setForm({ ...form, due_at: e.target.value ? new Date(e.target.value).toISOString() : null })} />
+            </Field>
+            <Field label="Título" required className="sm:col-span-3">
+              <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required placeholder="Ex.: Ligar para apresentar proposta" />
             </Field>
             <Field label="Responsável">
               <select className="input" value={form.owner_user_id ?? ""} onChange={(e) => setForm({ ...form, owner_user_id: e.target.value || null })}>
@@ -267,7 +266,7 @@ export function ActivitiesManager({
             </Field>
           </div>
           <Field label="Descrição">
-            <textarea className="input min-h-20" value={form.description ?? ""} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <textarea rows={2} className="input" value={form.description ?? ""} onChange={(e) => setForm({ ...form, description: e.target.value })} />
           </Field>
         </form>
       </Modal>

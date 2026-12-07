@@ -9,6 +9,8 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { TopBar } from "@/components/layout/TopBar";
 import { NAV_GROUPS } from "@/components/layout/nav-config";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
+import { buildBrandCssVars } from "@/lib/brand/theme";
+import type { CSSProperties } from "react";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { workspaceName, user, workspace, workspaceId, role, accessProfile, memberEmail, brand } = await requireSession();
@@ -74,16 +76,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .filter((i) => !i.superAdminOnly && (!i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C")))
     .map((i) => i.href);
 
-  const brandColor = ((brand as { primary_color?: string } | null)?.primary_color ?? null) || null;
+  const brandObj = (brand as { primary_color?: string; secondary_color?: string; logo_url?: string } | null) ?? {};
+  const brandColor = brandObj.primary_color || null;
+  const brandLogoUrl = brandObj.logo_url || null;
+  const brandVars = buildBrandCssVars(brandObj.primary_color, brandObj.secondary_color) as CSSProperties;
 
   return (
-    <div className="flex h-full flex-col md:flex-row">
+    <div className="flex h-full flex-col md:flex-row" style={brandVars}>
       <Sidebar
         allowed={allowed}
         workspaceName={workspaceName}
         isSuperAdmin={workspace.isSuperAdmin}
         profileLabel={profileLabel}
         brandColor={brandColor}
+        logoUrl={brandLogoUrl}
       />
 
       <main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0 flex flex-col">

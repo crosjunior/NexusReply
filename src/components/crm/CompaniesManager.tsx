@@ -233,7 +233,7 @@ export function CompaniesManager({
         open={open}
         onClose={() => setOpen(false)}
         title={form.id ? "Editar empresa" : "Nova empresa"}
-        size="lg"
+        size="xl"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setOpen(false)}>
@@ -245,21 +245,21 @@ export function CompaniesManager({
           </>
         }
       >
-        <form id="company-form" onSubmit={submit} className="space-y-4">
+        <form id="company-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Razão social / nome" required>
               <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             </Field>
             <Field label="Nome fantasia">
               <input className="input" value={form.trade_name} onChange={(e) => setForm({ ...form, trade_name: e.target.value })} />
             </Field>
-            <Field label="CNPJ" hint="Validado automaticamente (dígitos verificadores)">
+            <Field label="CNPJ" hint="Dígitos verificadores validados">
               <input className="input font-mono" value={form.cnpj} onChange={(e) => setForm({ ...form, cnpj: e.target.value })} placeholder="00.000.000/0000-00" />
             </Field>
             <Field label="Matriz (hierarquia)">
               <select className="input" value={form.parent_id ?? ""} onChange={(e) => setForm({ ...form, parent_id: e.target.value || null })}>
-                <option value="">— Empresa independente / matriz —</option>
+                <option value="">— Independente / matriz —</option>
                 {items
                   .filter((c) => c.id !== form.id)
                   .map((c) => (
@@ -285,21 +285,21 @@ export function CompaniesManager({
                 ))}
               </select>
             </Field>
-            <Field label="Site">
-              <input className="input" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} placeholder="https://" />
-            </Field>
             <Field label="Telefone">
               <input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
             </Field>
             <Field label="E-mail">
               <input className="input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </Field>
-            <Field label="Tags (separadas por vírgula)">
+            <Field label="Site">
+              <input className="input" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} placeholder="https://" />
+            </Field>
+            <Field label="Tags (separadas por vírgula)" className="sm:col-span-3">
               <input className="input" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="cliente-vip, parceiro" />
             </Field>
           </div>
           <Field label="Observações">
-            <textarea className="input min-h-20" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            <textarea rows={2} className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
         </form>
       </Modal>

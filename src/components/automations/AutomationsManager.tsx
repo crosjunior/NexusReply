@@ -237,7 +237,7 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
         open={open}
         onClose={() => setOpen(false)}
         title={form.id ? "Editar automação" : "Nova automação"}
-        size="lg"
+        size="xl"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={runDry} disabled={pending}><FlaskConical className="h-4 w-4" /> Dry-run</button>
@@ -245,9 +245,9 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
           </>
         }
       >
-        <form id="automation-form" onSubmit={submit} className="space-y-4">
+        <form id="automation-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Nome" required><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
             <Field label="Status">
               <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as AutomationInput["status"] })}>
@@ -256,12 +256,12 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
                 <option value="paused">Pausada</option>
               </select>
             </Field>
+            <Field label="1. Gatilho (quando)">
+              <select className="input" value={form.trigger_type} onChange={(e) => setForm({ ...form, trigger_type: e.target.value as TriggerType })}>
+                {TRIGGERS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+              </select>
+            </Field>
           </div>
-          <Field label="1. Gatilho (quando)">
-            <select className="input" value={form.trigger_type} onChange={(e) => setForm({ ...form, trigger_type: e.target.value as TriggerType })}>
-              {TRIGGERS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
-            </select>
-          </Field>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between"><span className="label mb-0">2. Condições (todas devem ser verdadeiras)</span>

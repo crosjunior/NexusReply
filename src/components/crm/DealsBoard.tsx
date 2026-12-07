@@ -387,6 +387,7 @@ export function DealsBoard({
         open={newOpen}
         onClose={() => setNewOpen(false)}
         title="Novo negócio"
+        size="lg"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setNewOpen(false)}>Cancelar</button>
@@ -396,17 +397,25 @@ export function DealsBoard({
       >
         <form id="deal-form" onSubmit={submitNew} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
-          <Field label="Título" required>
-            <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required placeholder="Ex.: Locação de loja – Shopping Villamar" />
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Título" required className="sm:col-span-2">
+              <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required placeholder="Ex.: Locação de loja – Shopping Villamar" />
+            </Field>
+            <Field label="Valor (R$)">
+              <input className="input" type="number" min={0} step="0.01" value={form.value ?? 0} onChange={(e) => setForm({ ...form, value: Number(e.target.value) })} />
+            </Field>
             <Field label="Etapa inicial">
               <select className="input" value={form.stage_id ?? stages[0]?.id} onChange={(e) => setForm({ ...form, stage_id: e.target.value })}>
                 {stages.filter((s) => !s.is_won && !s.is_lost).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </Field>
-            <Field label="Valor (R$)">
-              <input className="input" type="number" min={0} step="0.01" value={form.value ?? 0} onChange={(e) => setForm({ ...form, value: Number(e.target.value) })} />
+            <Field label="Previsão de fechamento">
+              <input className="input" type="date" value={form.expected_close_date ?? ""} onChange={(e) => setForm({ ...form, expected_close_date: e.target.value || null })} />
+            </Field>
+            <Field label="Responsável">
+              <select className="input" value={form.owner_user_id ?? currentUserId} onChange={(e) => setForm({ ...form, owner_user_id: e.target.value })}>
+                {members.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
             </Field>
             <Field label="Contato">
               <select className="input" value={form.contact_id ?? ""} onChange={(e) => setForm({ ...form, contact_id: e.target.value || null })}>
@@ -420,16 +429,8 @@ export function DealsBoard({
                 {companies.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </Field>
-            <Field label="Previsão de fechamento">
-              <input className="input" type="date" value={form.expected_close_date ?? ""} onChange={(e) => setForm({ ...form, expected_close_date: e.target.value || null })} />
-            </Field>
-            <Field label="Responsável">
-              <select className="input" value={form.owner_user_id ?? currentUserId} onChange={(e) => setForm({ ...form, owner_user_id: e.target.value })}>
-                {members.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-              </select>
-            </Field>
             <Field label="Origem">
-              <input className="input" value={form.source ?? ""} onChange={(e) => setForm({ ...form, source: e.target.value })} placeholder="WhatsApp, indicação, evento..." />
+              <input className="input" value={form.source ?? ""} onChange={(e) => setForm({ ...form, source: e.target.value })} placeholder="WhatsApp, indicação..." />
             </Field>
           </div>
           {stages[0]?.required_fields?.length ? (

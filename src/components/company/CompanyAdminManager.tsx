@@ -63,6 +63,7 @@ export interface CompanyWorkspace {
   timezone: string;
   brand: {
     primary_color?: string;
+    secondary_color?: string;
     logo_url?: string;
     portal_title?: string;
     portal_greeting?: string;
@@ -206,6 +207,7 @@ export function CompanyAdminManager({
   // Marca / White-label
   const [brand, setBrand] = useState({
     primary_color: workspace.brand?.primary_color || "#7c3aed",
+    secondary_color: workspace.brand?.secondary_color || "#0284c7",
     logo_url: workspace.brand?.logo_url || "",
     portal_title: workspace.brand?.portal_title || `Central de Atendimento — ${workspace.trade_name || workspace.name}`,
     portal_greeting: workspace.brand?.portal_greeting || "Abra um chamado ou acompanhe o andamento pelo código de protocolo.",
@@ -416,18 +418,49 @@ export function CompanyAdminManager({
 
       {tab === "brand" && (
         <div className="card space-y-4 p-5">
-          <h2 className="text-base font-bold text-zinc-900">Identidade Visual & Portal White-Label</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">Identidade Visual & Portal White-Label</h2>
+              <p className="text-xs text-zinc-500">As cores salvas aqui personalizam botões, menus ativos, modais e o portal do cliente.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { label: "Villamar Azul", p: "#0c4a6e", s: "#0284c7" },
+                { label: "Violeta Padrão", p: "#7c3aed", s: "#a78bfa" },
+                { label: "Esmeralda", p: "#047857", s: "#10b981" },
+                { label: "Grafite & Ouro", p: "#1e293b", s: "#d97706" },
+              ].map((pal) => (
+                <button
+                  key={pal.label}
+                  type="button"
+                  disabled={!canManageCompany}
+                  onClick={() => setBrand({ ...brand, primary_color: pal.p, secondary_color: pal.s })}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
+                >
+                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: pal.p }} />
+                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: pal.s }} />
+                  {pal.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Cor primária da marca">
               <div className="flex items-center gap-2">
                 <input type="color" value={brand.primary_color} onChange={(e) => setBrand({ ...brand, primary_color: e.target.value })} disabled={!canManageCompany} className="h-9 w-12 rounded border border-zinc-200" />
-                <input className="input text-sm" value={brand.primary_color} onChange={(e) => setBrand({ ...brand, primary_color: e.target.value })} disabled={!canManageCompany} />
+                <input className="input text-sm font-mono" value={brand.primary_color} onChange={(e) => setBrand({ ...brand, primary_color: e.target.value })} disabled={!canManageCompany} />
+              </div>
+            </Field>
+            <Field label="Cor secundária / destaque">
+              <div className="flex items-center gap-2">
+                <input type="color" value={brand.secondary_color} onChange={(e) => setBrand({ ...brand, secondary_color: e.target.value })} disabled={!canManageCompany} className="h-9 w-12 rounded border border-zinc-200" />
+                <input className="input text-sm font-mono" value={brand.secondary_color} onChange={(e) => setBrand({ ...brand, secondary_color: e.target.value })} disabled={!canManageCompany} />
               </div>
             </Field>
             <Field label="URL do logotipo">
               <input className="input text-sm" value={brand.logo_url} onChange={(e) => setBrand({ ...brand, logo_url: e.target.value })} disabled={!canManageCompany} placeholder="https://..." />
             </Field>
-            <Field label="Título do Portal de Chamados">
+            <Field label="Título do Portal de Chamados" className="sm:col-span-2">
               <input className="input text-sm" value={brand.portal_title} onChange={(e) => setBrand({ ...brand, portal_title: e.target.value })} disabled={!canManageCompany} />
             </Field>
             <Field label="E-mail de suporte exibido ao cliente">

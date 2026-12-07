@@ -6,6 +6,12 @@ import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/con
 import { logAudit } from "@/lib/crm/audit";
 import { isValidCnpj, normalizeCnpj, normalizeEmail, normalizePhone } from "@/lib/crm/import";
 import { runAutomations } from "@/lib/crm/automation-runner";
+import {
+  formatProductDescription,
+  normalizeSearchText,
+  type AvailabilityStatus,
+  type OfferType,
+} from "@/lib/crm/products";
 
 // ---------------------------------------------------------------------
 // Empresas / contas
@@ -116,6 +122,12 @@ export interface ProductInput {
   sku?: string;
   kind: "product" | "service";
   category?: string;
+  subcategory?: string;
+  location?: string;
+  availability_status?: AvailabilityStatus;
+  offer_type?: OfferType;
+  tags?: string[];
+  attributes?: Record<string, string>;
   price: number;
   recurrence?: string;
   sla_hours?: number | null;
@@ -131,7 +143,15 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
     if (!input.name?.trim()) return { ok: false, error: "Informe o nome do produto/serviço." };
     if (!(Number(input.price) >= 0)) return { ok: false, error: "Preço inválido." };
     const db = admin();
-    const payload = {
+    const formattedDescription = formatProductDescription(input.description ?? "", {
+      availability_status: input.availability_status,
+      offer_type: input.offer_type,
+      subcategory: input.subcategory,
+      location: input.location,
+      tags: input.tags,
+      attributes: input.attributes,
+    });
+    const basePayload = {
       workspace_id: ctx.workspaceId,
       name: input.name.trim(),
       sku: input.sku?.trim() || null,
@@ -140,10 +160,29 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       price: Number(input.price) || 0,
       recurrence: input.recurrence || "one_time",
       sla_hours: input.sla_hours ? Number(input.sla_hours) : null,
-      description: input.description?.trim() || null,
+      description: formattedDescription || null,
       documentation_url: input.documentation_url?.trim() || null,
       status: input.status === "inactive" ? "inactive" : "active",
       updated_at: new Date().toISOString(),
+    };
+    const extendedPayload = {
+      ...basePayload,
+      availability_status: input.availability_status ?? "available",
+      offer_type: input.offer_type ?? (basePayload.kind === "service" ? "service" : "sale"),
+      subcategory: input.subcategory?.trim() || null,
+      location: input.location?.trim() || null,
+      tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+      attributes: input.attributes ?? {},
+      search_text: normalizeSearchText(
+        basePayload.name,
+        basePayload.sku,
+        basePayload.category,
+        input.subcategory,
+        input.location,
+        ...(input.tags ?? []),
+        ...Object.entries(input.attributes ?? {}).flat(),
+        input.description,
+      ),
     };
     if (input.sku) {
       let q = db.from("products").select("id").eq("workspace_id", ctx.workspaceId).eq("sku", input.sku.trim());
@@ -152,14 +191,20 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       if (dup && dup.length) return { ok: false, error: "SKU já utilizado por outro produto." };
     }
     if (input.id) {
-      const { error } = await db.from("products").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+      let { error } = await db.from("products").update(extendedPayload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+      if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
+        ({ error } = await db.from("products").update(basePayload).eq("id", input.id).eq("workspace_id", ctx.workspaceId));
+      }
       if (error) throw error;
       revalidatePath("/app/crm/products");
       return { ok: true, data: { id: input.id } };
     }
-    const { data, error } = await db.from("products").insert(payload).select("id").single();
-    if (error) throw error;
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "product", entityId: data.id, summary: `Produto ${payload.name} criado` });
+    let { data, error } = await db.from("products").insert(extendedPayload).select("id").single();
+    if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
+      ({ data, error } = await db.from("products").insert(basePayload).select("id").single());
+    }
+    if (error || !data) throw error ?? new Error("Falha ao criar item.");
+    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "product", entityId: data.id, summary: `Produto ${basePayload.name} criado` });
     revalidatePath("/app/crm/products");
     return { ok: true, data: { id: data.id } };
   } catch (err) {
