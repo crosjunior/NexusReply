@@ -6,21 +6,27 @@ import {
   Building,
   CheckCircle2,
   Clock,
+  Crop,
   ExternalLink,
   Globe,
   Lock,
   Palette,
+  Pencil,
   Plus,
   Save,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Trash2,
+  Upload,
   Users,
 } from "lucide-react";
 import {
   createPrivacyRequest,
   deleteCustomField,
+  deleteQueue,
   deleteTeam,
+  extractBrandFromWebsiteAction,
   saveCustomField,
   saveQueue,
   saveSlaPolicy,
@@ -32,6 +38,7 @@ import {
   updateMemberAccess,
   updatePrivacyStatus,
 } from "@/app/app/company/actions";
+import { LogoCropModal, type LogoFormat } from "@/components/company/LogoCropModal";
 import {
   ACTIONS,
   PROFILES,
@@ -66,6 +73,8 @@ export interface CompanyWorkspace {
     primary_color?: string;
     secondary_color?: string;
     logo_url?: string;
+    logo_format?: "square" | "rect";
+    font_family?: string;
     portal_title?: string;
     portal_greeting?: string;
     support_email?: string;
@@ -210,14 +219,35 @@ export function CompanyAdminManager({
     primary_color: workspace.brand?.primary_color || "#7c3aed",
     secondary_color: workspace.brand?.secondary_color || "#0284c7",
     logo_url: workspace.brand?.logo_url || "",
+    logo_format: (workspace.brand?.logo_format || "square") as LogoFormat,
+    font_family: workspace.brand?.font_family || "",
     portal_title: workspace.brand?.portal_title || `Central de Atendimento — ${workspace.trade_name || workspace.name}`,
     portal_greeting: workspace.brand?.portal_greeting || "Abra um chamado ou acompanhe o andamento pelo código de protocolo.",
     support_email: workspace.brand?.support_email || workspace.contact_email || "",
   });
+  const [siteForBrand, setSiteForBrand] = useState(workspace.website || "");
+  const [extractingBrand, setExtractingBrand] = useState(false);
+  const [cropState, setCropState] = useState<{
+    src: string;
+    format: LogoFormat;
+    naturalSize: { w: number; h: number } | null;
+  } | null>(null);
 
   // Equipes & Filas
-  const [teamForm, setTeamForm] = useState({ name: "", kind: "comercial", description: "", capacity: 5 });
-  const [queueForm, setQueueForm] = useState({ name: "", description: "" });
+  const [teamForm, setTeamForm] = useState<{
+    id?: string;
+    name: string;
+    kind: string;
+    description: string;
+    capacity: number;
+  }>({ name: "", kind: "comercial", description: "", capacity: 5 });
+  const [queueForm, setQueueForm] = useState<{
+    id?: string;
+    name: string;
+    description: string;
+    channels?: string[];
+    is_default?: boolean;
+  }>({ name: "", description: "" });
 
   // Horário comercial
   const bh = workspace.settings?.business_hours;
@@ -445,6 +475,52 @@ export function CompanyAdminManager({
               ))}
             </div>
           </div>
+          <div className="rounded-xl border border-brand-200 bg-brand-50/40 p-3.5 space-y-2">
+            <div className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-brand-600" /> Extrair identidade automaticamente do site da empresa
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                className="input bg-white text-xs flex-1"
+                value={siteForBrand}
+                onChange={(e) => setSiteForBrand(e.target.value)}
+                disabled={!canManageCompany}
+                placeholder="https://www.suaempresa.com.br"
+              />
+              <button
+                type="button"
+                disabled={!canManageCompany || extractingBrand || !siteForBrand.trim()}
+                onClick={async () => {
+                  setExtractingBrand(true);
+                  setFeedback(null);
+                  const res = await extractBrandFromWebsiteAction(siteForBrand);
+                  setExtractingBrand(false);
+                  if (!res.ok || !res.data) {
+                    setFeedback({ ok: false, text: res.ok ? "Não foi possível extrair dados." : res.error });
+                    return;
+                  }
+                  const d = res.data;
+                  setBrand((prev) => ({
+                    ...prev,
+                    primary_color: d.primary_color || prev.primary_color,
+                    secondary_color: d.secondary_color || prev.secondary_color,
+                    font_family: d.font_family || prev.font_family,
+                    logo_url: d.logo_url || prev.logo_url,
+                    portal_title: d.site_name ? `Central de Atendimento — ${d.site_name}` : prev.portal_title,
+                  }));
+                  setFeedback({
+                    ok: true,
+                    text: "Identidade extraída do site! Revise as cores, fonte e logotipo e clique em Salvar.",
+                  });
+                }}
+                className="btn-primary shrink-0 text-xs"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {extractingBrand ? "Extraindo..." : "Extrair do site"}
+              </button>
+            </div>
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Cor primária da marca">
               <div className="flex items-center gap-2">
@@ -458,9 +534,106 @@ export function CompanyAdminManager({
                 <input className="input text-sm font-mono" value={brand.secondary_color} onChange={(e) => setBrand({ ...brand, secondary_color: e.target.value })} disabled={!canManageCompany} />
               </div>
             </Field>
-            <Field label="URL do logotipo">
-              <input className="input text-sm" value={brand.logo_url} onChange={(e) => setBrand({ ...brand, logo_url: e.target.value })} disabled={!canManageCompany} placeholder="https://..." />
+            <Field label="Fonte da marca (CSS / Google Fonts)">
+              <input
+                className="input text-sm"
+                value={brand.font_family}
+                onChange={(e) => setBrand({ ...brand, font_family: e.target.value })}
+                disabled={!canManageCompany}
+                placeholder="Ex.: Inter, Poppins, Montserrat"
+              />
             </Field>
+          </div>
+
+          {/* Logotipo da empresa: link ou upload + detecção de proporção e corte */}
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-zinc-800">Logotipo da Empresa</div>
+                <p className="text-[11px] text-zinc-500">
+                  Formatos aceitos: Quadrado/Redondo (1:1 · máx. 500×500px) ou Retangular Horizontal (16:9 · máx. 500px altura).
+                </p>
+              </div>
+              {brand.logo_url && (
+                <div className="flex items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={brand.logo_url}
+                    alt="Logotipo atual"
+                    className={`h-11 border border-zinc-200 bg-white object-contain p-1 ${
+                      brand.logo_format === "square" ? "w-11 rounded-lg" : "w-20 rounded-md"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    disabled={!canManageCompany}
+                    onClick={() => {
+                      const img = new Image();
+                      img.crossOrigin = "anonymous";
+                      img.onload = () => {
+                        const detected: LogoFormat = img.naturalWidth / Math.max(1, img.naturalHeight) > 1.35 ? "rect" : "square";
+                        setCropState({ src: brand.logo_url, format: detected, naturalSize: { w: img.naturalWidth, h: img.naturalHeight } });
+                      };
+                      img.onerror = () => setCropState({ src: brand.logo_url, format: brand.logo_format, naturalSize: null });
+                      img.src = brand.logo_url;
+                    }}
+                    className="btn-secondary text-[11px]"
+                  >
+                    <Crop className="h-3.5 w-3.5" /> Ajustar / Cortar
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                className="input bg-white text-sm flex-1"
+                value={brand.logo_url}
+                onChange={(e) => setBrand({ ...brand, logo_url: e.target.value })}
+                disabled={!canManageCompany}
+                placeholder="Cole o link da imagem (https://...) ou faça upload ao lado"
+              />
+              <label
+                className={`btn-secondary cursor-pointer shrink-0 text-xs ${!canManageCompany ? "pointer-events-none opacity-50" : ""}`}
+              >
+                <Upload className="h-3.5 w-3.5" /> Enviar arquivo
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={!canManageCompany}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const dataUrl = String(reader.result ?? "");
+                      const img = new Image();
+                      img.onload = () => {
+                        const w = img.naturalWidth;
+                        const h = img.naturalHeight;
+                        const detected: LogoFormat = w / Math.max(1, h) > 1.35 ? "rect" : "square";
+                        const needsCrop =
+                          h > 500 ||
+                          (detected === "square" && (w > 500 || Math.abs(w - h) > 8)) ||
+                          (detected === "rect" && w > 889);
+                        if (needsCrop) {
+                          setCropState({ src: dataUrl, format: detected, naturalSize: { w, h } });
+                        } else {
+                          setBrand((prev) => ({ ...prev, logo_url: dataUrl, logo_format: detected }));
+                        }
+                      };
+                      img.src = dataUrl;
+                    };
+                    reader.readAsDataURL(file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Título do Portal de Chamados" className="sm:col-span-2">
               <input className="input text-sm" value={brand.portal_title} onChange={(e) => setBrand({ ...brand, portal_title: e.target.value })} disabled={!canManageCompany} />
             </Field>
@@ -485,17 +658,43 @@ export function CompanyAdminManager({
             <h2 className="text-sm font-bold text-zinc-900">Equipes internas ({teams.length})</h2>
             <div className="space-y-2">
               {teams.map((t) => (
-                <div key={t.id} className="flex items-center justify-between rounded-xl border border-zinc-200 p-3 text-xs">
-                  <div>
+                <div key={t.id} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
+                  <div className="min-w-0">
                     <div className="font-bold text-zinc-900">{t.name}</div>
                     <div className="text-zinc-500">
                       {t.kind} · capacidade {t.capacity} {t.description ? `· ${t.description}` : ""}
                     </div>
                   </div>
                   {canManageCompany && (
-                    <button onClick={() => run(() => deleteTeam(t.id), "Equipe removida.")} className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600">
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        title="Editar equipe"
+                        onClick={() =>
+                          setTeamForm({
+                            id: t.id,
+                            name: t.name,
+                            kind: t.kind,
+                            description: t.description ?? "",
+                            capacity: t.capacity,
+                          })
+                        }
+                        className="rounded p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Excluir equipe"
+                        onClick={() => {
+                          if (!confirm(`Excluir a equipe "${t.name}"?`)) return;
+                          run(() => deleteTeam(t.id), "Equipe removida.");
+                        }}
+                        className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -503,30 +702,53 @@ export function CompanyAdminManager({
             </div>
             {canManageCompany && (
               <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-                <div className="text-xs font-bold text-zinc-700">Nova equipe</div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <input className="input bg-white text-xs" placeholder="Nome da equipe" value={teamForm.name} onChange={(e) => setTeamForm({ ...teamForm, name: e.target.value })} />
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-zinc-700">{teamForm.id ? "Editar equipe" : "Nova equipe"}</div>
+                  {teamForm.id && (
+                    <button
+                      type="button"
+                      onClick={() => setTeamForm({ name: "", kind: "comercial", description: "", capacity: 5 })}
+                      className="text-[11px] text-zinc-500 hover:text-zinc-900"
+                    >
+                      Cancelar edição
+                    </button>
+                  )}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input className="input bg-white text-xs sm:col-span-1" placeholder="Nome da equipe" value={teamForm.name} onChange={(e) => setTeamForm({ ...teamForm, name: e.target.value })} />
                   <select className="input bg-white text-xs" value={teamForm.kind} onChange={(e) => setTeamForm({ ...teamForm, kind: e.target.value })}>
                     <option value="comercial">Comercial</option>
+                    <option value="relacionamento">Relacionamento B2B</option>
+                    <option value="visitantes">Visitantes</option>
+                    <option value="operacional">Operacional</option>
                     <option value="atendimento">Atendimento / Suporte</option>
                     <option value="implantacao">Implantação / CS</option>
                     <option value="financeiro">Financeiro</option>
                   </select>
+                  <input
+                    type="number"
+                    min={1}
+                    className="input bg-white text-xs"
+                    placeholder="Capacidade"
+                    value={teamForm.capacity}
+                    onChange={(e) => setTeamForm({ ...teamForm, capacity: Math.max(1, Number(e.target.value) || 5) })}
+                  />
                 </div>
                 <div className="flex gap-2">
                   <input className="input bg-white text-xs" placeholder="Descrição breve" value={teamForm.description} onChange={(e) => setTeamForm({ ...teamForm, description: e.target.value })} />
                   <button
                     onClick={() =>
                       run(async () => {
+                        const wasEdit = Boolean(teamForm.id);
                         const res = await saveTeam(teamForm);
                         if (res.ok) setTeamForm({ name: "", kind: "comercial", description: "", capacity: 5 });
-                        return res;
-                      }, "Equipe criada.")
+                        return res.ok ? { ...res, message: wasEdit ? "Equipe atualizada." : "Equipe criada." } : res;
+                      }, teamForm.id ? "Equipe atualizada." : "Equipe criada.")
                     }
                     disabled={pending}
                     className="btn-primary shrink-0 text-xs"
                   >
-                    <Plus className="h-3.5 w-3.5" /> Criar
+                    <Plus className="h-3.5 w-3.5" /> {teamForm.id ? "Salvar" : "Criar"}
                   </button>
                 </div>
               </div>
@@ -554,33 +776,83 @@ export function CompanyAdminManager({
             </div>
             <div className="space-y-2">
               {queues.map((q) => (
-                <div key={q.id} className="rounded-xl border border-zinc-200 p-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-zinc-900">{q.name}</span>
-                    {q.is_default && <Badge className="bg-brand-50 text-brand-700">Padrão</Badge>}
+                <div key={q.id} className="flex items-start justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-zinc-900">{q.name}</span>
+                      {q.is_default && <Badge className="bg-brand-50 text-brand-700">Padrão</Badge>}
+                    </div>
+                    <div className="text-zinc-500">{q.description || "Fila operacional"} · Canais: {q.channels?.join(", ")}</div>
                   </div>
-                  <div className="text-zinc-500">{q.description || "Fila operacional"} · Canais: {q.channels?.join(", ")}</div>
+                  {canManageCompany && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        title="Editar fila"
+                        onClick={() =>
+                          setQueueForm({
+                            id: q.id,
+                            name: q.name,
+                            description: q.description ?? "",
+                            channels: q.channels,
+                            is_default: q.is_default,
+                          })
+                        }
+                        className="rounded p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Excluir fila"
+                        onClick={() => {
+                          if (!confirm(`Excluir a fila "${q.name}"?`)) return;
+                          run(() => deleteQueue(q.id), "Fila removida.");
+                        }}
+                        className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
             {canManageCompany && (
               <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-                <div className="text-xs font-bold text-zinc-700">Nova fila</div>
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-zinc-700">{queueForm.id ? "Editar fila" : "Nova fila"}</div>
+                  {queueForm.id && (
+                    <button
+                      type="button"
+                      onClick={() => setQueueForm({ name: "", description: "" })}
+                      className="text-[11px] text-zinc-500 hover:text-zinc-900"
+                    >
+                      Cancelar edição
+                    </button>
+                  )}
+                </div>
                 <input className="input bg-white text-xs" placeholder="Nome da fila (ex.: Suporte N2)" value={queueForm.name} onChange={(e) => setQueueForm({ ...queueForm, name: e.target.value })} />
                 <div className="flex gap-2">
                   <input className="input bg-white text-xs" placeholder="Descrição" value={queueForm.description} onChange={(e) => setQueueForm({ ...queueForm, description: e.target.value })} />
                   <button
                     onClick={() =>
                       run(async () => {
-                        const res = await saveQueue({ ...queueForm, channels: ["whatsapp", "instagram", "portal", "manual"] });
+                        const res = await saveQueue({
+                          id: queueForm.id,
+                          name: queueForm.name,
+                          description: queueForm.description,
+                          channels: queueForm.channels ?? ["whatsapp", "instagram", "portal", "manual"],
+                          is_default: queueForm.is_default,
+                        });
                         if (res.ok) setQueueForm({ name: "", description: "" });
                         return res;
-                      }, "Fila criada.")
+                      }, queueForm.id ? "Fila atualizada." : "Fila criada.")
                     }
                     disabled={pending}
                     className="btn-primary shrink-0 text-xs"
                   >
-                    <Plus className="h-3.5 w-3.5" /> Criar fila
+                    <Plus className="h-3.5 w-3.5" /> {queueForm.id ? "Salvar fila" : "Criar fila"}
                   </button>
                 </div>
               </div>
@@ -899,6 +1171,23 @@ export function CompanyAdminManager({
             </div>
           </div>
         </div>
+      )}
+
+      {cropState && (
+        <LogoCropModal
+          src={cropState.src}
+          initialFormat={cropState.format}
+          naturalSize={cropState.naturalSize}
+          onCancel={() => setCropState(null)}
+          onConfirm={(dataUrl, format) => {
+            setBrand((prev) => ({ ...prev, logo_url: dataUrl, logo_format: format }));
+            setCropState(null);
+            setFeedback({
+              ok: true,
+              text: `Logotipo ajustado (${format === "square" ? "1:1 até 500×500px" : "16:9 até 500px altura"}). Clique em "Salvar marca e portal" para aplicar.`,
+            });
+          }}
+        />
       )}
     </div>
   );

@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Bell, Search, LogOut, CheckCheck } from "lucide-react";
+import { Bell, Search, LogOut, CheckCheck, HelpCircle, X, CheckCircle2, Lightbulb } from "lucide-react";
 import { listNotifications, markNotificationsRead, type NotificationItem } from "@/app/app/notifications-actions";
+import { getPageHelp } from "@/lib/help/page-help";
 
 function ago(iso: string) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -28,11 +30,15 @@ export function TopBar({
   unreadCount: number;
   signOutAction: () => Promise<void>;
 }) {
+  const pathname = usePathname() ?? "/app";
+  const searchParams = useSearchParams();
   const [open, setOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [unread, setUnread] = useState(unreadCount);
   const [pending, start] = useTransition();
   const ref = useRef<HTMLDivElement>(null);
+  const pageHelp = getPageHelp(pathname, searchParams?.toString());
 
   useEffect(() => setUnread(unreadCount), [unreadCount]);
 
@@ -76,7 +82,19 @@ export function TopBar({
         </label>
       </form>
 
-      <div className="relative ml-auto" ref={ref}>
+      <div className="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setHelpOpen(true)}
+          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+          title="Ajuda sobre esta página"
+          aria-label="Ajuda sobre esta página"
+        >
+          <HelpCircle className="h-4 w-4" />
+          <span className="hidden sm:inline">Ajuda</span>
+        </button>
+
+        <div className="relative" ref={ref}>
         <button
           type="button"
           onClick={toggle}
@@ -118,7 +136,71 @@ export function TopBar({
             </ul>
           </div>
         )}
+        </div>
       </div>
+
+      {helpOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between border-b border-zinc-100 bg-zinc-50/80 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+                  <HelpCircle className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">{pageHelp.module}</div>
+                  <h2 className="text-base font-bold text-zinc-900">{pageHelp.title}</h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700"
+                aria-label="Fechar ajuda"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 text-sm">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">O que esta página faz</div>
+                <p className="mt-1 text-zinc-700 leading-relaxed">{pageHelp.whatItDoes}</p>
+              </div>
+
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">Objetivo</div>
+                <p className="mt-1 text-zinc-700 leading-relaxed">{pageHelp.objective}</p>
+              </div>
+
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">Informações necessárias e como usar</div>
+                <ul className="mt-1.5 space-y-1.5">
+                  {pageHelp.requiredInfo.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2 text-zinc-700">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {pageHelp.tips && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{pageHelp.tips}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-zinc-100 bg-zinc-50/60 px-5 py-3">
+              <button type="button" onClick={() => setHelpOpen(false)} className="btn-primary text-xs">
+                Entendi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="hidden items-center gap-2 border-l border-zinc-200 pl-3 sm:flex">
         <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-700" title={userEmail}>

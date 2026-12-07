@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
-import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { assertAdminForDelete, assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import { wouldRemoveLastAdmin, type AccessProfile } from "@/lib/crm/rbac";
 import { normalizeCnpj } from "@/lib/crm/import";
@@ -73,6 +73,8 @@ export async function updateCompanyBrand(brand: {
   primary_color: string;
   secondary_color?: string;
   logo_url?: string;
+  logo_format?: "square" | "rect";
+  font_family?: string;
   portal_title?: string;
   portal_greeting?: string;
   support_email?: string;
@@ -170,9 +172,139 @@ export async function deleteTeam(id: string): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "teams", "D");
+    assertAdminForDelete(ctx);
     await admin().from("teams").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function deleteQueue(id: string): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "tickets", "D");
+    assertAdminForDelete(ctx);
+    await admin().from("queues").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
+    revalidatePath("/app/company");
+    revalidatePath("/app/inbox");
+    revalidatePath("/app/tickets");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+function isSafePublicHttpUrl(raw: string): URL | null {
+  try {
+    const normalized = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+    const u = new URL(normalized);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === "localhost" ||
+      h.endsWith(".local") ||
+      /^127\./.test(h) ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^169\.254\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
+      h === "::1"
+    ) {
+      return null;
+    }
+    return u;
+  } catch {
+    return null;
+  }
+}
+
+function isNeutralHex(hex: string) {
+  const h = hex.replace("#", "").toLowerCase();
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  if (full.length !== 6) return true;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max - min < 18 || max < 22 || min > 235;
+}
+
+export async function extractBrandFromWebsiteAction(websiteUrl: string): Promise<
+  ActionResult<{
+    primary_color?: string;
+    secondary_color?: string;
+    font_family?: string;
+    logo_url?: string;
+    site_name?: string;
+  }>
+> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "brand", "U");
+    const target = isSafePublicHttpUrl(websiteUrl);
+    if (!target) {
+      return { ok: false, error: "Informe uma URL pública válida (ex.: https://grupomendes.com.br)." };
+    }
+
+    const res = await fetch(target.toString(), {
+      headers: { "User-Agent": "NexusReplyBot/1.0 (+https://nexusia.work)" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return { ok: false, error: `Não foi possível acessar o site (HTTP ${res.status}).` };
+    const html = (await res.text()).slice(0, 350_000);
+
+    // 1. Nome do site
+    const ogSite = html.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i)?.[1]
+      ?? html.match(/<title[^>]*>([^<]{2,80})<\/title>/i)?.[1];
+    const site_name = ogSite?.trim().split("|")[0]?.split("—")[0]?.trim();
+
+    // 2. Logo / ícone
+    const logoCandidates = [
+      html.match(/<img[^>]+(?:class|id|alt)=["'][^"']*logo[^"']*["'][^>]+src=["']([^"']+)["']/i)?.[1],
+      html.match(/<img[^>]+src=["']([^"']*logo[^"']+)["']/i)?.[1],
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1],
+      html.match(/<link[^>]+rel=["'][^"']*apple-touch-icon[^"']*["'][^>]+href=["']([^"']+)["']/i)?.[1],
+      html.match(/<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']/i)?.[1],
+    ].filter((v): v is string => Boolean(v && !v.startsWith("data:")));
+
+    let logo_url: string | undefined;
+    if (logoCandidates[0]) {
+      try {
+        logo_url = new URL(logoCandidates[0], target).toString();
+      } catch {
+        logo_url = undefined;
+      }
+    }
+
+    // 3. Cores (theme-color + CSS)
+    const themeColor = html.match(/<meta[^>]+name=["']theme-color["'][^>]+content=["'](#[0-9a-fA-F]{3,6})["']/i)?.[1];
+    const hexMatches = [...html.matchAll(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g)]
+      .map((m) => `#${m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1]}`.toLowerCase())
+      .filter((h) => !isNeutralHex(h));
+
+    const freq = new Map<string, number>();
+    for (const h of hexMatches) freq.set(h, (freq.get(h) ?? 0) + 1);
+    const rankedColors = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+
+    const primary_color = themeColor || rankedColors[0];
+    const secondary_color = rankedColors.find((c) => c !== primary_color) || primary_color;
+
+    // 4. Fonte (Google Fonts ou CSS font-family)
+    const gfMatch = html.match(/fonts\.googleapis\.com\/css2?\?[^"']*family=([^"&:]+)/i)?.[1];
+    const cssFont = html.match(/font-family\s*:\s*['"]?([A-Za-z0-9\s-]+)['"]?\s*[,;]/i)?.[1];
+    const font_family = gfMatch
+      ? decodeURIComponent(gfMatch).replace(/\+/g, " ").split(":")[0]?.trim()
+      : cssFont && !["inherit", "sans-serif", "serif", "monospace", "system-ui"].includes(cssFont.toLowerCase())
+        ? cssFont.trim()
+        : undefined;
+
+    return {
+      ok: true,
+      data: { primary_color, secondary_color, font_family, logo_url, site_name },
+    };
   } catch (err) {
     return fail(err);
   }
