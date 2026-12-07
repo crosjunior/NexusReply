@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { Plus, Pencil, Archive, Search, Building2, Download } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/page";
@@ -48,7 +47,8 @@ export function CompaniesManager({
   canEdit: boolean;
   canDelete: boolean;
 }) {
-  const router = useRouter();
+  const [items, setItems] = useState<CompanyRow[]>(initial);
+  useEffect(() => setItems(initial), [initial]);
   const [q, setQ] = useState("");
   const [segment, setSegment] = useState("");
   const [open, setOpen] = useState(false);
@@ -57,10 +57,10 @@ export function CompaniesManager({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
 
-  const segments = useMemo(() => [...new Set(initial.map((c) => c.segment).filter(Boolean))] as string[], [initial]);
-  const nameById = useMemo(() => new Map(initial.map((c) => [c.id, c.trade_name || c.name])), [initial]);
+  const segments = useMemo(() => [...new Set(items.map((c) => c.segment).filter(Boolean))] as string[], [items]);
+  const nameById = useMemo(() => new Map(items.map((c) => [c.id, c.trade_name || c.name])), [items]);
 
-  const filtered = initial.filter((c) => {
+  const filtered = items.filter((c) => {
     const text = `${c.name} ${c.trade_name ?? ""} ${c.cnpj ?? ""} ${c.email ?? ""}`.toLowerCase();
     return (!q || text.includes(q.toLowerCase())) && (!segment || c.segment === segment);
   });
@@ -93,21 +93,47 @@ export function CompaniesManager({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    const tags = tagsText.split(",").map((t) => t.trim()).filter(Boolean);
     start(async () => {
-      const r = await saveCompany({ ...form, tags: tagsText.split(",").map((t) => t.trim()).filter(Boolean) });
-      if (r.ok) {
+      const r = await saveCompany({ ...form, tags });
+      if (r.ok && r.data) {
+        const cleanCnpj = form.cnpj?.replace(/\D/g, "") || null;
+        setItems((prev) => {
+          const existing = prev.find((x) => x.id === r.data!.id);
+          const row: CompanyRow = {
+            id: r.data!.id,
+            name: form.name.trim(),
+            trade_name: form.trade_name?.trim() || null,
+            cnpj: cleanCnpj,
+            segment: form.segment?.trim() || null,
+            size: form.size?.trim() || null,
+            website: form.website?.trim() || null,
+            phone: form.phone?.trim() || null,
+            email: form.email?.trim() || null,
+            parent_id: form.parent_id || null,
+            tags,
+            notes: form.notes?.trim() || null,
+            created_at: existing?.created_at ?? new Date().toISOString(),
+            contacts_count: existing?.contacts_count ?? 0,
+            open_pipeline: existing?.open_pipeline ?? 0,
+          };
+          return existing ? prev.map((x) => (x.id === row.id ? row : x)) : [row, ...prev];
+        });
         setOpen(false);
-        router.refresh();
-      } else setMsg({ ok: false, text: r.error });
+      } else if (!r.ok) setMsg({ ok: false, text: r.error });
     });
   }
 
   function archive(c: CompanyRow) {
     if (!confirm(`Arquivar a empresa "${c.name}"? Ela deixará de aparecer nas listas.`)) return;
+    const prevItems = items;
+    setItems((prev) => prev.filter((x) => x.id !== c.id));
     start(async () => {
       const r = await archiveCompany(c.id);
-      if (!r.ok) alert(r.error);
-      router.refresh();
+      if (!r.ok) {
+        setItems(prevItems);
+        alert(r.error);
+      }
     });
   }
 
@@ -234,7 +260,7 @@ export function CompaniesManager({
             <Field label="Matriz (hierarquia)">
               <select className="input" value={form.parent_id ?? ""} onChange={(e) => setForm({ ...form, parent_id: e.target.value || null })}>
                 <option value="">— Empresa independente / matriz —</option>
-                {initial
+                {items
                   .filter((c) => c.id !== form.id)
                   .map((c) => (
                     <option key={c.id} value={c.id}>

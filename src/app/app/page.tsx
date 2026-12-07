@@ -20,22 +20,25 @@ import {
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { fmtMoney } from "@/lib/crm/format";
-import { listEvolutionConnections } from "./settings/evolution-actions";
 
 export default async function Dashboard() {
   const { supabase, workspaceId } = await requireSession();
+  const db = admin();
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
 
   const [
     account,
-    evoConnections,
+    evoAccountsRes,
     contacts,
     newContacts,
     flows,
     published,
     sessions,
     openConvs,
-    messagesRes,
+    totalMsgsRes,
+    recentMsgsRes,
+    waTotalRes,
+    waRecentRes,
     dealsRes,
     ticketsRes,
     pendingActivitiesRes,
@@ -47,7 +50,11 @@ export default async function Dashboard() {
       .eq("workspace_id", workspaceId)
       .neq("status", "disconnected")
       .maybeSingle(),
-    listEvolutionConnections(),
+    db
+      .from("whatsapp_accounts")
+      .select("id, display_phone_number, instance_name, name, status")
+      .eq("workspace_id", workspaceId)
+      .eq("provider", "evolution"),
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
     supabase
       .from("contacts")
@@ -70,40 +77,52 @@ export default async function Dashboard() {
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
       .eq("status", "human"),
-    supabase
+    db.from("messages").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
+    db.from("messages").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).gte("created_at", since),
+    db
       .from("messages")
-      .select("id, payload, created_at, kind, direction")
-      .eq("workspace_id", workspaceId),
-    admin().from("deals").select("id, value, status").eq("workspace_id", workspaceId).is("deleted_at", null),
-    admin().from("tickets").select("id, status, sla_breached").eq("workspace_id", workspaceId).is("deleted_at", null),
-    admin().from("activities").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("status", "pending"),
-    admin().from("companies").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).is("deleted_at", null),
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .filter("payload->>channel", "eq", "whatsapp"),
+    db
+      .from("messages")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .filter("payload->>channel", "eq", "whatsapp")
+      .gte("created_at", since),
+    db.from("deals").select("id, value, status").eq("workspace_id", workspaceId).eq("status", "open").is("deleted_at", null).limit(200),
+    db
+      .from("tickets")
+      .select("id, status, sla_breached")
+      .eq("workspace_id", workspaceId)
+      .not("status", "in", "(resolved,closed,cancelled)")
+      .is("deleted_at", null)
+      .limit(200),
+    db.from("activities").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).is("completed_at", null),
+    db.from("companies").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).is("deleted_at", null),
   ]);
 
-  const allMsgs = messagesRes.data ?? [];
-  const igMsgs = allMsgs.filter(
-    (m) =>
-      !m.payload ||
-      typeof m.payload !== "object" ||
-      (m.payload as { channel?: string }).channel !== "whatsapp"
-  );
-  const waMsgs = allMsgs.filter(
-    (m) =>
-      m.payload &&
-      typeof m.payload === "object" &&
-      (m.payload as { channel?: string }).channel === "whatsapp"
-  );
-
-  const igRecent = igMsgs.filter((m) => m.created_at >= since).length;
-  const waRecent = waMsgs.filter((m) => m.created_at >= since).length;
+  const totalMsgs = totalMsgsRes.count ?? 0;
+  const recentMsgs = recentMsgsRes.count ?? 0;
+  const waTotal = waTotalRes.count ?? 0;
+  const waRecent = waRecentRes.count ?? 0;
+  const igTotal = Math.max(0, totalMsgs - waTotal);
+  const igRecent = Math.max(0, recentMsgs - waRecent);
 
   const openConvsRes = openConvs;
   void openConvsRes;
-  const openDeals = (dealsRes.data ?? []).filter((d) => d.status === "open");
+  const openDeals = dealsRes.data ?? [];
   const openDealsValue = openDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
-  const openTickets = (ticketsRes.data ?? []).filter((t) => !["resolved", "closed", "cancelled"].includes(t.status as string));
+  const openTickets = ticketsRes.data ?? [];
   const slaBreached = openTickets.filter((t) => !!t.sla_breached).length;
 
+  const evoConnections = (evoAccountsRes.data ?? [])
+    .filter((a) => !String(a.instance_name ?? "").startsWith("deleted:"))
+    .map((a) => ({
+      displayName: (a.name as string) || (a.instance_name as string) || "WhatsApp",
+      phoneNumber: ((a.display_phone_number as string) ?? "").replace(/\D/g, ""),
+      status: a.status === "active" ? "open" : "close",
+    }));
   const primaryEvo = evoConnections.find((c) => c.status === "open") ?? evoConnections[0] ?? null;
   const isWaConnected = evoConnections.some((c) => c.status === "open");
 
@@ -263,7 +282,7 @@ export default async function Dashboard() {
               </span>
             </div>
             <div className="mt-2 text-3xl font-extrabold text-zinc-900">
-              {igMsgs.length}
+              {igTotal}
             </div>
             <div className="mt-1 flex items-center gap-1 text-xs text-emerald-600 font-medium">
               <TrendingUp className="h-3 w-3" />
@@ -283,7 +302,7 @@ export default async function Dashboard() {
               </span>
             </div>
             <div className="mt-2 text-3xl font-extrabold text-zinc-900">
-              {waMsgs.length}
+              {waTotal}
             </div>
             <div className="mt-1 text-xs text-zinc-400">
               {waRecent > 0 ? `+${waRecent} recentes` : "Instância NexusReplay pronta"}

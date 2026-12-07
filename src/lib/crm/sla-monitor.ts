@@ -4,11 +4,19 @@ import { evaluateSla, OPEN_STATUSES, type TicketStatus } from "./sla";
 import { notify } from "./audit";
 import { runAutomations } from "./automation-runner";
 
+const g = globalThis as unknown as { __nxSlaCheckAt?: Map<string, number> };
+const lastSlaCheck = (g.__nxSlaCheckAt ??= new Map<string, number>());
+
 /**
  * Monitor de SLA (PRD §7.3 item 5): avisos em 50/75/90% e violação.
- * Idempotente: só age quando o nível de alerta sobe.
+ * Idempotente: só age quando o nível de alerta sobe (com throttle de 60s por workspace).
  */
 export async function checkWorkspaceSlas(workspaceId: string) {
+  const now = Date.now();
+  const prev = lastSlaCheck.get(workspaceId) ?? 0;
+  if (now - prev < 60_000) return;
+  lastSlaCheck.set(workspaceId, now);
+
   const db = admin();
   const { data: tickets } = await db
     .from("tickets")

@@ -6,6 +6,7 @@ import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/con
 import { logAudit } from "@/lib/crm/audit";
 import { wouldRemoveLastAdmin, type AccessProfile } from "@/lib/crm/rbac";
 import { normalizeCnpj } from "@/lib/crm/import";
+import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 
 export async function updateCompanyProfile(input: {
   name: string;
@@ -58,6 +59,7 @@ export async function updateCompanyProfile(input: {
       entityId: ctx.workspaceId,
       summary: `Dados institucionais atualizados (${input.trade_name || input.name})`,
     });
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     revalidatePath("/app/wizard");
     return { ok: true };
@@ -90,6 +92,7 @@ export async function updateCompanyBrand(brand: {
       entityId: ctx.workspaceId,
       summary: "Identidade visual e portal white-label atualizados",
     });
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
   } catch (err) {
@@ -125,6 +128,7 @@ export async function updateBusinessHours(bh: {
       entityId: ctx.workspaceId,
       summary: `Expediente atualizado (${bh.start}–${bh.end}, ${bh.holidays.length} feriado(s))`,
     });
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
   } catch (err) {
@@ -281,6 +285,7 @@ export async function updateMemberAccess(input: {
       summary: `Acesso atualizado para perfil "${input.access_profile}" (${input.status})`,
       severity: "warning",
     });
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
   } catch (err) {

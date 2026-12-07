@@ -32,7 +32,7 @@ export interface DealInput {
   conversation_id?: string | null;
 }
 
-export async function saveDeal(input: DealInput): Promise<ActionResult<{ id: string }>> {
+export async function saveDeal(input: DealInput): Promise<ActionResult<{ id: string; stage_id?: string }>> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "deals", input.id ? "U" : "C");
@@ -99,7 +99,7 @@ export async function saveDeal(input: DealInput): Promise<ActionResult<{ id: str
     await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "deal", entityId: data.id, summary: `Negócio ${base.title} criado` });
     await runAutomations(ctx.workspaceId, "deal_created", data, { entityType: "deal", entityId: data.id });
     revalidateDeals();
-    return { ok: true, data: { id: data.id } };
+    return { ok: true, data: { id: data.id, stage_id: stageId } };
   } catch (err) {
     return fail(err);
   }

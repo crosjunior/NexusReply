@@ -17,7 +17,7 @@ export default async function ContactsPage() {
       .eq("workspace_id", workspaceId)
       .order("last_interaction_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
-      .limit(300),
+      .limit(100),
     listMessageTemplates(),
     listActiveWaSenders(workspaceId),
   ]);

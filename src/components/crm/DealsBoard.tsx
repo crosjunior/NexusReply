@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Clock, User, Building2, Kanban, Table2, TrendingUp, Search, AlertTriangle } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
@@ -65,6 +65,8 @@ export function DealsBoard({
   canCreate: boolean;
 }) {
   const router = useRouter();
+  const [items, setItems] = useState<BoardDeal[]>(deals);
+  useEffect(() => setItems(deals), [deals]);
   const [view, setView] = useState<"kanban" | "table" | "forecast">("kanban");
   const [owner, setOwner] = useState<"all" | "mine">("all");
   const [q, setQ] = useState("");
@@ -77,12 +79,10 @@ export function DealsBoard({
   const [form, setForm] = useState<DealInput>({ title: "", pipeline_id: pipelineId, value: 0 });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
-  const [optimistic, setOptimistic] = useState<Record<string, string>>({});
 
   const stageById = useMemo(() => new Map(stages.map((s) => [s.id, s])), [stages]);
 
-  const visible = deals
-    .map((d) => (optimistic[d.id] ? { ...d, stage_id: optimistic[d.id] } : d))
+  const visible = items
     .filter((d) => (owner === "mine" ? d.owner_user_id === currentUserId : true))
     .filter((d) => !q || `${d.title} ${d.contacts?.name ?? ""} ${d.companies?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -108,19 +108,28 @@ export function DealsBoard({
   }
 
   function doMove(deal: BoardDeal, to: BoardStage, extra?: { reason?: string; lostReason?: string; competitor?: string }) {
-    setOptimistic((o) => ({ ...o, [deal.id]: to.id }));
+    const prevSnapshot = deal;
+    const nextStatus: BoardDeal["status"] = to.is_won ? "won" : to.is_lost ? "lost" : "open";
+    setItems((prev) =>
+      prev.map((x) =>
+        x.id === deal.id
+          ? {
+              ...x,
+              stage_id: to.id,
+              status: nextStatus,
+              stage_entered_at: new Date().toISOString(),
+              lost_reason: to.is_lost ? extra?.lostReason ?? x.lost_reason : x.lost_reason,
+            }
+          : x,
+      ),
+    );
     start(async () => {
       const r = await moveDealStage({ dealId: deal.id, toStageId: to.id, ...extra });
       if (!r.ok) {
         setError(r.error);
-        setOptimistic((o) => {
-          const n = { ...o };
-          delete n[deal.id];
-          return n;
-        });
+        setItems((prev) => prev.map((x) => (x.id === deal.id ? prevSnapshot : x)));
       } else {
         setPendingMove(null);
-        router.refresh();
       }
     });
   }
@@ -136,10 +145,32 @@ export function DealsBoard({
     e.preventDefault();
     start(async () => {
       const r = await saveDeal({ ...form, pipeline_id: pipelineId });
-      if (r.ok) {
+      if (r.ok && r.data) {
+        const contactLabel = contacts.find((c) => c.id === form.contact_id)?.label ?? null;
+        const companyLabel = companies.find((c) => c.id === form.company_id)?.label ?? null;
+        const stageId = r.data.stage_id ?? form.stage_id ?? stages[0]?.id ?? "";
+        const nowIso = new Date().toISOString();
+        const created: BoardDeal = {
+          id: r.data.id,
+          title: form.title.trim(),
+          value: Number(form.value) || 0,
+          recurring_value: Number(form.recurring_value) || 0,
+          probability: form.probability ?? null,
+          stage_id: stageId,
+          status: "open",
+          contact_id: form.contact_id ?? null,
+          company_id: form.company_id ?? null,
+          owner_user_id: form.owner_user_id ?? currentUserId,
+          expected_close_date: form.expected_close_date ?? null,
+          stage_entered_at: nowIso,
+          created_at: nowIso,
+          lost_reason: null,
+          contacts: contactLabel ? { name: contactLabel, username: null, phone_number: null } : null,
+          companies: companyLabel ? { name: companyLabel, trade_name: companyLabel } : null,
+        };
+        setItems((prev) => [created, ...prev]);
         setNewOpen(false);
-        router.refresh();
-      } else setMsg({ ok: false, text: r.error });
+      } else if (!r.ok) setMsg({ ok: false, text: r.error });
     });
   }
 

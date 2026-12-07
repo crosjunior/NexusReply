@@ -1,6 +1,6 @@
 import "server-only";
+import { cache } from "react";
 import { requireSession } from "../supabase/server";
-import { admin } from "../supabase/admin";
 import { can, normalizeProfile, type AccessProfile, type Action, type Resource } from "./rbac";
 
 export interface CrmContext {
@@ -14,23 +14,12 @@ export interface CrmContext {
   can: (resource: Resource, action: Action) => boolean;
 }
 
-/** Sessão + perfil de acesso do membro (tenant derivado da sessão, nunca do cliente). */
-export async function getCrmContext(): Promise<CrmContext> {
+/** Sessão + perfil de acesso do membro (reutiliza sessão em cache, sem queries extras). */
+export const getCrmContext = cache(async (): Promise<CrmContext> => {
   const session = await requireSession();
-  const db = admin();
-  const [{ data: member }, { data: ws }] = await Promise.all([
-    db
-      .from("workspace_members")
-      .select("role, access_profile, status")
-      .eq("workspace_id", session.workspaceId)
-      .eq("user_id", session.user.id)
-      .maybeSingle(),
-    db.from("workspaces").select("settings").eq("id", session.workspaceId).maybeSingle(),
-  ]);
-
   const profile = session.workspace.isSuperAdmin
     ? "administrador"
-    : normalizeProfile(member?.access_profile as string | undefined, member?.role as string | undefined);
+    : normalizeProfile(session.accessProfile ?? undefined, session.role ?? undefined);
 
   return {
     userId: session.user.id,
@@ -39,10 +28,10 @@ export async function getCrmContext(): Promise<CrmContext> {
     workspaceName: session.workspaceName,
     profile,
     isSuperAdmin: session.workspace.isSuperAdmin,
-    settings: ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>,
+    settings: session.settings,
     can: (resource, action) => can(profile, resource, action),
   };
-}
+});
 
 export class ForbiddenError extends Error {}
 

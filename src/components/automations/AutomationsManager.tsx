@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
 import { Plus, Play, Pause, Trash2, Pencil, FlaskConical, X, Sparkles } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
@@ -86,7 +85,8 @@ const TEMPLATES: AutomationInput[] = [
 const EMPTY: AutomationInput = { name: "", trigger_type: "ticket_created", conditions: [], actions: [{ type: "notify", params: { title: "" } }], status: "draft" };
 
 export function AutomationsManager({ initial, runs, canEdit, canPublish }: { initial: AutomationRow[]; runs: RunRow[]; canEdit: boolean; canPublish: boolean }) {
-  const router = useRouter();
+  const [items, setItems] = useState<AutomationRow[]>(initial);
+  useEffect(() => setItems(initial), [initial]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<AutomationInput>(EMPTY);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -94,7 +94,7 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
   const [pending, start] = useTransition();
 
   const entity = TRIGGERS.find((t) => t.key === form.trigger_type)?.entity ?? "ticket";
-  const nameById = new Map(initial.map((a) => [a.id, a.name]));
+  const nameById = new Map(items.map((a) => [a.id, a.name]));
 
   function edit(a?: AutomationInput) {
     setForm(a ? JSON.parse(JSON.stringify(a)) : EMPTY);
@@ -107,10 +107,42 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
     e.preventDefault();
     start(async () => {
       const r = await saveAutomation(form);
-      if (r.ok) {
+      if (r.ok && r.data) {
+        const nowIso = new Date().toISOString();
+        setItems((prev) => {
+          const existing = prev.find((x) => x.id === r.data!.id);
+          const row: AutomationRow = {
+            ...form,
+            id: r.data!.id,
+            name: form.name.trim(),
+            version: existing ? existing.version + 1 : 1,
+            run_count: existing?.run_count ?? 0,
+            last_run_at: existing?.last_run_at ?? null,
+            updated_at: nowIso,
+          };
+          return existing ? prev.map((x) => (x.id === row.id ? row : x)) : [row, ...prev];
+        });
         setOpen(false);
-        router.refresh();
-      } else setMsg({ ok: false, text: r.error });
+      } else if (!r.ok) setMsg({ ok: false, text: r.error });
+    });
+  }
+
+  function toggleStatus(id: string, nextStatus: "active" | "paused") {
+    const prevItems = items;
+    setItems((prev) => prev.map((x) => (x.id === id ? { ...x, status: nextStatus } : x)));
+    start(async () => {
+      const r = await setAutomationStatus(id, nextStatus);
+      if (!r.ok) setItems(prevItems);
+    });
+  }
+
+  function removeAutomation(a: AutomationRow) {
+    if (!confirm(`Excluir "${a.name}"?`)) return;
+    const prevItems = items;
+    setItems((prev) => prev.filter((x) => x.id !== a.id));
+    start(async () => {
+      const r = await deleteAutomation(a.id);
+      if (!r.ok) setItems(prevItems);
     });
   }
 
@@ -139,15 +171,15 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
       )}
 
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold">Automações configuradas ({initial.length})</h2>
+        <h2 className="text-sm font-semibold">Automações configuradas ({items.length})</h2>
         {canEdit && <button type="button" className="btn-primary text-xs" onClick={() => edit()}><Plus className="h-4 w-4" /> Nova automação</button>}
       </div>
 
-      {initial.length === 0 ? (
+      {items.length === 0 ? (
         <EmptyState title="Nenhuma automação" description="Use um modelo pronto acima ou crie sua própria regra." />
       ) : (
         <div className="space-y-2">
-          {initial.map((a) => (
+          {items.map((a) => (
             <div key={a.id} className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -166,12 +198,12 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
               {canEdit && (
                 <div className="flex gap-1">
                   {a.status === "active" ? (
-                    <button type="button" disabled={pending} onClick={() => start(async () => { await setAutomationStatus(a.id, "paused"); router.refresh(); })} className="btn-secondary text-xs" title="Pausar (kill switch)"><Pause className="h-3.5 w-3.5" /> Pausar</button>
+                    <button type="button" disabled={pending} onClick={() => toggleStatus(a.id, "paused")} className="btn-secondary text-xs" title="Pausar (kill switch)"><Pause className="h-3.5 w-3.5" /> Pausar</button>
                   ) : canPublish ? (
-                    <button type="button" disabled={pending} onClick={() => start(async () => { await setAutomationStatus(a.id, "active"); router.refresh(); })} className="btn-secondary text-xs"><Play className="h-3.5 w-3.5" /> Ativar</button>
+                    <button type="button" disabled={pending} onClick={() => toggleStatus(a.id, "active")} className="btn-secondary text-xs"><Play className="h-3.5 w-3.5" /> Ativar</button>
                   ) : null}
                   <button type="button" onClick={() => edit(a)} className="rounded-lg border border-zinc-200 p-2 hover:bg-zinc-100" aria-label="Editar"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button type="button" disabled={pending} onClick={() => confirm(`Excluir "${a.name}"?`) && start(async () => { await deleteAutomation(a.id); router.refresh(); })} className="rounded-lg border border-red-200 bg-red-50 p-2 text-red-600" aria-label="Excluir"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" disabled={pending} onClick={() => removeAutomation(a)} className="rounded-lg border border-red-200 bg-red-50 p-2 text-red-600" aria-label="Excluir"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               )}
             </div>

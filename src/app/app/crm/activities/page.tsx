@@ -16,9 +16,9 @@ export default async function ActivitiesPage() {
       .select("id, type, title, description, due_at, completed_at, priority, result, contact_id, deal_id, ticket_id, owner_user_id, created_at, contacts(name, username, phone_number), deals(title)")
       .eq("workspace_id", ctx.workspaceId)
       .order("due_at", { ascending: true, nullsFirst: false })
-      .limit(500),
-    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(500),
-    db.from("deals").select("id, title").eq("workspace_id", ctx.workspaceId).eq("status", "open").is("deleted_at", null).order("created_at", { ascending: false }).limit(300),
+      .limit(100),
+    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(150),
+    db.from("deals").select("id, title").eq("workspace_id", ctx.workspaceId).eq("status", "open").is("deleted_at", null).order("created_at", { ascending: false }).limit(100),
     loadMembers(ctx.workspaceId),
   ]);
 

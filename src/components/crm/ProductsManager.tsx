@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
 import { Plus, Pencil, Trash2, Search, Package, Wrench } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
@@ -33,7 +32,8 @@ export const RECURRENCE_LABELS: Record<string, string> = {
 const EMPTY: ProductInput = { name: "", sku: "", kind: "product", category: "", price: 0, recurrence: "one_time", sla_hours: null, description: "", documentation_url: "", status: "active" };
 
 export function ProductsManager({ initial, canCreate, canEdit, canDelete }: { initial: ProductRow[]; canCreate: boolean; canEdit: boolean; canDelete: boolean }) {
-  const router = useRouter();
+  const [items, setItems] = useState<ProductRow[]>(initial);
+  useEffect(() => setItems(initial), [initial]);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | "product" | "service">("all");
   const [open, setOpen] = useState(false);
@@ -41,7 +41,7 @@ export function ProductsManager({ initial, canCreate, canEdit, canDelete }: { in
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
 
-  const filtered = initial.filter(
+  const filtered = items.filter(
     (p) => (kind === "all" || p.kind === kind) && (!q || `${p.name} ${p.sku ?? ""} ${p.category ?? ""}`.toLowerCase().includes(q.toLowerCase())),
   );
 
@@ -55,10 +55,24 @@ export function ProductsManager({ initial, canCreate, canEdit, canDelete }: { in
     e.preventDefault();
     start(async () => {
       const r = await saveProduct(form);
-      if (r.ok) {
+      if (r.ok && r.data) {
+        const row: ProductRow = {
+          id: r.data.id,
+          name: form.name.trim(),
+          sku: form.sku?.trim() || null,
+          kind: form.kind === "service" ? "service" : "product",
+          category: form.category?.trim() || null,
+          price: Number(form.price) || 0,
+          currency: "BRL",
+          recurrence: form.recurrence || "one_time",
+          sla_hours: form.sla_hours ? Number(form.sla_hours) : null,
+          description: form.description?.trim() || null,
+          documentation_url: form.documentation_url?.trim() || null,
+          status: form.status === "inactive" ? "inactive" : "active",
+        };
+        setItems((prev) => (form.id ? prev.map((x) => (x.id === row.id ? row : x)) : [row, ...prev]));
         setOpen(false);
-        router.refresh();
-      } else setMsg({ ok: false, text: r.error });
+      } else if (!r.ok) setMsg({ ok: false, text: r.error });
     });
   }
 
@@ -66,9 +80,14 @@ export function ProductsManager({ initial, canCreate, canEdit, canDelete }: { in
     if (!confirm(`Excluir "${p.name}"?`)) return;
     start(async () => {
       const r = await deleteProduct(p.id);
-      if (!r.ok) alert(r.error);
-      else if (r.message) alert(r.message);
-      router.refresh();
+      if (!r.ok) {
+        alert(r.error);
+      } else if (r.message) {
+        setItems((prev) => prev.map((x) => (x.id === p.id ? { ...x, status: "inactive" } : x)));
+        alert(r.message);
+      } else {
+        setItems((prev) => prev.filter((x) => x.id !== p.id));
+      }
     });
   }
 

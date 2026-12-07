@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { invalidateNotificationsCache } from "@/lib/cache/server-ttl";
 
 export interface NotificationItem {
   id: string;
@@ -34,5 +35,6 @@ export async function markNotificationsRead(): Promise<void> {
     .eq("workspace_id", workspaceId)
     .or(`user_id.is.null,user_id.eq.${user.id}`)
     .is("read_at", null);
+  invalidateNotificationsCache(workspaceId);
   revalidatePath("/app", "layout");
 }

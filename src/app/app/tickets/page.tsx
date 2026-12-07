@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { Ticket } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export default async function TicketsPage() {
   const ctx = await getCrmContext();
   await ensureCrmDefaults(ctx.workspaceId);
-  await checkWorkspaceSlas(ctx.workspaceId);
+  after(() => checkWorkspaceSlas(ctx.workspaceId));
   const db = admin();
 
   const [ticketsRes, contactsRes, companiesRes, productsRes, queuesRes, members] = await Promise.all([
@@ -22,9 +23,9 @@ export default async function TicketsPage() {
       .eq("workspace_id", ctx.workspaceId)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
-      .limit(500),
-    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(500),
-    db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
+      .limit(100),
+    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(150),
+    db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(150),
     db.from("products").select("id, name").eq("workspace_id", ctx.workspaceId).eq("status", "active").order("name"),
     db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId).order("name"),
     loadMembers(ctx.workspaceId),

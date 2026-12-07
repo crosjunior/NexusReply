@@ -15,17 +15,23 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
   await ensureCrmDefaults(ctx.workspaceId);
   const db = admin();
 
-  const { data: pipelines } = await db
-    .from("pipelines")
-    .select("id, name, is_default, kind")
-    .eq("workspace_id", ctx.workspaceId)
-    .eq("archived", false)
-    .order("is_default", { ascending: false })
-    .order("position");
+  const [pipelinesRes, contactsRes, companiesRes, members] = await Promise.all([
+    db
+      .from("pipelines")
+      .select("id, name, is_default, kind")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("archived", false)
+      .order("is_default", { ascending: false })
+      .order("position"),
+    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(150),
+    db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(150),
+    loadMembers(ctx.workspaceId),
+  ]);
 
-  const current = (pipelines ?? []).find((p) => p.id === pipelineParam) ?? (pipelines ?? [])[0];
+  const pipelines = pipelinesRes.data ?? [];
+  const current = pipelines.find((p) => p.id === pipelineParam) ?? pipelines[0];
 
-  const [stagesRes, dealsRes, contactsRes, companiesRes, members] = await Promise.all([
+  const [stagesRes, dealsRes] = await Promise.all([
     current
       ? db
           .from("pipeline_stages")
@@ -41,11 +47,8 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
           .eq("pipeline_id", current.id)
           .is("deleted_at", null)
           .order("created_at", { ascending: false })
-          .limit(1000)
+          .limit(250)
       : Promise.resolve({ data: [] }),
-    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(500),
-    db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
-    loadMembers(ctx.workspaceId),
   ]);
 
   return (

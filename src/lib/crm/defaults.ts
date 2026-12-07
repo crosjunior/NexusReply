@@ -40,8 +40,16 @@ export async function createPipelineFromTemplate(workspaceId: string, tpl: Pipel
   return pipe.id as string;
 }
 
+const g = globalThis as unknown as {
+  __nxEnsuredCrm?: Set<string>;
+  __nxEnsuredScoring?: Set<string>;
+};
+const ensuredCrm = (g.__nxEnsuredCrm ??= new Set<string>());
+const ensuredScoring = (g.__nxEnsuredScoring ??= new Set<string>());
+
 /** Garante a configuração mínima dos módulos CRM/Chamados para a empresa. */
 export async function ensureCrmDefaults(workspaceId: string) {
+  if (ensuredCrm.has(workspaceId)) return;
   const db = admin();
   const [pipes, slas, queues] = await Promise.all([
     db.from("pipelines").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
@@ -61,16 +69,23 @@ export async function ensureCrmDefaults(workspaceId: string) {
       { workspace_id: workspaceId, name: "Comercial", description: "Dúvidas comerciais e propostas", channels: ["whatsapp", "instagram"] },
     ]);
   }
+  if (!pipes.error && !slas.error && !queues.error) {
+    ensuredCrm.add(workspaceId);
+  }
 }
 
 export async function ensureLeadScoringModel(workspaceId: string) {
+  if (ensuredScoring.has(workspaceId)) return;
   const db = admin();
-  const { data } = await db
+  const { data, error } = await db
     .from("lead_scoring_models")
     .select("id")
     .eq("workspace_id", workspaceId)
     .limit(1);
-  if (data && data.length) return;
+  if (data && data.length) {
+    ensuredScoring.add(workspaceId);
+    return;
+  }
   await db.from("lead_scoring_models").insert({
     workspace_id: workspaceId,
     name: "Modelo padrão de Lead Scoring",
@@ -82,6 +97,7 @@ export async function ensureLeadScoringModel(workspaceId: string) {
     conversion_definition: "Negócio movido para etapa de ganho em até 30 dias",
     published_at: new Date().toISOString(),
   });
+  if (!error) ensuredScoring.add(workspaceId);
 }
 
 export function businessHoursFrom(settings: Record<string, unknown> | null | undefined): BusinessHours {

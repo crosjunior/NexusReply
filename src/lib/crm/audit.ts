@@ -1,5 +1,6 @@
 import "server-only";
 import { admin } from "../supabase/admin";
+import { invalidateNotificationsCache } from "../cache/server-ttl";
 
 /** Trilha de auditoria (PRD §2.7.15 / §19.6). Falhas não interrompem a operação. */
 export async function logAudit(
@@ -68,6 +69,7 @@ export async function notify(
         link: n.link ?? null,
         severity: n.severity ?? "info",
       });
+    invalidateNotificationsCache(workspaceId);
   } catch (err) {
     console.warn("[notify] falha", err);
   }

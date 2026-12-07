@@ -1,5 +1,7 @@
+import { after } from "next/server";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { unreadNotifCache } from "@/lib/cache/server-ttl";
 import { signOut } from "./actions";
 import { Clock, AlertTriangle, Lock } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -9,7 +11,7 @@ import { NAV_GROUPS } from "@/components/layout/nav-config";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { workspaceName, user, workspace, workspaceId } = await requireSession();
+  const { workspaceName, user, workspace, workspaceId, role, accessProfile, memberEmail, brand } = await requireSession();
 
   // Se o usuário estiver bloqueado pelo administrador
   if (workspace.isBlocked) {
@@ -37,35 +39,34 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     );
   }
 
-  const db = admin();
-  const [memberRes, wsRes, unreadRes] = await Promise.all([
-    db
-      .from("workspace_members")
-      .select("role, access_profile, email")
-      .eq("workspace_id", workspaceId)
-      .eq("user_id", user.id)
-      .maybeSingle(),
-    db.from("workspaces").select("brand").eq("id", workspaceId).maybeSingle(),
-    db
+  // Sincroniza e-mail do membro em background quando estiver vazio (sem bloquear navegação)
+  if (!memberEmail && user.email) {
+    const email = user.email.toLowerCase();
+    after(async () => {
+      await admin()
+        .from("workspace_members")
+        .update({ email })
+        .eq("workspace_id", workspaceId)
+        .eq("user_id", user.id);
+    });
+  }
+
+  const notifKey = `${workspaceId}:${user.id}`;
+  let unreadCount = unreadNotifCache.get(notifKey);
+  if (unreadCount === undefined) {
+    const { count } = await admin()
       .from("notifications")
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
       .or(`user_id.is.null,user_id.eq.${user.id}`)
-      .is("read_at", null),
-  ]);
-
-  // Mantém o e-mail do membro sincronizado (usado em atribuições e automações)
-  if (memberRes.data && !memberRes.data.email && user.email) {
-    await db
-      .from("workspace_members")
-      .update({ email: user.email.toLowerCase() })
-      .eq("workspace_id", workspaceId)
-      .eq("user_id", user.id);
+      .is("read_at", null);
+    unreadCount = count ?? 0;
+    unreadNotifCache.set(notifKey, unreadCount, 20_000);
   }
 
   const profile = workspace.isSuperAdmin
     ? "administrador"
-    : normalizeProfile(memberRes.data?.access_profile as string | undefined, memberRes.data?.role as string | undefined);
+    : normalizeProfile(accessProfile ?? undefined, role ?? undefined);
   const profileLabel = PROFILES.find((p) => p.key === profile)?.name ?? "Administrador";
 
   // Menu e cards aparecem apenas se o perfil possuir leitura no recurso (PRD §2.7.18)
@@ -73,7 +74,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .filter((i) => !i.superAdminOnly && (!i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C")))
     .map((i) => i.href);
 
-  const brandColor = ((wsRes.data?.brand as { primary_color?: string } | null)?.primary_color ?? null) || null;
+  const brandColor = ((brand as { primary_color?: string } | null)?.primary_color ?? null) || null;
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -86,7 +87,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       />
 
       <main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0 flex flex-col">
-        <TopBar userEmail={user.email ?? ""} unreadCount={unreadRes.count ?? 0} signOutAction={signOut} />
+        <TopBar userEmail={user.email ?? ""} unreadCount={unreadCount} signOutAction={signOut} />
 
         {/* Banner de Período de Teste Gratuito */}
         {!workspace.isUnlimited && (

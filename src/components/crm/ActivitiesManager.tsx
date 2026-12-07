@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
 import { Plus, CheckCircle2, Circle, Trash2, Phone, Users, ListChecks, MessageSquare, StickyNote, Mail } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
@@ -67,7 +66,8 @@ export function ActivitiesManager({
   defaultDealId?: string;
   compact?: boolean;
 }) {
-  const router = useRouter();
+  const [items, setItems] = useState<ActivityRow[]>(initial);
+  useEffect(() => setItems(initial), [initial]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>(compact ? "all" : "mine");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<ActivityInput>({ type: "task", title: "", priority: "medium", contact_id: defaultContactId ?? null, deal_id: defaultDealId ?? null });
@@ -80,7 +80,7 @@ export function ActivitiesManager({
   const startToday = new Date(now);
   startToday.setHours(0, 0, 0, 0);
 
-  const filtered = initial.filter((a) => {
+  const filtered = items.filter((a) => {
     const due = a.due_at ? new Date(a.due_at) : null;
     switch (filter) {
       case "mine":
@@ -108,25 +108,50 @@ export function ActivitiesManager({
     e.preventDefault();
     start(async () => {
       const r = await saveActivity(form);
-      if (r.ok) {
+      if (r.ok && r.data) {
+        const contactLabel = contacts.find((c) => c.id === form.contact_id)?.label ?? null;
+        const dealLabel = deals.find((d) => d.id === form.deal_id)?.label ?? null;
+        const nextRow: ActivityRow = {
+          id: r.data.id,
+          type: form.type,
+          title: form.title.trim(),
+          description: form.description?.trim() || null,
+          due_at: form.due_at ? new Date(form.due_at).toISOString() : null,
+          completed_at: null,
+          priority: form.priority ?? "medium",
+          result: null,
+          contact_id: form.contact_id ?? null,
+          deal_id: form.deal_id ?? null,
+          ticket_id: form.ticket_id ?? null,
+          owner_user_id: form.owner_user_id || currentUserId,
+          contacts: contactLabel ? { name: contactLabel, username: null, phone_number: null } : null,
+          deals: dealLabel ? { title: dealLabel } : null,
+        };
+        setItems((prev) => (form.id ? prev.map((x) => (x.id === form.id ? { ...x, ...nextRow, completed_at: x.completed_at } : x)) : [nextRow, ...prev]));
         setOpen(false);
-        router.refresh();
-      } else setMsg({ ok: false, text: r.error });
+      } else if (!r.ok) setMsg({ ok: false, text: r.error });
     });
   }
 
   function toggle(a: ActivityRow) {
+    const completedAt = a.completed_at ? null : new Date().toISOString();
+    const prevVal = a.completed_at;
+    setItems((prev) => prev.map((x) => (x.id === a.id ? { ...x, completed_at: completedAt } : x)));
     start(async () => {
-      await toggleActivity(a.id, !a.completed_at);
-      router.refresh();
+      const r = await toggleActivity(a.id, !prevVal);
+      if (!r.ok) {
+        setItems((prev) => prev.map((x) => (x.id === a.id ? { ...x, completed_at: prevVal } : x)));
+      }
     });
   }
 
   function remove(a: ActivityRow) {
     if (!confirm("Excluir esta atividade?")) return;
+    const prevItems = items;
+    setItems((prev) => prev.filter((x) => x.id !== a.id));
     start(async () => {
-      await deleteActivity(a.id);
-      router.refresh();
+      const r = await deleteActivity(a.id);
+      if (!r.ok) setItems(prevItems);
     });
   }
 
