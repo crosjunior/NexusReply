@@ -4,22 +4,25 @@ import { admin } from "@/lib/supabase/admin";
 import { ShieldCheck, Users, Workflow, MessageSquare, Sparkles, Clock, AlertTriangle } from "lucide-react";
 import { AdminUsersManager, type AdminUserRow } from "@/components/admin/AdminUsersManager";
 import { AdminAiProviders } from "@/components/admin/AdminAiProviders";
+import { AdminGlobalTokensCard } from "@/components/admin/AdminGlobalTokensCard";
+import type { ActiveModelFilterOption } from "@/components/admin/AiTokenUsageModal";
+import { getGlobalAiUsageSummary } from "@/lib/ai/usage";
 import { listAiProviderConfigs } from "./ai-actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const { user } = await requireSession();
+  const { user, workspace } = await requireSession();
 
-  // Apenas carlos@conexaoagil.com.br tem permissão para acessar esta área
-  if (user.email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
+  // Acesso exclusivo ao Administrador Global (carlos@conexaoagil.com.br)
+  if (!workspace.isSuperAdmin || user.email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
     redirect("/app");
   }
 
   const db = admin();
 
-  // Carrega workspaces, provedores de IA e estatísticas globais
-  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes, aiConfig] = await Promise.all([
+  // Carrega workspaces, provedores de IA, resumo leve de tokens e estatísticas globais
+  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes, aiConfig, tokenSummary] = await Promise.all([
     db.from("workspaces").select("*").order("created_at", { ascending: false }),
     db.auth.admin.listUsers({ perPage: 1000 }),
     db.from("flows").select("workspace_id, id"),
@@ -27,6 +30,7 @@ export default async function AdminPage() {
     db.from("contacts").select("workspace_id, id"),
     db.from("messages").select("workspace_id, id"),
     listAiProviderConfigs(),
+    getGlobalAiUsageSummary(),
   ]);
 
   const workspaces = wsRes.data ?? [];
@@ -93,6 +97,27 @@ export default async function AdminPage() {
   const totalFlows = flows.length;
   const totalMessages = messages.length;
 
+  // Lista de modelos ativos disponíveis + modelos já consumidos para filtro no modal
+  const activeModelsMap = new Map<string, ActiveModelFilterOption>();
+  for (const p of aiConfig.providers) {
+    if (p.isEnabled || p.isDefault || p.hasKey) {
+      activeModelsMap.set(`${p.provider}:${p.model}`, {
+        provider: p.provider,
+        providerName: p.displayName,
+        model: p.model,
+      });
+    }
+    const usageModels = tokenSummary.byProvider[p.provider]?.models ?? [];
+    for (const m of usageModels) {
+      activeModelsMap.set(`${p.provider}:${m}`, {
+        provider: p.provider,
+        providerName: p.displayName,
+        model: m,
+      });
+    }
+  }
+  const activeModels = [...activeModelsMap.values()];
+
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-4 sm:p-8">
       {/* Cabeçalho */}
@@ -111,7 +136,7 @@ export default async function AdminPage() {
       </div>
 
       {/* Cards de Métricas Globais */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <div className="card p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-500">
             <Users className="h-4 w-4 text-brand-600" /> Total de Usuários
@@ -151,12 +176,24 @@ export default async function AdminPage() {
           <div className="mt-2 text-2xl font-bold text-zinc-900">{totalMessages}</div>
           <div className="text-[11px] text-zinc-400 mt-0.5">Enviadas e recebidas</div>
         </div>
+
+        <AdminGlobalTokensCard
+          totalInputTokens={tokenSummary.totalInputTokens}
+          totalOutputTokens={tokenSummary.totalOutputTokens}
+          totalEstimatedUsd={tokenSummary.totalEstimatedUsd}
+          totalCalls={tokenSummary.totalCalls}
+          activeModels={activeModels}
+          currentMonth={tokenSummary.currentMonth}
+        />
       </div>
 
       {/* Provedores e Modelos de IA (Admin Global) */}
       <AdminAiProviders
         initialProviders={aiConfig.providers}
         migrationPending={aiConfig.migrationPending}
+        usageByProvider={tokenSummary.byProvider}
+        activeModels={activeModels}
+        currentMonth={tokenSummary.currentMonth}
       />
 
       {/* Gestor e Tabela de Usuários */}

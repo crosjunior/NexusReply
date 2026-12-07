@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import {
+  BarChart3,
   Bot,
   CheckCircle2,
   ExternalLink,
@@ -18,6 +19,10 @@ import {
   XCircle,
 } from "lucide-react";
 import { AI_PROVIDERS, AI_PROVIDER_MAP, type AiModelOption, type AiProviderId } from "@/lib/ai/providers";
+import type { ProviderUsageTotals } from "@/lib/ai/usage";
+import { formatBrl, formatTokens, formatUsd } from "@/lib/ai/pricing";
+import { AiTokenUsageModal, type ActiveModelFilterOption } from "./AiTokenUsageModal";
+import { Modal } from "@/components/ui/Modal";
 import {
   type AiProviderState,
   fetchProviderModelsAction,
@@ -30,13 +35,20 @@ import {
 export function AdminAiProviders({
   initialProviders,
   migrationPending,
+  usageByProvider,
+  activeModels,
+  currentMonth,
 }: {
   initialProviders: AiProviderState[];
   migrationPending: boolean;
+  usageByProvider: Record<string, ProviderUsageTotals>;
+  activeModels: ActiveModelFilterOption[];
+  currentMonth: string;
 }) {
   const [providers, setProviders] = useState<AiProviderState[]>(initialProviders);
   const [isPending, startTransition] = useTransition();
   const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [usageModalTarget, setUsageModalTarget] = useState<{ provider: string; model: string } | null>(null);
 
   // Estado do modal de configuração guiada
   const [editingId, setEditingId] = useState<AiProviderId | null>(null);
@@ -338,6 +350,15 @@ export function AdminAiProviders({
                     <span className="text-zinc-500">Modelo:</span>
                     <span className="font-mono font-semibold text-zinc-800">{p.model}</span>
                   </div>
+                  {usageByProvider[p.provider] && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-zinc-500">Consumo (In / Out):</span>
+                      <span className="font-mono font-medium text-zinc-700">
+                        {formatTokens(usageByProvider[p.provider].inputTokens)} / {formatTokens(usageByProvider[p.provider].outputTokens)} ·{" "}
+                        <span className="text-emerald-700">{formatUsd(usageByProvider[p.provider].estimatedUsd)}</span>
+                      </span>
+                    </div>
+                  )}
                   {p.lastValidatedAt && (
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-zinc-400">Validado em:</span>
@@ -365,6 +386,15 @@ export function AdminAiProviders({
                 >
                   <Settings2 className="h-3.5 w-3.5" />
                   {p.hasKey ? "Gerenciar" : "Conectar"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setUsageModalTarget({ provider: p.provider, model: p.model })}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 transition"
+                  title="Ver consumo de entrada/saída e valor estimado de pagamento"
+                >
+                  <BarChart3 className="h-3.5 w-3.5 text-brand-600" /> Consumo
                 </button>
 
                 {p.hasKey && !p.isDefault && (
@@ -396,54 +426,68 @@ export function AdminAiProviders({
         })}
       </div>
 
-      {/* Modal Guiado de Conexão do Provedor */}
-      {editingId && editingMeta && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-5 w-5 text-brand-600" />
-                <h3 className="text-base font-bold text-zinc-900">Conectar {editingMeta.name}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingId(null)}
-                className="text-sm font-bold text-zinc-400 hover:text-zinc-600"
-              >
-                ✕
-              </button>
-            </div>
+      {/* Modal de Consumo e Custo Estimado por Provedor/Modelo */}
+      <AiTokenUsageModal
+        open={!!usageModalTarget}
+        onClose={() => setUsageModalTarget(null)}
+        initialProvider={usageModalTarget?.provider}
+        initialModel={usageModalTarget?.model}
+        activeModels={activeModels}
+        currentMonth={currentMonth}
+      />
 
+      {/* Modal Guiado de Conexão do Provedor */}
+      <Modal
+        open={Boolean(editingId && editingMeta)}
+        onClose={() => setEditingId(null)}
+        title={editingMeta ? `Conectar ${editingMeta.name}` : "Conectar Provedor"}
+        subtitle="Autenticação, seleção de modelo e validação em tempo real"
+        size="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setEditingId(null)} className="btn-secondary text-xs">
+              Cancelar
+            </button>
+            <button type="submit" form="ai-provider-form" disabled={saving} className="btn-primary text-xs">
+              {saving ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Validando e salvando...
+                </>
+              ) : (
+                "Validar e Salvar"
+              )}
+            </button>
+          </>
+        }
+      >
+        {editingId && editingMeta && (
+          <div className="space-y-3">
             {/* Passo 1: Ir até o provedor e gerar chave */}
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-2.5">
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wide text-zinc-700">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-700">
                   1. Obter chave de autenticação
                 </span>
                 <a
                   href={editingMeta.authUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 border border-brand-200 hover:bg-brand-50 transition"
+                  className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 transition"
                 >
                   Abrir {editingMeta.name} <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
-              <ol className="list-decimal list-inside space-y-1 text-xs text-zinc-600">
+              <ol className="list-decimal list-inside space-y-0.5 text-xs text-zinc-600">
                 {editingMeta.authSteps.map((s, i) => (
                   <li key={i}>{s}</li>
                 ))}
               </ol>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4">
+            <form id="ai-provider-form" onSubmit={handleSave} className="space-y-3">
               {/* Passo 2: Autenticação e Modelo */}
-              <div className="space-y-3">
-                <span className="block text-xs font-bold uppercase tracking-wide text-zinc-700">
-                  2. Autenticação e Seleção de Modelo
-                </span>
-
-                <div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
                     API Key {editingCurrent?.hasKey && "(deixe em branco para manter a chave atual)"}
                   </label>
@@ -473,9 +517,9 @@ export function AdminAiProviders({
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-semibold text-zinc-700">
-                      Modelo {liveModels ? `(${liveModels.length} encontrados na sua conta)` : ""}
+                      Modelo {liveModels ? `(${liveModels.length})` : ""}
                     </label>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         disabled={loadingModels}
@@ -483,14 +527,14 @@ export function AdminAiProviders({
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline disabled:opacity-50"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingModels ? "animate-spin" : ""}`} />
-                        {loadingModels ? "Buscando..." : "Buscar modelos da conta"}
+                        {loadingModels ? "Buscando..." : "Buscar"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setCustomModel((v) => !v)}
                         className="text-[11px] font-medium text-brand-600 hover:underline"
                       >
-                        {customModel ? "Escolher da lista" : "Informar ID manual"}
+                        {customModel ? "Lista" : "Manual"}
                       </button>
                     </div>
                   </div>
@@ -537,119 +581,94 @@ export function AdminAiProviders({
                 </div>
               </div>
 
-              {/* Passo 3: Validar conexão */}
-              <div className="rounded-xl border border-zinc-200 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wide text-zinc-700">
-                    3. Validar Conexão
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleTestConnection}
-                    disabled={testing}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
-                  >
-                    {testing ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Testando...
-                      </>
-                    ) : (
-                      <>
-                        <PlugZap className="h-3.5 w-3.5 text-emerald-600" /> Testar Conexão
-                      </>
-                    )}
-                  </button>
+              {/* Passos 3 e 4 lado a lado */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-zinc-200 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-700">
+                      3. Validar Conexão
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleTestConnection}
+                      disabled={testing}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                    >
+                      {testing ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Testando...
+                        </>
+                      ) : (
+                        <>
+                          <PlugZap className="h-3.5 w-3.5 text-emerald-600" /> Testar
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {testResult && (
+                    <div
+                      className={`rounded-lg p-2 text-xs ${
+                        testResult.ok
+                          ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          : "bg-red-50 text-red-800 border border-red-200"
+                      }`}
+                    >
+                      {testResult.ok ? (
+                        <span>
+                          ✓ Validada em <strong>{testResult.latencyMs}ms</strong> · <code>{testResult.reply}</code>
+                        </span>
+                      ) : (
+                        <div className="space-y-1">
+                          <div>✗ {testResult.error}</div>
+                          {editingId === "gemini" && /403|permission denied/i.test(testResult.error ?? "") && (
+                            <div className="text-[11px] text-red-700">
+                              Confirme se a <code>Generative Language API</code> está ativada nesta chave.
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {testResult && (
-                  <div
-                    className={`rounded-lg p-2.5 text-xs ${
-                      testResult.ok
-                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                        : "bg-red-50 text-red-800 border border-red-200"
-                    }`}
-                  >
-                    {testResult.ok ? (
-                      <span>
-                        ✓ Conexão validada em <strong>{testResult.latencyMs}ms</strong> · Resposta:{" "}
-                        <code>{testResult.reply}</code>
-                      </span>
-                    ) : (
-                      <div className="space-y-1">
-                        <div>✗ {testResult.error}</div>
-                        {editingId === "gemini" && /403|permission denied/i.test(testResult.error ?? "") && (
-                          <div className="text-[11px] text-red-700">
-                            Dica: no Google AI Studio / Google Cloud, confirme que a API{" "}
-                            <code>Generative Language API</code> está ativada no projeto desta chave e que a chave não tem
-                            restrição bloqueando esse serviço.
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Passo 4: Disponibilizar */}
-              <div className="space-y-2 rounded-xl bg-zinc-50 p-3.5 border border-zinc-200">
-                <span className="block text-xs font-bold uppercase tracking-wide text-zinc-700">
-                  4. Disponibilização
-                </span>
-                <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isEnabled || isDefault}
-                    onChange={(e) => setIsEnabled(e.target.checked)}
-                    className="h-4 w-4 rounded border-zinc-300 text-brand-600"
-                  />
-                  Disponibilizar este provedor para uso na plataforma
-                </label>
-                <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isDefault}
-                    onChange={(e) => {
-                      setIsDefault(e.target.checked);
-                      if (e.target.checked) setIsEnabled(true);
-                    }}
-                    className="h-4 w-4 rounded border-zinc-300 text-brand-600"
-                  />
-                  Definir como modelo padrão global (usado pelos agentes)
-                </label>
+                <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                  <span className="block text-[11px] font-bold uppercase tracking-wide text-zinc-700">
+                    4. Disponibilização
+                  </span>
+                  <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isEnabled || isDefault}
+                      onChange={(e) => setIsEnabled(e.target.checked)}
+                      className="h-4 w-4 rounded border-zinc-300 text-brand-600"
+                    />
+                    Disponibilizar este provedor
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isDefault}
+                      onChange={(e) => {
+                        setIsDefault(e.target.checked);
+                        if (e.target.checked) setIsEnabled(true);
+                      }}
+                      className="h-4 w-4 rounded border-zinc-300 text-brand-600"
+                    />
+                    Definir como modelo padrão global
+                  </label>
+                </div>
               </div>
 
               {modalError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
                   {modalError}
                 </div>
               )}
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingId(null)}
-                  className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
-                >
-                  {saving ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Validando e salvando...
-                    </>
-                  ) : (
-                    "Validar e Salvar"
-                  )}
-                </button>
-              </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

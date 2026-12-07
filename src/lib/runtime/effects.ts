@@ -112,7 +112,13 @@ export async function executeEffects(
             console.warn("[effects ai_reply] Falha ao enriquecer com agente/base:", err);
           }
 
-          text = await generateReply({ systemPrompt: prompt, history, channel: ctx.channel });
+          text = await generateReply({
+            systemPrompt: prompt,
+            history,
+            channel: ctx.channel,
+            workspaceId: ctx.account.workspace_id,
+            source: "flow_ai_reply",
+          });
         }
 
         if (ctx.channel === "whatsapp") {

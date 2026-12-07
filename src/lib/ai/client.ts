@@ -1,4 +1,5 @@
 import { AI_PROVIDER_MAP, type AiModelOption, type AiProviderId } from "./providers";
+import { recordAiTokenUsage } from "./usage";
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -15,6 +16,20 @@ export interface LlmCallOptions {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  workspaceId?: string | null;
+  source?: string;
+  channel?: string | null;
+}
+
+interface LlmResult {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+function estimateCharsTokens(parts: string[]): number {
+  const totalChars = parts.reduce((sum, s) => sum + (s?.length ?? 0), 0);
+  return Math.max(1, Math.ceil(totalChars / 4));
 }
 
 function cleanBaseUrl(provider: AiProviderId, baseUrl?: string | null) {
@@ -41,7 +56,7 @@ function normalizeTurns(history: ChatTurn[]): ChatTurn[] {
   return firstUser === -1 ? [{ role: "user", content: "Olá" }] : clean.slice(firstUser);
 }
 
-async function callGemini(opts: LlmCallOptions): Promise<string> {
+async function callGemini(opts: LlmCallOptions): Promise<LlmResult> {
   const base = cleanBaseUrl("gemini", opts.baseUrl);
   const url = `${base}/models/${encodeURIComponent(opts.model)}:generateContent`;
   const turns = normalizeTurns(opts.history);
@@ -71,11 +86,14 @@ async function callGemini(opts: LlmCallOptions): Promise<string> {
 
   const json = JSON.parse(raw);
   const parts = json?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return "";
-  return parts.map((p: { text?: string }) => p.text ?? "").join("");
+  const text = Array.isArray(parts) ? parts.map((p: { text?: string }) => p.text ?? "").join("") : "";
+  const um = json?.usageMetadata;
+  const inputTokens = Number(um?.promptTokenCount) || estimateCharsTokens([opts.systemPrompt, ...turns.map((t) => t.content)]);
+  const outputTokens = Number(um?.candidatesTokenCount) || (text ? estimateCharsTokens([text]) : 0);
+  return { text, inputTokens, outputTokens };
 }
 
-async function callClaude(opts: LlmCallOptions): Promise<string> {
+async function callClaude(opts: LlmCallOptions): Promise<LlmResult> {
   const base = cleanBaseUrl("claude", opts.baseUrl);
   const turns = normalizeTurns(opts.history);
 
@@ -100,11 +118,14 @@ async function callClaude(opts: LlmCallOptions): Promise<string> {
   if (!res.ok) throw new Error(extractApiError(res.status, raw));
 
   const json = JSON.parse(raw);
-  if (!Array.isArray(json?.content)) return "";
-  return json.content.map((c: { text?: string }) => c.text ?? "").join("");
+  const text = Array.isArray(json?.content) ? json.content.map((c: { text?: string }) => c.text ?? "").join("") : "";
+  const u = json?.usage;
+  const inputTokens = Number(u?.input_tokens) || estimateCharsTokens([opts.systemPrompt, ...turns.map((t) => t.content)]);
+  const outputTokens = Number(u?.output_tokens) || (text ? estimateCharsTokens([text]) : 0);
+  return { text, inputTokens, outputTokens };
 }
 
-async function callOpenAiCompat(opts: LlmCallOptions): Promise<string> {
+async function callOpenAiCompat(opts: LlmCallOptions): Promise<LlmResult> {
   const base = cleanBaseUrl(opts.provider, opts.baseUrl);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -131,14 +152,35 @@ async function callOpenAiCompat(opts: LlmCallOptions): Promise<string> {
   if (!res.ok) throw new Error(extractApiError(res.status, raw));
 
   const json = JSON.parse(raw);
-  return String(json?.choices?.[0]?.message?.content ?? "");
+  const text = String(json?.choices?.[0]?.message?.content ?? "");
+  const u = json?.usage;
+  const inputTokens = Number(u?.prompt_tokens) || estimateCharsTokens([opts.systemPrompt, ...opts.history.map((t) => t.content)]);
+  const outputTokens = Number(u?.completion_tokens) || (text ? estimateCharsTokens([text]) : 0);
+  return { text, inputTokens, outputTokens };
 }
 
-/** Executa uma chamada de chat em qualquer provedor configurado. */
+/** Executa uma chamada de chat em qualquer provedor configurado e registra consumo de tokens. */
 export async function callLlm(opts: LlmCallOptions): Promise<string> {
-  if (opts.provider === "gemini") return await callGemini(opts);
-  if (opts.provider === "claude") return await callClaude(opts);
-  return await callOpenAiCompat(opts);
+  const started = Date.now();
+  const res =
+    opts.provider === "gemini"
+      ? await callGemini(opts)
+      : opts.provider === "claude"
+      ? await callClaude(opts)
+      : await callOpenAiCompat(opts);
+
+  void recordAiTokenUsage({
+    workspaceId: opts.workspaceId,
+    provider: opts.provider,
+    model: opts.model,
+    inputTokens: res.inputTokens,
+    outputTokens: res.outputTokens,
+    source: opts.source ?? "chat",
+    channel: opts.channel ?? null,
+    latencyMs: Date.now() - started,
+  });
+
+  return res.text;
 }
 
 /** Lista em tempo real os modelos disponíveis para a API Key informada. */
@@ -246,6 +288,7 @@ export async function testProviderConnection(opts: {
   apiKey: string;
   model: string;
   baseUrl?: string | null;
+  workspaceId?: string | null;
 }): Promise<{ ok: true; latencyMs: number; reply: string } | { ok: false; latencyMs: number; error: string }> {
   const started = Date.now();
   try {
@@ -259,6 +302,8 @@ export async function testProviderConnection(opts: {
       temperature: 0,
       maxTokens: 16,
       timeoutMs: 15_000,
+      workspaceId: opts.workspaceId,
+      source: "connection_test",
     });
     const clean = reply.trim();
     if (!clean) {

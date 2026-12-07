@@ -130,7 +130,7 @@ export async function testAiProviderAction(input: {
   model: string;
   baseUrl?: string;
 }) {
-  const { user } = await requireSession();
+  const { user, workspaceId } = await requireSession();
   ensureSuperAdmin(user.email);
   if (!isAiProviderId(input.provider)) {
     return { ok: false, latencyMs: 0, error: "Provedor inválido." };
@@ -157,6 +157,7 @@ export async function testAiProviderAction(input: {
     apiKey: keyToUse,
     model,
     baseUrl: input.baseUrl,
+    workspaceId,
   });
 
   // Atualiza status se o registro já existir
@@ -183,7 +184,7 @@ export async function saveAiProviderAction(input: {
   isDefault: boolean;
   validateBeforeSave?: boolean;
 }) {
-  const { user } = await requireSession();
+  const { user, workspaceId } = await requireSession();
   ensureSuperAdmin(user.email);
   if (!isAiProviderId(input.provider)) {
     return { ok: false, error: "Provedor inválido." };
@@ -223,6 +224,7 @@ export async function saveAiProviderAction(input: {
       apiKey: plainKey,
       model,
       baseUrl,
+      workspaceId,
     });
     latencyMs = check.latencyMs;
     lastValidatedAt = new Date().toISOString();

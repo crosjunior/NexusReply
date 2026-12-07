@@ -27,6 +27,7 @@ import {
 } from "./import";
 import { buildBrandCssVars } from "../brand/theme";
 import { formatProductDescription, parseProductDetails } from "./products";
+import { currentMonthKey, estimateCostUsd, formatTokens, getModelPricing } from "../ai/pricing";
 
 describe("RBAC por perfil de acesso", () => {
   it("administrador administra tudo e atendente não acessa auditoria", () => {
@@ -282,5 +283,15 @@ describe("Identidade da marca e catálogo genérico", () => {
     expect(parsed.attributes["Área (ABL)"]).toBe("1.781,91 m²");
     expect(parsed.tags).toEqual(["ancora", "villamar"]);
     expect(parsed.summary).toBe("Unidade pronta para operação.");
+  });
+});
+
+describe("Cálculo de custo e formatação de tokens de IA", () => {
+  it("estima custos por modelo e formata valores", () => {
+    const p = getModelPricing("gemini", "gemini-3.5-flash-lite");
+    expect(p).toEqual({ inputPer1M: 0.1, outputPer1M: 0.4 });
+    expect(estimateCostUsd("gemini", "gemini-3.5-flash-lite", 1_000_000, 1_000_000)).toBe(0.5);
+    expect(formatTokens(1_500_000)).toBe("1,5M");
+    expect(currentMonthKey(new Date("2026-12-07T14:00:00Z"))).toBe("2026-12");
   });
 });

@@ -512,7 +512,13 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         contactPhone: contact.phone_number,
         hasHistory,
       });
-      let reply = await generateReply({ systemPrompt: prompt, history, channel: "whatsapp" });
+      let reply = await generateReply({
+        systemPrompt: prompt,
+        history,
+        channel: "whatsapp",
+        workspaceId: account.workspace_id,
+        source: "whatsapp_agent",
+      });
 
       // 1. Processa agendamentos [[SCHEDULE:ISO|Título]] gerando link real de convite
       const scheduleMatches = [...reply.matchAll(/\[\[SCHEDULE:([^|\]]+)(?:\|([^\]]*))?\]\]/g)];

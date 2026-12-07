@@ -9,6 +9,8 @@ export async function generateReply(opts: {
   systemPrompt: string;
   history: { role: "user" | "assistant"; content: string }[];
   channel?: "instagram" | "whatsapp";
+  workspaceId?: string | null;
+  source?: string;
 }): Promise<string> {
   const active = await resolveActiveAiProvider();
   if (!active) {
@@ -31,6 +33,9 @@ export async function generateReply(opts: {
     temperature: 0.4,
     maxTokens: isWa ? 600 : 400,
     timeoutMs: 20_000,
+    workspaceId: opts.workspaceId,
+    channel: opts.channel,
+    source: opts.source ?? "agent_reply",
   });
 
   return text.trim().slice(0, isWa ? 1600 : 950) || "Desculpe, não consegui responder agora.";
