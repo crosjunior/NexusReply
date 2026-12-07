@@ -1,17 +1,34 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { ArrowLeft, Bot, Send, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, Send, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus, Layers } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { markRead, sendAgentMessage, setConversationStatus } from "@/app/app/actions";
-import { loadInboxCrmContext, quickDealFromInbox, quickTicketFromInbox, type InboxCrmContext } from "@/app/app/inbox/context-actions";
+import {
+  loadInboxCrmContext,
+  quickDealFromInbox,
+  quickTicketFromInbox,
+  updateConversationRouting,
+  type InboxCrmContext,
+} from "@/app/app/inbox/context-actions";
 import { applyTemplateVariables } from "@/lib/contacts/constants";
 import { fmtMoney } from "@/lib/crm/format";
+import { AREA_META, SERVICE_AREAS, resolveConversationArea, type ServiceArea } from "@/lib/crm/areas";
+
+export interface InboxQueue {
+  id: string;
+  name: string;
+  area?: string | null;
+  description?: string | null;
+}
 
 interface Conv {
   id: string;
   status: "bot" | "human" | "closed";
   channel?: "instagram" | "whatsapp";
+  area?: string | null;
+  queue_id?: string | null;
+  conv_tags?: string[] | null;
   last_message_at: string;
   last_message_preview: string | null;
   unread_count: number;
@@ -90,9 +107,22 @@ function isWaConversation(c: Conv) {
   return c.channel === "whatsapp" || c.contacts?.channel === "whatsapp";
 }
 
-export function Inbox({ workspaceId }: { workspaceId: string }) {
+export function Inbox({
+  workspaceId,
+  initialArea = "all",
+  initialQueueId = null,
+  queues = [],
+}: {
+  workspaceId: string;
+  initialArea?: ServiceArea | "all";
+  initialQueueId?: string | null;
+  queues?: InboxQueue[];
+}) {
   const supabase = useMemo(() => createClient(), []);
   const [convs, setConvs] = useState<Conv[]>([]);
+  const [areaFilter, setAreaFilter] = useState<ServiceArea | "all">(initialArea);
+  const [queueFilter, setQueueFilter] = useState<string>(initialQueueId ?? "all");
+  const [pageLimit, setPageLimit] = useState(30);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [channelFilter, setChannelFilter] = useState<(typeof CHANNEL_FILTERS)[number]["key"]>("all");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -110,19 +140,40 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
   const [pending, start] = useTransition();
   const end = useRef<HTMLDivElement>(null);
   const activeRef = useRef<string | null>(null);
+  const hasAreaColRef = useRef(true);
   activeRef.current = activeId;
 
+  useEffect(() => {
+    setAreaFilter(initialArea);
+    setQueueFilter(initialQueueId ?? "all");
+    setActiveId(null);
+  }, [initialArea, initialQueueId]);
+
   const loadConvs = useCallback(async () => {
-    let q = supabase
-      .from("conversations")
-      .select("id, status, channel, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)")
-      .eq("workspace_id", workspaceId)
-      .order("last_message_at", { ascending: false })
-      .limit(150);
-    if (filter !== "all") q = q.eq("status", filter);
-    const { data } = await q;
-    setConvs((data as unknown as Conv[]) ?? []);
-  }, [supabase, workspaceId, filter]);
+    const buildQuery = (withArea: boolean) => {
+      const cols = withArea
+        ? "id, status, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)"
+        : "id, status, channel, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)";
+      let q = supabase
+        .from("conversations")
+        .select(cols)
+        .eq("workspace_id", workspaceId)
+        .order("last_message_at", { ascending: false })
+        .limit(pageLimit);
+      if (filter !== "all") q = q.eq("status", filter);
+      if (queueFilter !== "all") q = q.eq("queue_id", queueFilter);
+      return q;
+    };
+
+    const res = await buildQuery(hasAreaColRef.current);
+    if (res.error && hasAreaColRef.current) {
+      hasAreaColRef.current = false;
+      const fallback = await buildQuery(false);
+      setConvs((fallback.data as unknown as Conv[]) ?? []);
+      return;
+    }
+    setConvs((res.data as unknown as Conv[]) ?? []);
+  }, [supabase, workspaceId, filter, queueFilter, pageLimit]);
 
   const loadMsgs = useCallback(
     async (id: string) => {
@@ -179,31 +230,39 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
     end.current?.scrollIntoView();
   }, [msgs]);
 
-  const filteredConvs = useMemo(() => {
-    if (channelFilter === "all") return convs;
-    return convs.filter((c) => (channelFilter === "whatsapp" ? isWaConversation(c) : !isWaConversation(c)));
-  }, [convs, channelFilter]);
+  const queueMap = useMemo(() => new Map(queues.map((q) => [q.id, q])), [queues]);
 
-  const waCount = useMemo(() => convs.filter((c) => isWaConversation(c)).length, [convs]);
-  const igCount = convs.length - waCount;
+  const areaConvs = useMemo(() => {
+    if (areaFilter === "all") return convs;
+    return convs.filter((c) => resolveConversationArea(c) === areaFilter);
+  }, [convs, areaFilter]);
+
+  const filteredConvs = useMemo(() => {
+    if (channelFilter === "all") return areaConvs;
+    return areaConvs.filter((c) => (channelFilter === "whatsapp" ? isWaConversation(c) : !isWaConversation(c)));
+  }, [areaConvs, channelFilter]);
+
+  const waCount = useMemo(() => areaConvs.filter((c) => isWaConversation(c)).length, [areaConvs]);
+  const igCount = areaConvs.length - waCount;
 
   const active = convs.find((c) => c.id === activeId);
+  const activeArea: ServiceArea = active ? resolveConversationArea(active) : areaFilter === "all" ? "commercial" : areaFilter;
   const isWa = active ? isWaConversation(active) : false;
 
-  const refreshCrmContext = useCallback(async (contactId?: string) => {
+  const refreshCrmContext = useCallback(async (contactId?: string, area?: ServiceArea) => {
     if (!contactId) {
       setCrmCtx(null);
       return;
     }
-    const res = await loadInboxCrmContext(contactId);
+    const res = await loadInboxCrmContext(contactId, area);
     if (res.ok && res.data) setCrmCtx(res.data);
   }, []);
 
   useEffect(() => {
     setQuickMode(null);
     setQuickMsg(null);
-    refreshCrmContext(active?.contacts?.id);
-  }, [active?.contacts?.id, refreshCrmContext]);
+    refreshCrmContext(active?.contacts?.id, active ? resolveConversationArea(active) : undefined);
+  }, [active?.contacts?.id, active?.area, active?.conv_tags, refreshCrmContext, active]);
   const lastUser = active?.contacts?.last_interaction_at ? new Date(active.contacts.last_interaction_at).getTime() : 0;
   const windowState = isWa
     ? "open"
@@ -246,15 +305,69 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
       <section className={`w-full flex-col border-r border-zinc-200 bg-white md:flex md:w-84 ${activeId ? "hidden" : "flex"}`}>
         <div className="border-b border-zinc-200 p-3 space-y-2.5">
           <div className="flex items-center justify-between">
-            <h1 className="text-lg font-semibold">Inbox</h1>
+            <h1 className="text-lg font-semibold">
+              {areaFilter === "all" ? "Inbox" : `Inbox · ${AREA_META[areaFilter].shortLabel}`}
+            </h1>
             <span className="text-[11px] text-zinc-400">{filteredConvs.length} conversas</span>
           </div>
+
+          {/* Seletor de Área: Todas / Comercial / Relacionamento / Visitantes */}
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1">
+            <button
+              type="button"
+              onClick={() => setAreaFilter("all")}
+              className={`rounded-md px-1.5 py-1 text-[10px] font-semibold transition ${
+                areaFilter === "all" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+              }`}
+            >
+              Todas
+            </button>
+            {SERVICE_AREAS.map((ak) => {
+              const meta = AREA_META[ak];
+              const isSelected = areaFilter === ak;
+              return (
+                <button
+                  key={ak}
+                  type="button"
+                  onClick={() => setAreaFilter(ak)}
+                  className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-semibold transition ${
+                    isSelected ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                  <span className="truncate">{meta.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Filtro por Fila Operacional */}
+          {queues.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <select
+                value={queueFilter}
+                onChange={(e) => setQueueFilter(e.target.value)}
+                aria-label="Filtrar por fila"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700"
+              >
+                <option value="all">Todas as filas / equipes</option>
+                {queues
+                  .filter((q) => areaFilter === "all" || !q.area || q.area === areaFilter)
+                  .map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
 
           {/* Seletor de Canal: Todos / WhatsApp / Instagram */}
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1">
             {CHANNEL_FILTERS.map((cf) => {
               const activeCh = channelFilter === cf.key;
-              const count = cf.key === "all" ? convs.length : cf.key === "whatsapp" ? waCount : igCount;
+              const count = cf.key === "all" ? areaConvs.length : cf.key === "whatsapp" ? waCount : igCount;
               return (
                 <button
                   key={cf.key}
@@ -292,6 +405,9 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
           {filteredConvs.length === 0 && <li className="p-6 text-center text-sm text-zinc-500">Nenhuma conversa.</li>}
           {filteredConvs.map((c) => {
             const isContactWa = isWaConversation(c);
+            const convArea = resolveConversationArea(c);
+            const areaMeta = AREA_META[convArea];
+            const convQueue = c.queue_id ? queueMap.get(c.queue_id) : undefined;
             return (
               <li key={c.id}>
                 <button
@@ -312,18 +428,37 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
                       <span className="truncate text-sm font-medium">{getContactDisplay(c)}</span>
                       <span className="ml-auto shrink-0 text-[11px] text-zinc-400">{timeAgo(c.last_message_at)}</span>
                     </div>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="truncate text-xs text-zinc-500">{c.last_message_preview}</span>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <span className={`shrink-0 rounded border px-1.5 py-0.2 text-[9px] font-semibold ${areaMeta.badgeClass}`}>
+                        {areaMeta.tagLabel}
+                      </span>
+                      {convQueue && (
+                        <span className="truncate rounded bg-zinc-100 px-1.5 py-0.2 text-[9px] font-medium text-zinc-600">
+                          {convQueue.name}
+                        </span>
+                      )}
                       {c.status === "human" && <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800">humano</span>}
                       {c.unread_count > 0 && (
                         <span className="ml-auto shrink-0 rounded-full bg-brand-600 px-1.5 text-[10px] text-white">{c.unread_count}</span>
                       )}
                     </div>
+                    <div className="mt-0.5 truncate text-xs text-zinc-500">{c.last_message_preview}</div>
                   </div>
                 </button>
               </li>
             );
           })}
+          {convs.length >= pageLimit && (
+            <li className="p-3 text-center">
+              <button
+                type="button"
+                onClick={() => setPageLimit((p) => p + 30)}
+                className="btn-secondary w-full justify-center text-xs"
+              >
+                Carregar mais conversas (+30)
+              </button>
+            </li>
+          )}
         </ul>
       </section>
 
@@ -339,8 +474,11 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
               </button>
               <Avatar src={active.contacts?.profile_pic} name={getContactDisplay(active)} isWa={isWa} />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="truncate text-sm font-medium">{getContactDisplay(active)}</span>
+                  <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${AREA_META[activeArea].badgeClass}`}>
+                    {AREA_META[activeArea].tagLabel}
+                  </span>
                   {isWa ? (
                     <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
                       <WhatsAppIcon className="h-3 w-3" /> WhatsApp
@@ -490,7 +628,13 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
         <aside className="hidden w-80 shrink-0 flex-col overflow-y-auto border-l border-zinc-200 bg-white p-4 lg:flex">
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
             <div>
-              <div className="text-xs font-bold uppercase text-zinc-400">Visão CRM 360°</div>
+              <div className="text-xs font-bold uppercase text-zinc-400">
+                {activeArea === "public"
+                  ? "Contexto do Visitante"
+                  : activeArea === "relationship"
+                    ? "Relacionamento B2B"
+                    : "Visão CRM 360°"}
+              </div>
               <div className="truncate text-sm font-bold text-zinc-900">{getContactDisplay(active)}</div>
             </div>
             <a
@@ -502,6 +646,82 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
           </div>
 
           <div className="space-y-4 py-3 text-xs">
+            {/* Roteamento: Área + Fila Operacional */}
+            <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+              <div className="text-[10px] font-bold uppercase text-zinc-500">Classificação & Fila</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={activeArea}
+                  disabled={pending}
+                  onChange={(e) => {
+                    const nextArea = e.target.value as ServiceArea;
+                    start(async () => {
+                      await updateConversationRouting({
+                        conversationId: active.id,
+                        area: nextArea,
+                        queueId: active.queue_id ?? null,
+                      });
+                      await loadConvs();
+                    });
+                  }}
+                  aria-label="Área do atendimento"
+                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-800"
+                >
+                  {SERVICE_AREAS.map((ak) => (
+                    <option key={ak} value={ak}>
+                      {AREA_META[ak].shortLabel}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={active.queue_id ?? ""}
+                  disabled={pending}
+                  onChange={(e) => {
+                    const nextQueue = e.target.value || null;
+                    start(async () => {
+                      await updateConversationRouting({
+                        conversationId: active.id,
+                        area: activeArea,
+                        queueId: nextQueue,
+                      });
+                      await loadConvs();
+                    });
+                  }}
+                  aria-label="Fila operacional"
+                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-800"
+                >
+                  <option value="">Sem fila</option>
+                  {queues.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {activeArea !== "commercial" && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() =>
+                    start(async () => {
+                      const res = await updateConversationRouting({
+                        conversationId: active.id,
+                        area: "commercial",
+                        queueId: null,
+                        promoteToLead: true,
+                      });
+                      if (res.ok) {
+                        setQuickMsg("Atendimento promovido para Lead Comercial!");
+                        await Promise.all([loadConvs(), loadMsgs(active.id)]);
+                      }
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <ArrowUpRight className="h-3.5 w-3.5" /> Promover para Lead Comercial
+                </button>
+              )}
+            </div>
             <div className="space-y-1 rounded-xl bg-zinc-50 p-3">
               <div>
                 <span className="text-zinc-500">Telefone:</span>{" "}
@@ -521,18 +741,20 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickMode(quickMode === "deal" ? null : "deal");
-                  setQuickTitle(`Negócio — ${getContactDisplay(active)}`);
-                  setQuickMsg(null);
-                }}
-                className="btn-secondary justify-center text-[11px]"
-              >
-                <Plus className="h-3.5 w-3.5" /> Negócio
-              </button>
+            <div className={`grid gap-2 ${activeArea === "public" ? "grid-cols-1" : "grid-cols-2"}`}>
+              {activeArea !== "public" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickMode(quickMode === "deal" ? null : "deal");
+                    setQuickTitle(`Negócio — ${getContactDisplay(active)}`);
+                    setQuickMsg(null);
+                  }}
+                  className="btn-secondary justify-center text-[11px]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Negócio
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -612,26 +834,28 @@ export function Inbox({ workspaceId }: { workspaceId: string }) {
 
             {quickMsg && <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-700">{quickMsg}</div>}
 
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 font-bold text-zinc-700">
-                <Kanban className="h-3.5 w-3.5 text-brand-600" /> Negócios ({crmCtx?.deals.length ?? 0})
+            {activeArea !== "public" && (
+              <div>
+                <div className="mb-1.5 flex items-center gap-1.5 font-bold text-zinc-700">
+                  <Kanban className="h-3.5 w-3.5 text-brand-600" /> Negócios ({crmCtx?.deals.length ?? 0})
+                </div>
+                <div className="space-y-1.5">
+                  {(crmCtx?.deals ?? []).map((d) => (
+                    <a
+                      key={d.id}
+                      href={`/app/deals/${d.id}`}
+                      className="block rounded-lg border border-zinc-200 p-2 hover:border-brand-300"
+                    >
+                      <div className="truncate font-semibold text-zinc-800">{d.title}</div>
+                      <div className="text-[11px] text-zinc-500">
+                        {fmtMoney(Number(d.value) || 0)} · {d.status}
+                      </div>
+                    </a>
+                  ))}
+                  {(crmCtx?.deals.length ?? 0) === 0 && <p className="text-[11px] text-zinc-400">Nenhum negócio vinculado.</p>}
+                </div>
               </div>
-              <div className="space-y-1.5">
-                {(crmCtx?.deals ?? []).map((d) => (
-                  <a
-                    key={d.id}
-                    href={`/app/deals/${d.id}`}
-                    className="block rounded-lg border border-zinc-200 p-2 hover:border-brand-300"
-                  >
-                    <div className="truncate font-semibold text-zinc-800">{d.title}</div>
-                    <div className="text-[11px] text-zinc-500">
-                      {fmtMoney(Number(d.value) || 0)} · {d.status}
-                    </div>
-                  </a>
-                ))}
-                {(crmCtx?.deals.length ?? 0) === 0 && <p className="text-[11px] text-zinc-400">Nenhum negócio vinculado.</p>}
-              </div>
-            </div>
+            )}
 
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 font-bold text-zinc-700">

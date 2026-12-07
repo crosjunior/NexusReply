@@ -6,6 +6,8 @@ import {
   CalendarCheck,
   Kanban,
   Inbox,
+  Headset,
+  HelpCircle,
   FileText,
   Ticket,
   BookOpen,
@@ -38,25 +40,28 @@ export interface NavGroup {
   items: NavLink[];
 }
 
-/** Mapa de navegação (PRD §5) com os módulos existentes preservados. */
+/** Mapa de navegação separado por módulos: Comercial, Relacionamento (B2B + Visitantes), IA, Dados e Configurações. */
 export const NAV_GROUPS: NavGroup[] = [
   { key: "home", label: null, items: [{ href: "/app", label: "Início", icon: Home, exact: true }] },
   {
-    key: "crm",
-    label: "CRM",
+    key: "commercial",
+    label: "Comercial",
     items: [
-      { href: "/app/contacts", label: "Contatos", icon: Users, resource: "contacts" },
+      { href: "/app/inbox?area=commercial", label: "Inbox Comercial", icon: Inbox, resource: "conversations" },
+      { href: "/app/contacts", label: "Contatos e Leads", icon: Users, resource: "contacts" },
+      { href: "/app/deals", label: "Funis e negócios", icon: Kanban, resource: "deals" },
+      { href: "/app/lead-intelligence", label: "Lead Intelligence", icon: Gauge, resource: "lead_intelligence" },
       { href: "/app/crm/companies", label: "Empresas", icon: Building2, resource: "companies" },
       { href: "/app/crm/products", label: "Produtos e serviços", icon: Package, resource: "products" },
       { href: "/app/crm/activities", label: "Atividades", icon: CalendarCheck, resource: "activities" },
-      { href: "/app/deals", label: "Funis e negócios", icon: Kanban, resource: "deals" },
     ],
   },
   {
-    key: "service",
-    label: "Atendimento",
+    key: "relationship",
+    label: "Relacionamento",
     items: [
-      { href: "/app/inbox", label: "Inbox omnichannel", icon: Inbox, resource: "conversations" },
+      { href: "/app/inbox?area=relationship", label: "Atendimento B2B", icon: Headset, resource: "conversations" },
+      { href: "/app/inbox?area=public", label: "Visitantes", icon: HelpCircle, resource: "conversations" },
       { href: "/app/tickets", label: "Chamados e SLA", icon: Ticket, resource: "tickets" },
       { href: "/app/templates", label: "Respostas e templates", icon: FileText, resource: "conversations" },
     ],
@@ -68,7 +73,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/app/agents", label: "Agentes IA", icon: Bot, resource: "agents" },
       { href: "/app/flows", label: "Fluxos (chatbot)", icon: Workflow, resource: "flows" },
       { href: "/app/knowledge", label: "Conhecimento", icon: BookOpen, resource: "knowledge" },
-      { href: "/app/lead-intelligence", label: "Lead Intelligence", icon: Gauge, resource: "lead_intelligence" },
       { href: "/app/automations", label: "Automações", icon: Zap, resource: "automations" },
     ],
   },
@@ -92,7 +96,17 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-export function isActive(path: string, href: string, exact?: boolean) {
-  if (exact) return path === href;
-  return path === href || path.startsWith(href + "/");
+export function isActive(path: string, href: string, exact?: boolean, search?: string | null) {
+  const [baseHref, queryHref] = href.split("?");
+  if (queryHref) {
+    if (path !== baseHref) return false;
+    const targetParams = new URLSearchParams(queryHref);
+    const currentParams = new URLSearchParams(search ?? "");
+    for (const [k, v] of targetParams.entries()) {
+      if (currentParams.get(k) !== v) return false;
+    }
+    return true;
+  }
+  if (exact) return path === baseHref;
+  return path === baseHref || path.startsWith(baseHref + "/");
 }

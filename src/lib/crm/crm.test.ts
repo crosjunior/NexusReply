@@ -28,6 +28,14 @@ import {
 import { buildBrandCssVars } from "../brand/theme";
 import { formatProductDescription, parseProductDetails } from "./products";
 import { currentMonthKey, estimateCostUsd, formatTokens, getModelPricing } from "../ai/pricing";
+import {
+  applyAreaTag,
+  normalizeArea,
+  OPERATIONAL_QUEUE_PRESETS,
+  resolveChannelRouting,
+  resolveConversationArea,
+  stripAreaTags,
+} from "./areas";
 
 describe("RBAC por perfil de acesso", () => {
   it("administrador administra tudo e atendente não acessa auditoria", () => {
@@ -293,5 +301,26 @@ describe("Cálculo de custo e formatação de tokens de IA", () => {
     expect(estimateCostUsd("gemini", "gemini-3.5-flash-lite", 1_000_000, 1_000_000)).toBe(0.5);
     expect(formatTokens(1_500_000)).toBe("1,5M");
     expect(currentMonthKey(new Date("2026-12-07T14:00:00Z"))).toBe("2026-12");
+  });
+});
+
+describe("Separação por áreas, tags e roteamento de canais", () => {
+  it("resolve área pela coluna nativa ou fallback em conv_tags", () => {
+    expect(normalizeArea("unknown")).toBe("commercial");
+    expect(resolveConversationArea({ area: "relationship" })).toBe("relationship");
+    expect(resolveConversationArea({ area: null, conv_tags: ["vip", "area:public"] })).toBe("public");
+    expect(resolveConversationArea({ area: "commercial", conv_tags: ["area:relationship"] })).toBe("relationship");
+    expect(applyAreaTag(["vip", "area:public"], "commercial")).toEqual(["vip", "area:commercial"]);
+    expect(stripAreaTags(["vip", "area:commercial"])).toEqual(["vip"]);
+  });
+
+  it("resolve roteamento de canal via colunas ou settings.channel_routing", () => {
+    expect(
+      resolveChannelRouting(
+        { id: "acc-1", default_area: null, default_queue_id: null },
+        { channel_routing: { "acc-1": { area: "public", queue_id: "q-vis" } } },
+      ),
+    ).toEqual({ area: "public", queue_id: "q-vis", agent_id: null });
+    expect(OPERATIONAL_QUEUE_PRESETS.some((p) => p.name.includes("Bombeiros"))).toBe(true);
   });
 });

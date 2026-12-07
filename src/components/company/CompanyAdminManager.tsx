@@ -25,6 +25,7 @@ import {
   saveQueue,
   saveSlaPolicy,
   saveTeam,
+  seedOperationalPresets,
   updateBusinessHours,
   updateCompanyBrand,
   updateCompanyProfile,
@@ -533,7 +534,24 @@ export function CompanyAdminManager({
           </div>
 
           <div className="card space-y-4 p-5">
-            <h2 className="text-sm font-bold text-zinc-900">Filas de Atendimento ({queues.length})</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-zinc-900">Filas de Atendimento ({queues.length})</h2>
+              {canManageCompany && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() =>
+                    run(
+                      () => seedOperationalPresets(),
+                      "Equipes e filas operacionais (Comercial, B2B, Visitantes, Bombeiros, Elétrica, Hidráulica, Manutenção, Logística) aplicadas!",
+                    )
+                  }
+                  className="btn-secondary text-[11px]"
+                >
+                  <Plus className="h-3 w-3" /> Aplicar modelo operacional
+                </button>
+              )}
+            </div>
             <div className="space-y-2">
               {queues.map((q) => (
                 <div key={q.id} className="rounded-xl border border-zinc-200 p-3 text-xs">

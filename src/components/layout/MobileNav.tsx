@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Home, Inbox, Users, Ticket, Menu, X } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
@@ -9,8 +9,11 @@ import { NAV_GROUPS, isActive } from "./nav-config";
 /** Navegação inferior mobile (PRD §16.4): Início, Inbox, CRM, Chamados e Mais. */
 export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSuperAdmin: boolean }) {
   const path = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams?.toString() ?? "";
   const [open, setOpen] = useState(false);
   const allowedSet = new Set(allowed);
+  const allowedBaseSet = new Set(allowed.map((h) => h.split("?")[0]));
 
   useEffect(() => setOpen(false), [path]);
 
@@ -18,10 +21,10 @@ export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSupe
 
   const quick = [
     { href: "/app", label: "Início", icon: Home, exact: true },
-    { href: "/app/inbox", label: "Inbox", icon: Inbox },
+    { href: "/app/inbox?area=commercial", label: "Inbox", icon: Inbox },
     { href: "/app/contacts", label: "CRM", icon: Users },
     { href: "/app/tickets", label: "Chamados", icon: Ticket },
-  ].filter((i) => i.href === "/app" || allowedSet.has(i.href));
+  ].filter((i) => i.href === "/app" || allowedSet.has(i.href) || allowedBaseSet.has(i.href.split("?")[0]));
 
   return (
     <>
@@ -35,7 +38,7 @@ export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSupe
             key={i.href}
             href={i.href}
             className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] ${
-              isActive(path, i.href, i.exact) ? "font-medium text-brand-600" : "text-zinc-500"
+              isActive(path, i.href, i.exact, search) ? "font-medium text-brand-600" : "text-zinc-500"
             }`}
           >
             <i.icon className="h-5 w-5" />
@@ -75,7 +78,7 @@ export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSupe
                         key={i.href}
                         href={i.href}
                         className={`flex min-h-[44px] items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-                          isActive(path, i.href, i.exact) ? "border-brand-200 bg-brand-50 text-brand-700" : "border-zinc-200 text-zinc-700"
+                          isActive(path, i.href, i.exact, search) ? "border-brand-200 bg-brand-50 text-brand-700" : "border-zinc-200 text-zinc-700"
                         }`}
                       >
                         <i.icon className="h-4 w-4 shrink-0" />

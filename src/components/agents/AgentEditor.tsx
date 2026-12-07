@@ -29,6 +29,7 @@ import {
   toggleAgentStatus,
 } from "@/app/app/agents/actions";
 import type { AgentData, AgentVersion } from "@/lib/agents/types";
+import { AREA_META, SERVICE_AREAS, normalizeArea, type ServiceArea } from "@/lib/crm/areas";
 
 interface KnowledgeBaseItem {
   id: string;
@@ -94,6 +95,9 @@ export function AgentEditor({
   );
   const [toneOfVoice, setToneOfVoice] = useState(
     initialSource.tone_of_voice || agent.tone_of_voice || "consultative"
+  );
+  const [area, setArea] = useState<ServiceArea>(
+    normalizeArea((initialSource.guardrails?.area as string) || (agent.guardrails?.area as string))
   );
   const [primaryObjective, setPrimaryObjective] = useState(
     initialSource.primary_objective || agent.primary_objective || "hybrid"
@@ -169,6 +173,7 @@ export function AgentEditor({
         knowledge_base_ids: selectedBases,
         channels,
         calendar_connection_id: calendarId || null,
+        guardrails: { ...(agent.guardrails || {}), area },
       };
 
       const res = await saveAgentDraftAction(agent.id, draftData);
@@ -201,6 +206,7 @@ export function AgentEditor({
         calendarConnectionId: calendarId || null,
         guardrails: {
           ...agent.guardrails,
+          area,
           handoff_keywords: keywordsArray,
         },
         changeSummary:
@@ -404,6 +410,20 @@ export function AgentEditor({
                   <option value="direct">Objetivo, Rápido e Direto</option>
                   <option value="formal">Corporativo e Formal</option>
                   <option value="persuasive">Vendedor e Persuasivo</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Área de Atuação (Módulo)</label>
+                <select
+                  value={area}
+                  onChange={(e) => setArea(e.target.value as ServiceArea)}
+                  className="input w-full text-sm font-medium"
+                >
+                  {SERVICE_AREAS.map((ak) => (
+                    <option key={ak} value={ak}>
+                      {AREA_META[ak].label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>

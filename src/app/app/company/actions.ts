@@ -7,6 +7,7 @@ import { logAudit } from "@/lib/crm/audit";
 import { wouldRemoveLastAdmin, type AccessProfile } from "@/lib/crm/rbac";
 import { normalizeCnpj } from "@/lib/crm/import";
 import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
+import { OPERATIONAL_QUEUE_PRESETS } from "@/lib/crm/areas";
 
 export async function updateCompanyProfile(input: {
   name: string;
@@ -197,6 +198,82 @@ export async function saveQueue(input: { id?: string; name: string; description?
     revalidatePath("/app/company");
     revalidatePath("/app/tickets");
     return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Cria de forma idempotente as equipes e filas operacionais padrão (Comercial, Relacionamento, Visitantes e Manutenção). */
+export async function seedOperationalPresets(): Promise<ActionResult<{ createdTeams: number; createdQueues: number }>> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "teams", "C");
+    const db = admin();
+
+    const [{ data: existingTeams }, { data: existingQueues }] = await Promise.all([
+      db.from("teams").select("id, name").eq("workspace_id", ctx.workspaceId),
+      db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId),
+    ]);
+
+    const teamNames = new Set((existingTeams ?? []).map((t) => String(t.name).toLowerCase()));
+    const queueNames = new Set((existingQueues ?? []).map((q) => String(q.name).toLowerCase()));
+    let createdTeams = 0;
+    let createdQueues = 0;
+
+    for (const preset of OPERATIONAL_QUEUE_PRESETS) {
+      let teamId: string | null =
+        (existingTeams ?? []).find((t) => String(t.name).toLowerCase() === preset.name.toLowerCase())?.id ?? null;
+
+      if (!teamNames.has(preset.name.toLowerCase())) {
+        const { data: insertedTeam } = await db
+          .from("teams")
+          .insert({
+            workspace_id: ctx.workspaceId,
+            name: preset.name,
+            kind: preset.teamKind,
+            description: preset.description,
+            capacity: 8,
+          })
+          .select("id")
+          .single();
+        if (insertedTeam?.id) {
+          teamId = insertedTeam.id as string;
+          teamNames.add(preset.name.toLowerCase());
+          createdTeams++;
+        }
+      }
+
+      if (!queueNames.has(preset.name.toLowerCase())) {
+        const baseQueue = {
+          workspace_id: ctx.workspaceId,
+          name: preset.name,
+          description: preset.description,
+          channels: ["whatsapp", "instagram", "portal", "manual"],
+          is_default: false,
+        };
+        const { error: qErr } = await db
+          .from("queues")
+          .insert({ ...baseQueue, area: preset.area, team_id: teamId });
+        if (qErr) {
+          await db.from("queues").insert(baseQueue);
+        }
+        queueNames.add(preset.name.toLowerCase());
+        createdQueues++;
+      }
+    }
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "create",
+      entity: "operational_presets",
+      summary: `Modelo operacional aplicado (${createdTeams} equipes, ${createdQueues} filas)`,
+    });
+    revalidatePath("/app/company");
+    revalidatePath("/app/inbox");
+    revalidatePath("/app/tickets");
+    revalidatePath("/app/settings");
+    return { ok: true, data: { createdTeams, createdQueues } };
   } catch (err) {
     return fail(err);
   }

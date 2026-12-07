@@ -1,7 +1,44 @@
 import { requireSession } from "@/lib/supabase/server";
-import { Inbox } from "@/components/inbox/Inbox";
+import { admin } from "@/lib/supabase/admin";
+import { Inbox, type InboxQueue } from "@/components/inbox/Inbox";
+import { isValidAreaFilter } from "@/lib/crm/areas";
 
-export default async function InboxPage() {
-  const { workspaceId } = await requireSession();
-  return <Inbox workspaceId={workspaceId} />;
+export const dynamic = "force-dynamic";
+
+export default async function InboxPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ area?: string; queue?: string }>;
+}) {
+  const [{ workspaceId }, params] = await Promise.all([requireSession(), searchParams]);
+  const initialArea = isValidAreaFilter(params.area) ? params.area : "all";
+  const initialQueueId = params.queue || null;
+
+  const db = admin();
+  let queues: InboxQueue[] = [];
+  const qRes = await db
+    .from("queues")
+    .select("id, name, area, description")
+    .eq("workspace_id", workspaceId)
+    .order("name");
+
+  if (qRes.error) {
+    const fallback = await db
+      .from("queues")
+      .select("id, name, description")
+      .eq("workspace_id", workspaceId)
+      .order("name");
+    queues = ((fallback.data ?? []) as Omit<InboxQueue, "area">[]).map((q) => ({ ...q, area: "relationship" }));
+  } else {
+    queues = (qRes.data ?? []) as InboxQueue[];
+  }
+
+  return (
+    <Inbox
+      workspaceId={workspaceId}
+      initialArea={initialArea}
+      initialQueueId={initialQueueId}
+      queues={queues}
+    />
+  );
 }

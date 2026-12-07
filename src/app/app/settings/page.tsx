@@ -6,6 +6,8 @@ import { EvolutionWhatsAppCard } from "@/components/settings/EvolutionWhatsAppCa
 import { WhatsAppCard } from "@/components/settings/WhatsAppCard";
 import { CalendarConnectionsCard, type CalendarConnectionSummary } from "@/components/settings/CalendarConnectionsCard";
 import { InstagramTestControls, type IgTestContact } from "@/components/settings/InstagramTestButton";
+import { ChannelRoutingCard, type RoutingChannelItem } from "@/components/settings/ChannelRoutingCard";
+import { resolveChannelRouting } from "@/lib/crm/areas";
 import { listEvolutionConnections } from "./evolution-actions";
 import { Camera } from "lucide-react";
 
@@ -20,34 +22,45 @@ export default async function SettingsPage({
   const { supabase, workspaceId } = await requireSession();
   const db = admin();
 
-  const [igRes, evoConnections, cloudWaRes, igContactsRes, calRes] = await Promise.all([
-    supabase
-      .from("ig_accounts")
-      .select("id, username, name, profile_picture_url, status, webhook_subscribed, token_expires_at")
-      .eq("workspace_id", workspaceId)
-      .neq("status", "disconnected"),
-    listEvolutionConnections(),
-    db
-      .from("whatsapp_accounts")
-      .select("id, phone_number_id, waba_id, display_phone_number, name, status")
-      .eq("workspace_id", workspaceId)
-      .eq("provider", "cloud")
-      .not("phone_number_id", "like", "deleted:%")
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("contacts")
-      .select("id, igsid, username, name, window_expires_at")
-      .eq("workspace_id", workspaceId)
-      .not("igsid", "is", null)
-      .order("last_interaction_at", { ascending: false, nullsFirst: false })
-      .limit(20),
-    db
-      .from("calendar_connections")
-      .select("id, provider, account_email, status, settings")
-      .eq("workspace_id", workspaceId)
-      .eq("status", "active")
-      .order("updated_at", { ascending: false }),
-  ]);
+  const [igRes, evoConnections, cloudWaRes, allWaRes, igContactsRes, calRes, queuesRes, agentsRes, wsRes] =
+    await Promise.all([
+      supabase
+        .from("ig_accounts")
+        .select("id, username, name, profile_picture_url, status, webhook_subscribed, token_expires_at")
+        .eq("workspace_id", workspaceId)
+        .neq("status", "disconnected"),
+      listEvolutionConnections(),
+      db
+        .from("whatsapp_accounts")
+        .select("id, phone_number_id, waba_id, display_phone_number, name, status")
+        .eq("workspace_id", workspaceId)
+        .eq("provider", "cloud")
+        .not("phone_number_id", "like", "deleted:%")
+        .order("created_at", { ascending: false }),
+      db
+        .from("whatsapp_accounts")
+        .select("id, phone_number_id, display_phone_number, name, provider, status")
+        .eq("workspace_id", workspaceId)
+        .eq("status", "active")
+        .not("phone_number_id", "like", "deleted:%")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("contacts")
+        .select("id, igsid, username, name, window_expires_at")
+        .eq("workspace_id", workspaceId)
+        .not("igsid", "is", null)
+        .order("last_interaction_at", { ascending: false, nullsFirst: false })
+        .limit(20),
+      db
+        .from("calendar_connections")
+        .select("id, provider, account_email, status, settings")
+        .eq("workspace_id", workspaceId)
+        .eq("status", "active")
+        .order("updated_at", { ascending: false }),
+      db.from("queues").select("id, name").eq("workspace_id", workspaceId).order("name"),
+      db.from("ai_agents").select("id, name, status").eq("workspace_id", workspaceId).order("name"),
+      db.from("workspaces").select("settings").eq("id", workspaceId).maybeSingle(),
+    ]);
 
   const accounts = igRes.data ?? [];
   const cloudAccounts = cloudWaRes.data ?? [];
@@ -55,6 +68,36 @@ export default async function SettingsPage({
   const igContacts = (igContactsRes.data ?? []).filter((c): c is IgTestContact => Boolean(c.igsid));
   const igWebhookUrl = `${env.appUrl}/api/webhooks/instagram`;
   const waWebhookUrl = `${env.appUrl}/api/webhooks/whatsapp`;
+  const wsSettings = (wsRes.data?.settings as Record<string, unknown> | null) ?? null;
+
+  const routingChannels: RoutingChannelItem[] = [
+    ...(allWaRes.data ?? []).map((wa) => {
+      const rule = resolveChannelRouting({ id: wa.id as string }, wsSettings, wa.id as string);
+      return {
+        id: wa.id as string,
+        channel: "whatsapp" as const,
+        label: (wa.name as string) || (wa.display_phone_number as string) || (wa.phone_number_id as string),
+        subtitle: (wa.display_phone_number as string) || (wa.provider === "evolution" ? "Evolution API" : "Meta Cloud API"),
+        area: rule.area,
+        queueId: rule.queue_id ?? null,
+        agentId: rule.agent_id ?? null,
+      };
+    }),
+    ...accounts
+      .filter((ig) => ig.status === "active")
+      .map((ig) => {
+        const rule = resolveChannelRouting({ id: ig.id as string }, wsSettings, ig.id as string);
+        return {
+          id: ig.id as string,
+          channel: "instagram" as const,
+          label: `@${ig.username}`,
+          subtitle: (ig.name as string) || "Instagram Direct",
+          area: rule.area,
+          queueId: rule.queue_id ?? null,
+          agentId: rule.agent_id ?? null,
+        };
+      }),
+  ];
 
   return (
     <div className="mx-auto max-w-4xl space-y-10 p-4 sm:p-8">
@@ -82,6 +125,13 @@ export default async function SettingsPage({
 
       {/* 3. Agenda & E-mail Conectado */}
       <CalendarConnectionsCard connections={calendarConnections} />
+
+      {/* 4. Roteamento por Canal (Área, Fila e Agente de IA) */}
+      <ChannelRoutingCard
+        channels={routingChannels}
+        queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
+        agents={(agentsRes.data ?? []) as { id: string; name: string; status: string }[]}
+      />
 
       {/* 3. Instagram Direct */}
       <div className="space-y-6 pt-4 border-t border-zinc-200">

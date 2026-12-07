@@ -38,10 +38,11 @@ export interface AgentRow {
   created_at: string;
 }
 
-/** Busca o agente ativo configurado para o canal ("whatsapp" ou "instagram"). */
+/** Busca o agente ativo configurado para o canal ("whatsapp" ou "instagram"), priorizando agente explícito ou área. */
 export async function findActiveAgentForChannel(
   workspaceId: string,
   channel: "whatsapp" | "instagram",
+  opts?: { preferredAgentId?: string | null; area?: string | null },
 ): Promise<AgentRow | null> {
   const { data } = await admin()
     .from("ai_agents")
@@ -52,6 +53,18 @@ export async function findActiveAgentForChannel(
     .limit(20);
 
   const rows = (data ?? []) as AgentRow[];
+  if (opts?.preferredAgentId) {
+    const exact = rows.find((a) => a.id === opts.preferredAgentId);
+    if (exact) return exact;
+  }
+  const channelRows = rows.filter((a) => !Array.isArray(a.channels) || a.channels.length === 0 || a.channels.includes(channel));
+  if (opts?.area) {
+    const areaMatch = channelRows.find((a) => {
+      const aArea = (a as unknown as { area?: string }).area ?? (a.guardrails?.area as string | undefined);
+      return aArea === opts.area;
+    });
+    if (areaMatch) return areaMatch;
+  }
   return (
     rows.find((a) => Array.isArray(a.channels) && a.channels.includes(channel)) ??
     rows.find((a) => !Array.isArray(a.channels) || a.channels.length === 0) ??

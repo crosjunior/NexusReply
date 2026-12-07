@@ -1,0 +1,66 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { admin } from "@/lib/supabase/admin";
+import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { normalizeArea, type ServiceArea } from "@/lib/crm/areas";
+import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
+
+export async function saveChannelRoutingAction(input: {
+  channel: "whatsapp" | "instagram";
+  accountId: string;
+  area: ServiceArea;
+  queueId: string | null;
+  agentId: string | null;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "channels", "U");
+    const db = admin();
+    const area = normalizeArea(input.area);
+    const queueId = input.queueId || null;
+    const agentId = input.agentId || null;
+
+    // 1. Sempre persiste em workspaces.settings.channel_routing (compatibilidade progressiva)
+    const { data: ws } = await db
+      .from("workspaces")
+      .select("settings")
+      .eq("id", ctx.workspaceId)
+      .maybeSingle();
+
+    const currentSettings = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const currentRouting =
+      ((currentSettings.channel_routing as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+
+    const nextSettings = {
+      ...currentSettings,
+      channel_routing: {
+        ...currentRouting,
+        [input.accountId]: { area, queue_id: queueId, agent_id: agentId },
+      },
+    };
+
+    await db
+      .from("workspaces")
+      .update({ settings: nextSettings, updated_at: new Date().toISOString() })
+      .eq("id", ctx.workspaceId);
+
+    // 2. Atualiza colunas nativas (migration 0013) se existirem no banco
+    const table = input.channel === "whatsapp" ? "whatsapp_accounts" : "ig_accounts";
+    await db
+      .from(table)
+      .update({
+        default_area: area,
+        default_queue_id: queueId,
+        default_agent_id: agentId,
+      })
+      .eq("id", input.accountId)
+      .eq("workspace_id", ctx.workspaceId);
+
+    invalidateWorkspaceCache(ctx.workspaceId);
+    revalidatePath("/app/settings");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}

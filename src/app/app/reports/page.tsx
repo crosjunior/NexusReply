@@ -4,11 +4,18 @@ import { getCrmContext } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { fmtMoney, pct } from "@/lib/crm/format";
 import { forecastByMonth, weightedValue } from "@/lib/crm/pipelines";
+import { AREA_META, SERVICE_AREAS, isValidAreaFilter, resolveConversationArea } from "@/lib/crm/areas";
 import { BarList, PageHeader, StatCard } from "@/components/ui/page";
 
 export const dynamic = "force-dynamic";
 
-export default async function ReportsPage() {
+export default async function ReportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ area?: string }>;
+}) {
+  const params = await searchParams;
+  const areaFilter = isValidAreaFilter(params.area) ? params.area : "all";
   const ctx = await getCrmContext();
   const db = admin();
 
@@ -17,6 +24,7 @@ export default async function ReportsPage() {
     stagesRes,
     ticketsRes,
     convsRes,
+    queuesRes,
     kbDocsRes,
     automationsRes,
     auditRes,
@@ -33,13 +41,15 @@ export default async function ReportsPage() {
       .eq("workspace_id", ctx.workspaceId),
     db
       .from("tickets")
-      .select("id, status, priority, channel, sla_breached, csat")
+      .select("id, status, priority, channel, sla_breached, csat, queue_id")
       .eq("workspace_id", ctx.workspaceId)
       .is("deleted_at", null),
     db
       .from("conversations")
-      .select("id, channel, status")
-      .eq("workspace_id", ctx.workspaceId),
+      .select("id, channel, status, queue_id, conv_tags")
+      .eq("workspace_id", ctx.workspaceId)
+      .limit(1000),
+    db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId),
     db
       .from("knowledge_documents")
       .select("id, status, valid_until")
@@ -109,12 +119,34 @@ export default async function ReportsPage() {
     color: p === "P1" ? "#dc2626" : p === "P2" ? "#d97706" : p === "P3" ? "#2563eb" : "#71717a",
   }));
 
-  // Canais
-  const convs = convsRes.data ?? [];
+  // Canais & Áreas
+  const allConvs = convsRes.data ?? [];
+  const queues = queuesRes.data ?? [];
+  const queueNameMap = new Map(queues.map((q) => [q.id as string, q.name as string]));
+
+  const convs =
+    areaFilter === "all"
+      ? allConvs
+      : allConvs.filter((c) => resolveConversationArea({ conv_tags: (c.conv_tags as string[]) ?? [] }) === areaFilter);
+
   const convByChannel = [
     { label: "WhatsApp", value: convs.filter((c) => c.channel === "whatsapp").length, color: "#16a34a" },
     { label: "Instagram", value: convs.filter((c) => c.channel === "instagram").length, color: "#db2777" },
   ];
+
+  const convByArea = SERVICE_AREAS.map((ak) => ({
+    label: AREA_META[ak].label,
+    value: allConvs.filter((c) => resolveConversationArea({ conv_tags: (c.conv_tags as string[]) ?? [] }) === ak).length,
+    color: ak === "commercial" ? "#d97706" : ak === "relationship" ? "#e11d48" : "#0284c7",
+  }));
+
+  const convByQueue = queues
+    .map((q) => ({
+      label: q.name as string,
+      value: convs.filter((c) => c.queue_id === q.id).length,
+      color: "#6366f1",
+    }))
+    .filter((item) => item.value > 0);
 
   // Conhecimento & Automações
   const kbDocs = kbDocsRes.data ?? [];
@@ -132,6 +164,29 @@ export default async function ReportsPage() {
         description="Visão consolidada de receita, funil comercial, SLA de chamados, canais, conhecimento, IA e governança."
         breadcrumb={[{ label: "Operação" }, { label: "Relatórios" }]}
       />
+
+      {/* Filtro por Módulo / Área */}
+      <div className="flex flex-wrap items-center gap-2">
+        {[
+          { key: "all", label: "Visão Geral" },
+          ...SERVICE_AREAS.map((ak) => ({ key: ak, label: AREA_META[ak].label })),
+        ].map((tab) => {
+          const active = areaFilter === tab.key;
+          return (
+            <Link
+              key={tab.key}
+              href={tab.key === "all" ? "/app/reports" : `/app/reports?area=${tab.key}`}
+              className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                active
+                  ? "border-brand-600 bg-brand-600 text-white shadow-xs"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+              }`}
+            >
+              {tab.label}
+            </Link>
+          );
+        })}
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard
@@ -204,13 +259,37 @@ export default async function ReportsPage() {
         <section className="card space-y-3 p-5">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-900">
-              <MessageSquare className="h-4 w-4 text-brand-600" /> 4. Volume de conversas por canal
+              <MessageSquare className="h-4 w-4 text-brand-600" /> 4. Volume de conversas por canal ({convs.length})
             </h2>
-            <Link href="/app/inbox" className="text-xs font-medium text-brand-700 hover:underline">
+            <Link
+              href={areaFilter === "all" ? "/app/inbox" : `/app/inbox?area=${areaFilter}`}
+              className="text-xs font-medium text-brand-700 hover:underline"
+            >
               Abrir Inbox →
             </Link>
           </div>
           <BarList items={convByChannel} />
+        </section>
+
+        <section className="card space-y-3 p-5">
+          <h2 className="text-sm font-bold text-zinc-900">5. Atendimentos por Módulo / Área</h2>
+          <BarList items={convByArea} />
+        </section>
+
+        <section className="card space-y-3 p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-zinc-900">6. Atendimentos por Fila Operacional</h2>
+            <Link href="/app/company" className="text-xs font-medium text-brand-700 hover:underline">
+              Gerenciar filas →
+            </Link>
+          </div>
+          {convByQueue.length > 0 ? (
+            <BarList items={convByQueue} />
+          ) : (
+            <p className="text-xs text-zinc-400">
+              Nenhuma conversa atribuída a filas operacionais neste filtro ({queueNameMap.size} filas configuradas).
+            </p>
+          )}
         </section>
       </div>
 

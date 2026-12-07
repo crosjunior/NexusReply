@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChevronDown, PanelLeftClose, PanelLeft } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
@@ -22,6 +22,8 @@ export function Sidebar({
   logoUrl?: string | null;
 }) {
   const path = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams?.toString() ?? "";
   const [collapsed, setCollapsed] = useState(false);
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
 
@@ -97,7 +99,7 @@ export function Sidebar({
           const items = group.items.filter((i) => (i.superAdminOnly ? isSuperAdmin : allowedSet.has(i.href)));
           if (!items.length) return null;
           const closed = closedGroups.includes(group.key) && !collapsed;
-          const groupActive = items.some((i) => isActive(path, i.href, i.exact));
+          const groupActive = items.some((i) => isActive(path, i.href, i.exact, search));
           return (
             <div key={group.key}>
               {group.label && !collapsed && (
@@ -117,7 +119,7 @@ export function Sidebar({
               {!closed && (
                 <ul className="space-y-0.5">
                   {items.map((i) => {
-                    const active = isActive(path, i.href, i.exact);
+                    const active = isActive(path, i.href, i.exact, search);
                     return (
                       <li key={i.href}>
                         <Link

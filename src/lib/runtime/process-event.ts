@@ -18,6 +18,17 @@ import type { ContactRow, ConversationRow, FlowRow, IgAccountRow, RunContext, Wa
 import { enqueue } from "./jobs";
 import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
 import { runAutomations } from "../crm/automation-runner";
+import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
+
+const wsSettingsCache = new Map<string, { at: number; settings: Record<string, unknown> | null }>();
+async function loadWorkspaceSettings(workspaceId: string): Promise<Record<string, unknown> | null> {
+  const hit = wsSettingsCache.get(workspaceId);
+  if (hit && Date.now() - hit.at < 15_000) return hit.settings;
+  const { data } = await admin().from("workspaces").select("settings").eq("id", workspaceId).maybeSingle();
+  const settings = (data?.settings as Record<string, unknown> | null) ?? null;
+  wsSettingsCache.set(workspaceId, { at: Date.now(), settings });
+  return settings;
+}
 
 export class LockBusy extends Error {}
 
@@ -245,16 +256,31 @@ async function upsertConversation(account: IgAccountRow, contact: ContactRow): P
     .eq("contact_id", contact.id)
     .maybeSingle<ConversationRow>();
   if (existing) return existing;
-  const { data, error } = await db
+
+  const wsSettings = await loadWorkspaceSettings(account.workspace_id);
+  const routing = resolveChannelRouting(account as unknown as Record<string, unknown>, wsSettings, account.id);
+  const basePayload = {
+    workspace_id: account.workspace_id,
+    ig_account_id: account.id,
+    contact_id: contact.id,
+    queue_id: routing.queue_id ?? null,
+    conv_tags: applyAreaTag([], routing.area),
+  };
+
+  let res = await db
     .from("conversations")
-    .upsert(
-      { workspace_id: account.workspace_id, ig_account_id: account.id, contact_id: contact.id },
-      { onConflict: "contact_id" },
-    )
+    .upsert({ ...basePayload, area: routing.area }, { onConflict: "contact_id" })
     .select("id, workspace_id, contact_id, status")
     .single<ConversationRow>();
-  if (error) throw error;
-  return data;
+  if (res.error) {
+    res = await db
+      .from("conversations")
+      .upsert(basePayload, { onConflict: "contact_id" })
+      .select("id, workspace_id, contact_id, status")
+      .single<ConversationRow>();
+  }
+  if (res.error) throw res.error;
+  return res.data;
 }
 
 async function insertInbound(
@@ -385,6 +411,9 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       contact = data;
     }
 
+    const wsSettings = await loadWorkspaceSettings(account.workspace_id);
+    const waRouting = resolveChannelRouting(account as unknown as Record<string, unknown>, wsSettings, account.id);
+
     const { data: existingConv } = await db
       .from("conversations")
       .select("id, workspace_id, contact_id, status")
@@ -395,19 +424,29 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     if (existingConv) {
       conversation = existingConv;
     } else {
-      const { data, error } = await db
+      const baseWaConv = {
+        workspace_id: account.workspace_id,
+        wa_account_id: account.id,
+        contact_id: contact.id,
+        channel: "whatsapp",
+        status: "bot",
+        queue_id: waRouting.queue_id ?? null,
+        conv_tags: applyAreaTag([], waRouting.area),
+      };
+      let res = await db
         .from("conversations")
-        .insert({
-          workspace_id: account.workspace_id,
-          wa_account_id: account.id,
-          contact_id: contact.id,
-          channel: "whatsapp",
-          status: "bot",
-        })
+        .insert({ ...baseWaConv, area: waRouting.area })
         .select("id, workspace_id, contact_id, status")
         .single<ConversationRow>();
-      if (error) throw error;
-      conversation = data;
+      if (res.error) {
+        res = await db
+          .from("conversations")
+          .insert(baseWaConv)
+          .select("id, workspace_id, contact_id, status")
+          .single<ConversationRow>();
+      }
+      if (res.error) throw res.error;
+      conversation = res.data;
     }
 
     const ctx = contextFor(account, contact, conversation, "whatsapp");
@@ -476,8 +515,11 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     if (kw && (await startFlow(ctx, kw, { type: "dm", text: ev.text }))) return "done";
 
-    // Prioriza o Agente de IA ativo para WhatsApp (evita que default_reply genérico reinicie a conversa)
-    const agent = await findActiveAgentForChannel(account.workspace_id, "whatsapp");
+    // Prioriza o Agente de IA ativo configurado para o canal/área (evita que default_reply genérico reinicie a conversa)
+    const agent = await findActiveAgentForChannel(account.workspace_id, "whatsapp", {
+      preferredAgentId: waRouting.agent_id,
+      area: waRouting.area,
+    });
     if (agent && ev.text) {
       if (matchesHandoffKeyword(agent, ev.text)) {
         const handoffMsg =
