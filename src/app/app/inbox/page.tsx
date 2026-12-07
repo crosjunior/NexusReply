@@ -1,4 +1,5 @@
 import { requireSession } from "@/lib/supabase/server";
+import { getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { Inbox, type InboxQueue } from "@/components/inbox/Inbox";
 import { isValidAreaFilter } from "@/lib/crm/areas";
@@ -10,7 +11,7 @@ export default async function InboxPage({
 }: {
   searchParams: Promise<{ area?: string; queue?: string }>;
 }) {
-  const [{ workspaceId }, params] = await Promise.all([requireSession(), searchParams]);
+  const [{ workspaceId }, ctx, params] = await Promise.all([requireSession(), getCrmContext(), searchParams]);
   const initialArea = isValidAreaFilter(params.area) ? params.area : "all";
   const initialQueueId = params.queue || null;
 
@@ -39,6 +40,7 @@ export default async function InboxPage({
       initialArea={initialArea}
       initialQueueId={initialQueueId}
       queues={queues}
+      isAdmin={isAdminUser(ctx)}
     />
   );
 }

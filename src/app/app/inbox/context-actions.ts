@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
-import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { assertAdminForDelete, assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { applyAreaTag, type ServiceArea } from "@/lib/crm/areas";
 import { saveDeal } from "@/app/app/deals/actions";
@@ -186,6 +186,62 @@ export async function updateConversationRouting(input: {
       });
     }
 
+    revalidatePath("/app/inbox");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function archiveConversationAction(conversationId: string, archived: boolean): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "conversations", "U");
+    const db = admin();
+
+    const { data: conv } = await db
+      .from("conversations")
+      .select("id, conv_tags")
+      .eq("id", conversationId)
+      .eq("workspace_id", ctx.workspaceId)
+      .maybeSingle();
+
+    if (!conv) return { ok: false, error: "Conversa não encontrada." };
+
+    const tags = Array.isArray(conv.conv_tags) ? (conv.conv_tags as string[]).filter((t) => t !== "archived") : [];
+    const nextTags = archived ? [...tags, "archived"] : tags;
+
+    const { error } = await db
+      .from("conversations")
+      .update({
+        conv_tags: nextTags,
+        status: archived ? "closed" : "human",
+      })
+      .eq("id", conversationId)
+      .eq("workspace_id", ctx.workspaceId);
+
+    if (error) throw error;
+    revalidatePath("/app/inbox");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function deleteConversationAction(conversationId: string): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertAdminForDelete(ctx, "Apenas Administradores ou Admin Global podem excluir conversas. Utilize Arquivar.");
+    const db = admin();
+
+    await db.from("messages").delete().eq("conversation_id", conversationId).eq("workspace_id", ctx.workspaceId);
+    const { error } = await db
+      .from("conversations")
+      .delete()
+      .eq("id", conversationId)
+      .eq("workspace_id", ctx.workspaceId);
+
+    if (error) throw error;
     revalidatePath("/app/inbox");
     return { ok: true };
   } catch (err) {

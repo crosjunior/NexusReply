@@ -323,4 +323,17 @@ describe("Separação por áreas, tags e roteamento de canais", () => {
     ).toEqual({ area: "public", queue_id: "q-vis", agent_id: null });
     expect(OPERATIONAL_QUEUE_PRESETS.some((p) => p.name.includes("Bombeiros"))).toBe(true);
   });
+
+  it("apenas Administrador possui permissão de exclusão (D) em contatos, conversas e registros CRM", () => {
+    const nonAdmins = ["diretor", "gestor", "supervisor", "coordenador", "analista", "atendente"] as const;
+    const resources = ["contacts", "conversations", "companies", "deals", "tickets", "activities", "products"] as const;
+    for (const p of nonAdmins) {
+      for (const r of resources) {
+        expect(can(p, r, "D")).toBe(false);
+      }
+    }
+    for (const r of resources) {
+      expect(can("administrador", r, "D")).toBe(true);
+    }
+  });
 });

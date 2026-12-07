@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { ArrowLeft, ArrowUpRight, Bot, Send, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus, Layers } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, Send, Trash2, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus, Layers } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { markRead, sendAgentMessage, setConversationStatus } from "@/app/app/actions";
 import {
+  archiveConversationAction,
+  deleteConversationAction,
   loadInboxCrmContext,
   quickDealFromInbox,
   quickTicketFromInbox,
@@ -69,7 +71,12 @@ const FILTERS = [
   { key: "human", label: "Humano" },
   { key: "bot", label: "Bot" },
   { key: "closed", label: "Fechadas" },
+  { key: "archived", label: "Arquivadas" },
 ] as const;
+
+function isArchivedConversation(c: Conv) {
+  return Array.isArray(c.conv_tags) && c.conv_tags.includes("archived");
+}
 
 const CHANNEL_FILTERS = [
   { key: "all", label: "Todos" },
@@ -112,11 +119,13 @@ export function Inbox({
   initialArea = "all",
   initialQueueId = null,
   queues = [],
+  isAdmin = false,
 }: {
   workspaceId: string;
   initialArea?: ServiceArea | "all";
   initialQueueId?: string | null;
   queues?: InboxQueue[];
+  isAdmin?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [convs, setConvs] = useState<Conv[]>([]);
@@ -160,7 +169,11 @@ export function Inbox({
         .eq("workspace_id", workspaceId)
         .order("last_message_at", { ascending: false })
         .limit(pageLimit);
-      if (filter !== "all") q = q.eq("status", filter);
+      if (filter === "archived") {
+        q = q.contains("conv_tags", ["archived"]);
+      } else if (filter !== "all") {
+        q = q.eq("status", filter);
+      }
       if (queueFilter !== "all") q = q.eq("queue_id", queueFilter);
       return q;
     };
@@ -232,10 +245,15 @@ export function Inbox({
 
   const queueMap = useMemo(() => new Map(queues.map((q) => [q.id, q])), [queues]);
 
+  const visibleConvs = useMemo(() => {
+    if (filter === "archived") return convs.filter((c) => isArchivedConversation(c));
+    return convs.filter((c) => !isArchivedConversation(c));
+  }, [convs, filter]);
+
   const areaConvs = useMemo(() => {
-    if (areaFilter === "all") return convs;
-    return convs.filter((c) => resolveConversationArea(c) === areaFilter);
-  }, [convs, areaFilter]);
+    if (areaFilter === "all") return visibleConvs;
+    return visibleConvs.filter((c) => resolveConversationArea(c) === areaFilter);
+  }, [visibleConvs, areaFilter]);
 
   const filteredConvs = useMemo(() => {
     if (channelFilter === "all") return areaConvs;
@@ -297,6 +315,34 @@ export function Inbox({
       return c.contacts?.name || c.contacts?.phone_number || "WhatsApp";
     }
     return c.contacts?.username ? `@${c.contacts.username}` : (c.contacts?.name ?? "Usuário");
+  }
+
+  function handleArchiveConv(conv: Conv, archived: boolean) {
+    setError(null);
+    start(async () => {
+      const res = await archiveConversationAction(conv.id, archived);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      if (activeId === conv.id) setActiveId(null);
+      await loadConvs();
+    });
+  }
+
+  function handleDeleteConv(conv: Conv) {
+    if (!isAdmin) return;
+    if (!confirm(`Excluir permanentemente a conversa com ${getContactDisplay(conv)}? Esta ação não pode ser desfeita.`)) return;
+    setError(null);
+    start(async () => {
+      const res = await deleteConversationAction(conv.id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      if (activeId === conv.id) setActiveId(null);
+      await loadConvs();
+    });
   }
 
   return (
@@ -387,7 +433,7 @@ export function Inbox({
           </div>
 
           {/* Filtro por Status */}
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {FILTERS.map((f) => (
               <button
                 key={f.key}
@@ -408,11 +454,20 @@ export function Inbox({
             const convArea = resolveConversationArea(c);
             const areaMeta = AREA_META[convArea];
             const convQueue = c.queue_id ? queueMap.get(c.queue_id) : undefined;
+            const archived = isArchivedConversation(c);
             return (
-              <li key={c.id}>
-                <button
+              <li key={c.id} className="group relative border-b border-zinc-100">
+                <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setActiveId(c.id)}
-                  className={`flex w-full items-center gap-3 border-b border-zinc-100 px-3 py-3 text-left hover:bg-zinc-50 ${activeId === c.id ? "bg-brand-50" : ""}`}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setActiveId(c.id);
+                    }
+                  }}
+                  className={`flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-zinc-50 ${activeId === c.id ? "bg-brand-50" : ""}`}
                 >
                   <Avatar src={c.contacts?.profile_pic} name={getContactDisplay(c)} isWa={isContactWa} />
                   <div className="min-w-0 flex-1">
@@ -442,9 +497,39 @@ export function Inbox({
                         <span className="ml-auto shrink-0 rounded-full bg-brand-600 px-1.5 text-[10px] text-white">{c.unread_count}</span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate text-xs text-zinc-500">{c.last_message_preview}</div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="truncate text-xs text-zinc-500">{c.last_message_preview}</span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={pending}
+                          title={archived ? "Restaurar conversa" : "Arquivar conversa"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleArchiveConv(c, !archived);
+                          }}
+                          className="rounded border border-zinc-200 bg-white p-1 text-zinc-500 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700"
+                        >
+                          {archived ? <ArchiveRestore className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
+                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            disabled={pending}
+                            title="Excluir conversa permanentemente"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteConv(c);
+                            }}
+                            className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
+                    </div>
                   </div>
-                </button>
+                </div>
               </li>
             );
           })}
@@ -506,6 +591,26 @@ export function Inbox({
               {active.status !== "closed" && (
                 <button className="btn-ghost px-2" title="Fechar conversa" onClick={() => start(() => setConversationStatus(active.id, "closed").then(loadConvs))}>
                   <CheckCheck className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost px-2"
+                disabled={pending}
+                title={isArchivedConversation(active) ? "Restaurar conversa" : "Arquivar conversa"}
+                onClick={() => handleArchiveConv(active, !isArchivedConversation(active))}
+              >
+                {isArchivedConversation(active) ? <ArchiveRestore className="h-4 w-4 text-amber-700" /> : <Archive className="h-4 w-4" />}
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-ghost px-2 text-red-600 hover:bg-red-50"
+                  disabled={pending}
+                  title="Excluir conversa permanentemente"
+                  onClick={() => handleDeleteConv(active)}
+                >
+                  <Trash2 className="h-4 w-4" />
                 </button>
               )}
               <button

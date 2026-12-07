@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
-import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { assertAdminForDelete, assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import { isValidCnpj, normalizeCnpj, normalizeEmail, normalizePhone } from "@/lib/crm/import";
 import { runAutomations } from "@/lib/crm/automation-runner";
@@ -216,6 +216,7 @@ export async function deleteProduct(id: string): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "products", "D");
+    assertAdminForDelete(ctx);
     const db = admin();
     const { count } = await db.from("tickets").select("id", { count: "exact", head: true }).eq("product_id", id);
     if ((count ?? 0) > 0) {
@@ -306,6 +307,7 @@ export async function deleteActivity(id: string): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "activities", "D");
+    assertAdminForDelete(ctx);
     await admin().from("activities").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
     revalidatePath("/app/crm/activities");
     return { ok: true };

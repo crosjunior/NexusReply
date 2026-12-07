@@ -8,6 +8,9 @@ import {
   Eye,
   Pencil,
   Trash2,
+  Archive,
+  ArchiveRestore,
+  ArrowRightLeft,
   Send,
   Camera,
   Loader2,
@@ -32,12 +35,25 @@ import { WhatsAppIcon, InstagramIcon } from "@/components/inbox/Inbox";
 import {
   type ActiveWaSender,
   type CrmContact,
+  archiveContactAction,
   deleteContactAction,
   fetchContactAvatarAction,
   importContactsAction,
   saveContactAction,
   sendDirectWhatsAppToContactAction,
+  transferContactAction,
 } from "@/app/app/contacts/actions";
+
+export interface TeamMemberOption {
+  user_id: string;
+  display_name: string | null;
+  email: string | null;
+  job_title?: string | null;
+}
+
+function isContactArchived(c: CrmContact) {
+  return Boolean(c.deleted_at) || c.lead_status === "archived";
+}
 import type { MessageTemplateRow } from "@/app/app/templates/actions";
 
 function formatPhone(raw?: string | null) {
@@ -52,18 +68,30 @@ export function ContactsManager({
   templates,
   waSenders,
   defaultResponsible,
+  currentUserId = "",
+  isAdmin = false,
+  teamMembers = [],
 }: {
   initialContacts: CrmContact[];
   templates: MessageTemplateRow[];
   waSenders: ActiveWaSender[];
   defaultResponsible: string;
+  currentUserId?: string;
+  isAdmin?: boolean;
+  teamMembers?: TeamMemberOption[];
 }) {
   const [contacts, setContacts] = useState<CrmContact[]>(initialContacts);
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState<"all" | "whatsapp" | "instagram" | "manual">("all");
+  const [statusFilter, setStatusFilter] = useState<"active" | "archived">("active");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  // Modal Transferir Contato
+  const [transferContact, setTransferContact] = useState<CrmContact | null>(null);
+  const [transferTargetId, setTransferTargetId] = useState("");
+  const [transferring, setTransferring] = useState(false);
 
   // Modal Detalhes
   const [viewContact, setViewContact] = useState<CrmContact | null>(null);
@@ -106,7 +134,17 @@ export function ContactsManager({
   const [sendingWa, setSendingWa] = useState(false);
   const [waResult, setWaResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const archivedCount = contacts.filter(
+    (c) => isContactArchived(c) && (isAdmin || !c.owner_user_id || c.owner_user_id === currentUserId),
+  ).length;
+
   const filtered = contacts.filter((c) => {
+    const archived = isContactArchived(c);
+    if (statusFilter === "active" && archived) return false;
+    if (statusFilter === "archived") {
+      if (!archived) return false;
+      if (!isAdmin && c.owner_user_id && c.owner_user_id !== currentUserId) return false;
+    }
     if (channelFilter !== "all" && (c.channel || "instagram") !== channelFilter) return false;
     if (tagFilter.trim()) {
       const t = tagFilter.trim().toLowerCase();
@@ -241,8 +279,39 @@ export function ContactsManager({
     setFeedback({ type: "success", text: `Contato "${saved.name || saved.phone_number || saved.email}" salvo!` });
   }
 
+  function handleArchive(c: CrmContact, archived: boolean) {
+    startTransition(async () => {
+      const res = await archiveContactAction(c.id, archived);
+      if (res.ok && res.contact) {
+        setContacts((prev) => prev.map((x) => (x.id === c.id ? res.contact! : x)));
+        setFeedback({
+          type: "success",
+          text: archived ? "Contato arquivado com sucesso." : "Contato restaurado para ativos.",
+        });
+      } else {
+        setFeedback({ type: "error", text: res.error || "Erro ao arquivar contato." });
+      }
+    });
+  }
+
+  async function handleTransferSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!transferContact || !transferTargetId) return;
+    setTransferring(true);
+    const res = await transferContactAction(transferContact.id, transferTargetId);
+    setTransferring(false);
+    if (res.ok && res.contact) {
+      setContacts((prev) => prev.map((x) => (x.id === transferContact.id ? res.contact! : x)));
+      setTransferContact(null);
+      setFeedback({ type: "success", text: `Contato transferido para ${res.contact.responsible || "outro profissional"}.` });
+    } else {
+      setFeedback({ type: "error", text: res.error || "Erro ao transferir contato." });
+    }
+  }
+
   function handleDelete(c: CrmContact) {
-    if (!confirm(`Excluir o contato "${c.name || c.username || c.phone_number}"?`)) return;
+    if (!isAdmin) return;
+    if (!confirm(`Excluir permanentemente o contato "${c.name || c.username || c.phone_number}"?`)) return;
     startTransition(async () => {
       const res = await deleteContactAction(c.id);
       if (res.ok) {
@@ -394,6 +463,26 @@ export function ContactsManager({
           <option value="instagram">Instagram</option>
           <option value="manual">Cadastro manual</option>
         </select>
+        <div className="flex rounded-lg border border-zinc-200 bg-zinc-100 p-1">
+          <button
+            type="button"
+            onClick={() => setStatusFilter("active")}
+            className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+              statusFilter === "active" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            Ativos
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter("archived")}
+            className={`flex items-center gap-1 rounded-md px-3 py-1 text-xs font-semibold transition ${
+              statusFilter === "archived" ? "bg-white text-amber-800 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <Archive className="h-3.5 w-3.5" /> Arquivados ({archivedCount})
+          </button>
+        </div>
       </div>
 
       {/* Lista de Contatos */}
@@ -418,6 +507,8 @@ export function ContactsManager({
                 const isWa = c.channel === "whatsapp";
                 const isIg = c.channel === "instagram" || Boolean(c.igsid);
                 const label = c.name || (c.username ? `@${c.username}` : formatPhone(c.phone_number));
+                const archived = isContactArchived(c);
+                const canManage = isAdmin || !c.owner_user_id || c.owner_user_id === currentUserId;
                 return (
                   <tr key={c.id} className="hover:bg-zinc-50/80">
                     <td className="px-4 py-3">
@@ -489,23 +580,60 @@ export function ContactsManager({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(c)}
-                          title="Editar contato"
-                          className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isPending}
-                          onClick={() => handleDelete(c)}
-                          title="Excluir contato"
-                          className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canManage && !archived && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTransferContact(c);
+                                setTransferTargetId(teamMembers.find((m) => m.user_id !== c.owner_user_id)?.user_id ?? teamMembers[0]?.user_id ?? "");
+                              }}
+                              title="Transferir contato para outro profissional"
+                              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
+                            >
+                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(c)}
+                              title="Editar contato"
+                              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleArchive(c, true)}
+                              title="Arquivar contato"
+                              className="rounded-lg border border-amber-200 bg-amber-50 p-1.5 text-amber-700 hover:bg-amber-100"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {canManage && archived && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleArchive(c, false)}
+                            title="Restaurar contato"
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 p-1.5 text-emerald-700 hover:bg-emerald-100"
+                          >
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {isAdmin && archived && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleDelete(c)}
+                            title="Excluir contato permanentemente"
+                            className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1092,6 +1220,53 @@ export function ContactsManager({
                 )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Transferir Contato */}
+      {transferContact && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-zinc-900">Transferir Contato</h3>
+              <button type="button" onClick={() => setTransferContact(null)} className="text-zinc-400 hover:text-zinc-700">
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-zinc-600">
+              Selecione o profissional que assumirá a carteira de{" "}
+              <span className="font-semibold text-zinc-900">
+                {transferContact.name || transferContact.username || formatPhone(transferContact.phone_number)}
+              </span>.
+            </p>
+            <form onSubmit={handleTransferSubmit} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">Profissional de destino</label>
+                <select
+                  value={transferTargetId}
+                  onChange={(e) => setTransferTargetId(e.target.value)}
+                  required
+                  className="input w-full text-sm"
+                >
+                  <option value="">Selecione um profissional...</option>
+                  {teamMembers.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {m.display_name || m.email || m.user_id}
+                      {m.job_title ? ` (${m.job_title})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setTransferContact(null)} className="btn-secondary text-xs">
+                  Cancelar
+                </button>
+                <button type="submit" disabled={transferring || !transferTargetId} className="btn-primary text-xs">
+                  {transferring ? "Transferindo..." : "Confirmar transferência"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

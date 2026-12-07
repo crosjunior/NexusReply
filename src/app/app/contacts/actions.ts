@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
+import { assertAdminForDelete, assertCan, getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { decrypt } from "@/lib/crypto";
 import { getUserProfile } from "@/lib/instagram/api";
@@ -32,6 +33,9 @@ export interface CrmContact {
   social_links?: ContactSocialLinks | null;
   interest?: string | null;
   responsible?: string | null;
+  owner_user_id?: string | null;
+  lead_status?: string | null;
+  deleted_at?: string | null;
   notes?: string | null;
   tags: string[];
   fields: Record<string, unknown>;
@@ -99,7 +103,8 @@ export async function listActiveWaSenders(workspaceId: string): Promise<ActiveWa
 }
 
 export async function saveContactAction(input: ContactInput) {
-  const { workspaceId } = await requireSession();
+  const ctx = await getCrmContext();
+  const { workspaceId, userId } = ctx;
   const db = admin();
 
   const cleanPhone = input.phone_number?.replace(/\D/g, "") || null;
@@ -135,6 +140,16 @@ export async function saveContactAction(input: ContactInput) {
   };
 
   if (input.id) {
+    assertCan(ctx, "contacts", "U");
+    const { data: existing } = await db
+      .from("contacts")
+      .select("owner_user_id")
+      .eq("id", input.id)
+      .eq("workspace_id", workspaceId)
+      .maybeSingle();
+    if (existing?.owner_user_id && existing.owner_user_id !== userId && !isAdminUser(ctx)) {
+      return { ok: false, error: "Apenas o dono do contato ou Administrador pode editar este contato." };
+    }
     const { data, error } = await db
       .from("contacts")
       .update(payload)
@@ -148,10 +163,12 @@ export async function saveContactAction(input: ContactInput) {
     return { ok: true, contact: data };
   }
 
+  assertCan(ctx, "contacts", "C");
   const { data, error } = await db
     .from("contacts")
     .insert({
       ...payload,
+      owner_user_id: userId,
       channel: cleanPhone ? "whatsapp" : "manual",
       fields: {},
     })
@@ -163,17 +180,105 @@ export async function saveContactAction(input: ContactInput) {
   return { ok: true, contact: data };
 }
 
+export async function archiveContactAction(id: string, archived: boolean) {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "contacts", "U");
+    const db = admin();
+    const { data: existing } = await db
+      .from("contacts")
+      .select("id, owner_user_id")
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId)
+      .maybeSingle();
+    if (!existing) return { ok: false, error: "Contato não encontrado." };
+    if (existing.owner_user_id && existing.owner_user_id !== ctx.userId && !isAdminUser(ctx)) {
+      return { ok: false, error: "Apenas o dono do contato ou Administrador pode arquivar este contato." };
+    }
+
+    const { data, error } = await db
+      .from("contacts")
+      .update({
+        lead_status: archived ? "archived" : null,
+        deleted_at: archived ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId)
+      .select("*")
+      .single<CrmContact>();
+    if (error) return { ok: false, error: error.message };
+    revalidatePath("/app/contacts");
+    revalidatePath("/app/inbox");
+    return { ok: true, contact: data };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Erro ao arquivar contato." };
+  }
+}
+
+export async function transferContactAction(contactId: string, targetUserId: string) {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "contacts", "U");
+    if (!targetUserId) return { ok: false, error: "Selecione o profissional de destino." };
+    const db = admin();
+
+    const { data: existing } = await db
+      .from("contacts")
+      .select("id, owner_user_id")
+      .eq("id", contactId)
+      .eq("workspace_id", ctx.workspaceId)
+      .maybeSingle();
+    if (!existing) return { ok: false, error: "Contato não encontrado." };
+    if (existing.owner_user_id && existing.owner_user_id !== ctx.userId && !isAdminUser(ctx)) {
+      return { ok: false, error: "Apenas o dono do contato ou Administrador pode transferir este contato." };
+    }
+
+    const { data: member } = await db
+      .from("workspace_members")
+      .select("user_id, display_name, email")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("user_id", targetUserId)
+      .eq("status", "active")
+      .maybeSingle();
+    if (!member) return { ok: false, error: "Profissional de destino não encontrado ou inativo." };
+
+    const responsibleName = (member.display_name as string) || (member.email as string) || "Equipe";
+    const { data, error } = await db
+      .from("contacts")
+      .update({
+        owner_user_id: targetUserId,
+        responsible: responsibleName,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", contactId)
+      .eq("workspace_id", ctx.workspaceId)
+      .select("*")
+      .single<CrmContact>();
+    if (error) return { ok: false, error: error.message };
+    revalidatePath("/app/contacts");
+    return { ok: true, contact: data };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Erro ao transferir contato." };
+  }
+}
+
 export async function deleteContactAction(id: string) {
-  const { workspaceId } = await requireSession();
-  const { error } = await admin()
-    .from("contacts")
-    .delete()
-    .eq("id", id)
-    .eq("workspace_id", workspaceId);
-  if (error) return { ok: false, error: error.message };
-  revalidatePath("/app/contacts");
-  revalidatePath("/app/inbox");
-  return { ok: true };
+  try {
+    const ctx = await getCrmContext();
+    assertAdminForDelete(ctx, "Apenas Administradores ou Admin Global podem excluir contatos. Utilize Arquivar.");
+    const { error } = await admin()
+      .from("contacts")
+      .delete()
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId);
+    if (error) return { ok: false, error: error.message };
+    revalidatePath("/app/contacts");
+    revalidatePath("/app/inbox");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Sem permissão para excluir." };
+  }
 }
 
 export async function fetchContactAvatarAction(input: {

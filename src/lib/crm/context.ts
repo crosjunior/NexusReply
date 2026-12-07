@@ -35,6 +35,19 @@ export const getCrmContext = cache(async (): Promise<CrmContext> => {
 
 export class ForbiddenError extends Error {}
 
+export function isAdminUser(ctx: Pick<CrmContext, "profile" | "isSuperAdmin">): boolean {
+  return ctx.isSuperAdmin || ctx.profile === "administrador";
+}
+
+export function assertAdminForDelete(
+  ctx: Pick<CrmContext, "profile" | "isSuperAdmin">,
+  message = "Apenas Administradores ou Admin Global podem excluir registros. Utilize a opção Arquivar.",
+) {
+  if (!isAdminUser(ctx)) {
+    throw new ForbiddenError(message);
+  }
+}
+
 export function assertCan(ctx: CrmContext, resource: Resource, action: Action) {
   if (!ctx.can(resource, action)) {
     throw new ForbiddenError("Seu perfil de acesso não permite esta ação.");

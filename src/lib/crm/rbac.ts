@@ -101,17 +101,17 @@ const M: Record<Resource, Record<AccessProfile, Grant>> = {
   security: { administrador: "ACRUP:CT", diretor: "RP:CT", gestor: "R:CT", supervisor: "", coordenador: "", analista: "R:O", atendente: "R:O" },
   privacy: { administrador: "ACRUP:CT", diretor: "RP:CT", gestor: "R:T", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:CT", atendente: "" },
   audit: { administrador: "RE:CT", diretor: "RE:CT", gestor: "RE:CT", supervisor: "R:CT", coordenador: "R:CT", analista: "R:CT", atendente: "" },
-  contacts: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUDE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O" },
-  companies: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUDE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:O" },
-  deals: { administrador: "ACRUDE:ALL", diretor: "REP:ALL", gestor: "ACRUDE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:CT" },
+  contacts: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O" },
+  companies: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:O" },
+  deals: { administrador: "ACRUDE:ALL", diretor: "REP:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:CT" },
   pipelines: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "R:ALL", atendente: "R:ALL" },
   products: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "RU:T", coordenador: "RU:T", analista: "RU:T", atendente: "R:ALL" },
-  activities: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUDE:T", supervisor: "CRUD:T", coordenador: "CRUD:T", analista: "CRUD:T", atendente: "CRU:O" },
+  activities: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O" },
   imports: { administrador: "ACRUE:CT", diretor: "RE:CT", gestor: "CRUE:CT", supervisor: "CRU:CT", coordenador: "CRU:CT", analista: "CRU:CT", atendente: "" },
   exports: { administrador: "ACRE:CT", diretor: "REP:CT", gestor: "CRE:CT", supervisor: "E:CT", coordenador: "E:CT", analista: "E:CT", atendente: "" },
   channels: { administrador: "ACRUDP:CT", diretor: "R:ALL", gestor: "ACRU:CT", supervisor: "RU:T", coordenador: "RU:T", analista: "R:T", atendente: "R:ALL" },
-  conversations: { administrador: "ARUE:CT", diretor: "RE:CT", gestor: "ARUE:T", supervisor: "ARU:T", coordenador: "ARU:T", analista: "RU:T", atendente: "RU:T" },
-  tickets: { administrador: "ACRUDE:CT", diretor: "RE:CT", gestor: "ACRUDE:T", supervisor: "ACRU:T", coordenador: "ACRU:T", analista: "CRU:T", atendente: "CRU:T" },
+  conversations: { administrador: "ACRUDE:ALL", diretor: "RE:CT", gestor: "ARUE:T", supervisor: "ARU:T", coordenador: "ARU:T", analista: "RU:T", atendente: "RU:T" },
+  tickets: { administrador: "ACRUDE:CT", diretor: "RE:CT", gestor: "ACRUE:T", supervisor: "ACRU:T", coordenador: "ACRU:T", analista: "CRU:T", atendente: "CRU:T" },
   sla: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUDP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "R:T", atendente: "R:T" },
   knowledge: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:T" },
   flows: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:CT", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:ALL" },
@@ -159,7 +159,9 @@ export function can(
   overrides?: Partial<Record<Resource, Grant>>,
 ): boolean {
   const { actions } = grantFor(profile, resource, overrides);
-  // "A" (administrar) implica todas as ações operacionais exceto P e E
+  // Apenas Administrador pode excluir registros ("D")
+  if (action === "D" && profile !== "administrador") return false;
+  // "A" (administrar) implica ações operacionais C, R, U (e D para administrador)
   if (actions.includes(action)) return true;
   if (actions.includes("A") && ["C", "R", "U", "D"].includes(action)) return true;
   return false;
