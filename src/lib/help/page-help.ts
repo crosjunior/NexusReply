@@ -173,6 +173,19 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     };
   }
 
+  if (pathname === "/app/queues") {
+    return {
+      title: "Filas de Atendimento",
+      module: "Relacionamento",
+      whatItDoes: "Centraliza o cadastro e a gestão de todas as filas operacionais (Comercial, B2B, Visitantes, Bombeiros, Elétrica, Hidráulica, Manutenção, Logística).",
+      objective: "Definir para cada fila a área responsável, o profissional encarregado, telefone/e-mail de contato e período de atendimento.",
+      requiredInfo: [
+        "Nome da fila, área responsável, profissional encarregado, período de atendimento e descrição.",
+        "Exclusão permanente de filas é permitida apenas para Administradores.",
+      ],
+    };
+  }
+
   if (pathname === "/app/templates") {
     return {
       title: "Respostas e Templates",

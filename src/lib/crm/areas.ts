@@ -95,18 +95,20 @@ export function stripAreaTags(tags: string[] | null | undefined): string[] {
 
 export interface ChannelRoutingRule {
   area: ServiceArea;
+  areas: ServiceArea[];
   queue_id?: string | null;
   agent_id?: string | null;
 }
 
 /**
- * Resolve roteamento de canal a partir das colunas nativas (migration 0013) ou
+ * Resolve roteamento de canal a partir das colunas nativas (migration 0013/0014) ou
  * fallback em `workspaces.settings.channel_routing[key]`.
  */
 export function resolveChannelRouting(
   account: {
     id?: string;
     default_area?: string | null;
+    default_areas?: string[] | null;
     default_queue_id?: string | null;
     default_agent_id?: string | null;
   } | null | undefined,
@@ -116,10 +118,16 @@ export function resolveChannelRouting(
   const routingMap = (workspaceSettings?.channel_routing as Record<string, Partial<ChannelRoutingRule>> | undefined) ?? {};
   const fromSettings = accountKey ? routingMap[accountKey] : account?.id ? routingMap[account.id] : undefined;
 
-  const area = normalizeArea(account?.default_area ?? fromSettings?.area);
+  const rawAreas = account?.default_areas ?? fromSettings?.areas;
+  const areasList: ServiceArea[] =
+    Array.isArray(rawAreas) && rawAreas.length > 0
+      ? Array.from(new Set(rawAreas.map((a) => normalizeArea(a))))
+      : [normalizeArea(account?.default_area ?? fromSettings?.area)];
+
+  const area = areasList[0] ?? "commercial";
   const queue_id = account?.default_queue_id ?? fromSettings?.queue_id ?? null;
   const agent_id = account?.default_agent_id ?? fromSettings?.agent_id ?? null;
-  return { area, queue_id, agent_id };
+  return { area, areas: areasList, queue_id, agent_id };
 }
 
 export interface OperationalPreset {

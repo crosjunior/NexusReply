@@ -320,7 +320,7 @@ describe("Separação por áreas, tags e roteamento de canais", () => {
         { id: "acc-1", default_area: null, default_queue_id: null },
         { channel_routing: { "acc-1": { area: "public", queue_id: "q-vis" } } },
       ),
-    ).toEqual({ area: "public", queue_id: "q-vis", agent_id: null });
+    ).toEqual({ area: "public", areas: ["public"], queue_id: "q-vis", agent_id: null });
     expect(OPERATIONAL_QUEUE_PRESETS.some((p) => p.name.includes("Bombeiros"))).toBe(true);
   });
 

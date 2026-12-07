@@ -9,7 +9,7 @@ import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 export async function saveChannelRoutingAction(input: {
   channel: "whatsapp" | "instagram";
   accountId: string;
-  area: ServiceArea;
+  areas: ServiceArea[];
   queueId: string | null;
   agentId: string | null;
 }): Promise<ActionResult> {
@@ -17,7 +17,8 @@ export async function saveChannelRoutingAction(input: {
     const ctx = await getCrmContext();
     assertCan(ctx, "channels", "U");
     const db = admin();
-    const area = normalizeArea(input.area);
+    const areas = input.areas.length > 0 ? Array.from(new Set(input.areas.map((a) => normalizeArea(a)))) : (["commercial"] as ServiceArea[]);
+    const primaryArea = areas[0];
     const queueId = input.queueId || null;
     const agentId = input.agentId || null;
 
@@ -36,7 +37,7 @@ export async function saveChannelRoutingAction(input: {
       ...currentSettings,
       channel_routing: {
         ...currentRouting,
-        [input.accountId]: { area, queue_id: queueId, agent_id: agentId },
+        [input.accountId]: { area: primaryArea, areas, queue_id: queueId, agent_id: agentId },
       },
     };
 
@@ -45,17 +46,30 @@ export async function saveChannelRoutingAction(input: {
       .update({ settings: nextSettings, updated_at: new Date().toISOString() })
       .eq("id", ctx.workspaceId);
 
-    // 2. Atualiza colunas nativas (migration 0013) se existirem no banco
+    // 2. Atualiza colunas nativas (migration 0013/0014) se existirem no banco
     const table = input.channel === "whatsapp" ? "whatsapp_accounts" : "ig_accounts";
-    await db
+    const { error: upErr } = await db
       .from(table)
       .update({
-        default_area: area,
+        default_area: primaryArea,
+        default_areas: areas,
         default_queue_id: queueId,
         default_agent_id: agentId,
       })
       .eq("id", input.accountId)
       .eq("workspace_id", ctx.workspaceId);
+
+    if (upErr) {
+      await db
+        .from(table)
+        .update({
+          default_area: primaryArea,
+          default_queue_id: queueId,
+          default_agent_id: agentId,
+        })
+        .eq("id", input.accountId)
+        .eq("workspace_id", ctx.workspaceId);
+    }
 
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/settings");

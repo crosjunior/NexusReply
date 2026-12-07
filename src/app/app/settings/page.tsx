@@ -78,7 +78,7 @@ export default async function SettingsPage({
         channel: "whatsapp" as const,
         label: (wa.name as string) || (wa.display_phone_number as string) || (wa.phone_number_id as string),
         subtitle: (wa.display_phone_number as string) || (wa.provider === "evolution" ? "Evolution API" : "Meta Cloud API"),
-        area: rule.area,
+        areas: rule.areas,
         queueId: rule.queue_id ?? null,
         agentId: rule.agent_id ?? null,
       };
@@ -92,7 +92,7 @@ export default async function SettingsPage({
           channel: "instagram" as const,
           label: `@${ig.username}`,
           subtitle: (ig.name as string) || "Instagram Direct",
-          area: rule.area,
+          areas: rule.areas,
           queueId: rule.queue_id ?? null,
           agentId: rule.agent_id ?? null,
         };
@@ -182,10 +182,10 @@ export default async function SettingsPage({
           ))}
           <div className="p-4">
             <a href="/api/instagram/connect" className="btn-primary">
-              {accounts.length ? "Reconectar / trocar conta" : "Conectar Instagram"}
+              + Conectar nova conta do Instagram
             </a>
             <p className="mt-2 text-xs text-zinc-500">
-              Requer conta profissional (Business ou Creator). Você será levado ao login oficial da Meta para autorizar.
+              Você pode conectar múltiplas contas profissionais (Business ou Creator) do Instagram para rotear cada perfil para sua área ou equipe.
             </p>
           </div>
         </div>

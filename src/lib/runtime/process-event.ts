@@ -549,11 +549,14 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       const history = await loadHistory(conversation.id);
       const hasHistory = history.length > 1;
       if (history.at(-1)?.content !== ev.text) history.push({ role: "user", content: ev.text });
-      const prompt = await buildAgentPrompt(agent, ev.text, {
+      let prompt = await buildAgentPrompt(agent, ev.text, {
         contactName: contact.name,
         contactPhone: contact.phone_number,
         hasHistory,
       });
+      if (waRouting.areas.length > 1) {
+        prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (comercial = compra/locação/lead; relationship = cliente B2B/lojista/suporte/manutenção; public = visitante/dúvida geral/horários/eventos). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
+      }
       let reply = await generateReply({
         systemPrompt: prompt,
         history,
@@ -561,6 +564,17 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         workspaceId: account.workspace_id,
         source: "whatsapp_agent",
       });
+
+      // 0. Roteamento automático do Agente Orquestrador [[ROUTE:area]]
+      const routeMatch = reply.match(/\[\[ROUTE:(commercial|relationship|public)\]\]/i);
+      if (routeMatch) {
+        const targetArea = routeMatch[1].toLowerCase() as "commercial" | "relationship" | "public";
+        reply = reply.replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "");
+        await db
+          .from("conversations")
+          .update({ area: targetArea, conv_tags: applyAreaTag([], targetArea) })
+          .eq("id", conversation.id);
+      }
 
       // 1. Processa agendamentos [[SCHEDULE:ISO|Título]] gerando link real de convite
       const scheduleMatches = [...reply.matchAll(/\[\[SCHEDULE:([^|\]]+)(?:\|([^\]]*))?\]\]/g)];

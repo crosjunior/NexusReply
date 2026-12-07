@@ -27,8 +27,6 @@ export default async function Dashboard() {
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
 
   const [
-    account,
-    evoAccountsRes,
     contacts,
     newContacts,
     flows,
@@ -44,17 +42,6 @@ export default async function Dashboard() {
     pendingActivitiesRes,
     companiesCountRes,
   ] = await Promise.all([
-    supabase
-      .from("ig_accounts")
-      .select("username, status, profile_picture_url")
-      .eq("workspace_id", workspaceId)
-      .neq("status", "disconnected")
-      .maybeSingle(),
-    db
-      .from("whatsapp_accounts")
-      .select("id, display_phone_number, instance_name, name, status")
-      .eq("workspace_id", workspaceId)
-      .eq("provider", "evolution"),
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
     supabase
       .from("contacts")
@@ -116,19 +103,7 @@ export default async function Dashboard() {
   const openTickets = ticketsRes.data ?? [];
   const slaBreached = openTickets.filter((t) => !!t.sla_breached).length;
 
-  const evoConnections = (evoAccountsRes.data ?? [])
-    .filter((a) => !String(a.instance_name ?? "").startsWith("deleted:"))
-    .map((a) => ({
-      displayName: (a.name as string) || (a.instance_name as string) || "WhatsApp",
-      phoneNumber: ((a.display_phone_number as string) ?? "").replace(/\D/g, ""),
-      status: a.status === "active" ? "open" : "close",
-    }));
-  const primaryEvo = evoConnections.find((c) => c.status === "open") ?? evoConnections[0] ?? null;
-  const isWaConnected = evoConnections.some((c) => c.status === "open");
-
   const steps = [
-    { done: !!account.data, label: "Conectar conta do Instagram", href: "/app/settings" },
-    { done: isWaConnected || evoConnections.length > 0, label: "Conectar WhatsApp (Evolution API)", href: "/app/settings" },
     { done: (flows.count ?? 0) > 0, label: "Criar o primeiro fluxo", href: "/app/flows" },
     { done: (published.count ?? 0) > 0, label: "Publicar um fluxo", href: "/app/flows" },
     { done: (contacts.count ?? 0) > 0, label: "Receber o primeiro contato", href: "/app/contacts" },
@@ -141,7 +116,7 @@ export default async function Dashboard() {
         <div>
           <h1 className="text-2xl font-bold text-zinc-900">Visão Geral</h1>
           <p className="mt-1 text-sm text-zinc-500">
-            Acompanhe o desempenho de mensagens, conexões ativas e automações em tempo real.
+            Acompanhe o desempenho de mensagens, CRM, chamados e automações em tempo real.
           </p>
         </div>
 
@@ -152,115 +127,6 @@ export default async function Dashboard() {
           <Sparkles className="h-4 w-4" />
           Criar Novo Fluxo
         </Link>
-      </div>
-
-      {/* 1. SEÇÃO DE CONEXÕES ATIVAS (Instagram & WhatsApp) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">
-            Conexões Ativas
-          </h2>
-          <Link
-            href="/app/settings"
-            className="text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center gap-1"
-          >
-            Gerenciar Conexões <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Card Conexão: Instagram */}
-          <div className="card flex items-center gap-4 p-5 transition-all hover:border-zinc-300 shadow-xs">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 text-white shadow-xs">
-              <Camera className="h-6 w-6" />
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-pink-600">
-                  Instagram Direct
-                </span>
-                {account.data?.status === "active" && (
-                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                )}
-              </div>
-
-              {account.data ? (
-                <>
-                  <div className="font-bold text-zinc-900 text-base truncate">
-                    @{account.data.username}
-                  </div>
-                  <div className="text-xs text-emerald-600 font-medium flex items-center gap-1.5 mt-0.5">
-                    ● Conectado e recebendo eventos
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="font-medium text-zinc-900 text-sm">Nenhuma conta conectada</div>
-                  <div className="text-xs text-zinc-500">Conecte sua conta profissional</div>
-                </>
-              )}
-            </div>
-
-            <Link
-              href="/app/settings"
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition shrink-0"
-            >
-              {account.data ? "Gerenciar" : "Conectar"}
-            </Link>
-          </div>
-
-          {/* Card Conexão: WhatsApp Evolution API */}
-          <div className="card flex items-center gap-4 p-5 transition-all hover:border-zinc-300 shadow-xs">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white shadow-xs">
-              <MessageCircle className="h-6 w-6" />
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
-                  WhatsApp (Evolution)
-                </span>
-                {isWaConnected && (
-                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                )}
-              </div>
-
-              <div className="font-bold text-zinc-900 text-base truncate">
-                {primaryEvo ? primaryEvo.displayName : "Nenhuma instância"}{" "}
-                {primaryEvo?.phoneNumber && (
-                  <span className="font-normal font-mono text-xs text-zinc-500">
-                    (+{primaryEvo.phoneNumber})
-                  </span>
-                )}
-                {evoConnections.length > 1 && (
-                  <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                    +{evoConnections.length - 1}
-                  </span>
-                )}
-              </div>
-
-              <div
-                className={`text-xs font-medium flex items-center gap-1.5 mt-0.5 ${
-                  isWaConnected ? "text-emerald-600" : "text-amber-600"
-                }`}
-              >
-                {isWaConnected ? (
-                  <>● Conectado via Baileys</>
-                ) : (
-                  <>● Pronto para pareamento / QR Code</>
-                )}
-              </div>
-            </div>
-
-            <Link
-              href="/app/settings"
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition shrink-0"
-            >
-              Gerenciar
-            </Link>
-          </div>
-        </div>
       </div>
 
       {/* 2. INDICADORES DE MENSAGENS (Instagram vs WhatsApp) */}
