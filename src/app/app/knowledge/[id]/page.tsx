@@ -11,6 +11,7 @@ import { deleteKnowledgeBase } from "../actions";
 import { UniversalKnowledgeUploader } from "@/components/knowledge/UniversalKnowledgeUploader";
 import { KnowledgeImageUploader } from "@/components/knowledge/KnowledgeImageUploader";
 import { KnowledgeDocumentList } from "@/components/knowledge/KnowledgeDocumentList";
+import { KnowledgeRefreshButton } from "@/components/knowledge/KnowledgeRefreshButton";
 
 export default async function KnowledgeBaseDetailPage({
   params,
@@ -39,6 +40,7 @@ export default async function KnowledgeBaseDetailPage({
     .order("updated_at", { ascending: false });
 
   const documents = docs ?? [];
+  const hasOnlineSources = documents.some((d) => d.source_type === "url" && Boolean(d.file_url));
 
   return (
     <div className="mx-auto max-w-5xl space-y-8 p-4 sm:p-8">
@@ -79,14 +81,17 @@ export default async function KnowledgeBaseDetailPage({
 
       {/* Lista de Documentos Indexados */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
-            <Database className="h-4 w-4 text-brand-600" />
-            Documentos Indexados ({documents.length})
-          </h2>
-          <span className="text-xs text-zinc-400">
-            Clique em Visualizar ou Editar para atualizar informações
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
+              <Database className="h-4 w-4 text-brand-600" />
+              Documentos Indexados ({documents.length})
+            </h2>
+            <span className="text-xs text-zinc-400">
+              Clique em Visualizar ou Editar para atualizar informações
+            </span>
+          </div>
+          {hasOnlineSources && <KnowledgeRefreshButton baseId={base.id} />}
         </div>
 
         {documents.length === 0 ? (

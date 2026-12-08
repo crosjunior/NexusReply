@@ -5,6 +5,7 @@ import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
 import { parseAndChunkContent } from "@/lib/knowledge/parser";
+import { crawlWebsiteRecursive } from "@/lib/knowledge/web-crawler";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
 
 export async function createKnowledgeBase(formData: FormData): Promise<void> {
@@ -132,25 +133,21 @@ export async function addBatchDocumentsAction(data: {
     try {
       let textToParse = (item.content ?? "").trim();
 
-      // Se for URL, raspa o conteúdo da página
+      // Se for URL, faz varredura recursiva rápida no site e subpáginas (lojas, cinema, eventos, horários)
       if (item.sourceType === "url" && item.url) {
-        try {
-          const res = await fetch(item.url, {
-            headers: { "User-Agent": "NexusReply-Crawler/1.0" },
-            signal: AbortSignal.timeout(8000),
-          });
-          const html = await res.text();
-          textToParse = html
-            .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-            .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
-            .replace(/<[^>]+>/g, " ")
-            .replace(/\s+/g, " ")
-            .trim();
-        } catch (err) {
-          console.error("Falha ao raspar URL:", item.url, err);
-          if (!textToParse) {
-            textToParse = `Link: ${item.url}\n(Conteúdo não pôde ser raspado automaticamente mas o link foi indexado como referência)`;
+        const crawledPages = await crawlWebsiteRecursive(item.url, { maxPages: 20, concurrency: 6 });
+        if (crawledPages.length > 0) {
+          for (const page of crawledPages) {
+            const outcome = await upsertCrawledPage(db, workspaceId, data.baseId, page);
+            if (outcome !== "skipped" || page.text.length > 0) {
+              successCount++;
+            }
           }
+          continue;
+        }
+
+        if (!textToParse) {
+          textToParse = `Link: ${item.url}\n(Conteúdo não pôde ser raspado automaticamente mas o link foi indexado como referência)`;
         }
       }
 
@@ -199,6 +196,189 @@ export async function addBatchDocumentsAction(data: {
   revalidatePath(`/app/knowledge/${data.baseId}`);
   revalidatePath("/app/knowledge");
   return { ok: true, count: successCount };
+}
+
+type CrawledPageInput = Awaited<ReturnType<typeof crawlWebsiteRecursive>>[number];
+
+async function upsertCrawledPage(
+  db: ReturnType<typeof admin>,
+  workspaceId: string,
+  baseId: string,
+  page: CrawledPageInput,
+  existingLookup?: Map<string, { id: string; contentHash?: string }>,
+): Promise<"updated" | "created" | "skipped"> {
+  const parsed = parseAndChunkContent(page.title, "url", page.text, {
+    url: page.url,
+    rootUrl: page.rootUrl,
+    contentHash: page.contentHash,
+  });
+  const contentJson = {
+    ...(parsed.contentJson as Record<string, unknown>),
+    rootUrl: page.rootUrl,
+    contentHash: page.contentHash,
+  };
+
+  let existingId: string | null = null;
+  let prevHash: unknown;
+
+  if (existingLookup) {
+    const found = existingLookup.get(page.url);
+    if (found) {
+      existingId = found.id;
+      prevHash = found.contentHash;
+    }
+  } else {
+    const { data: existingDoc } = await db
+      .from("knowledge_documents")
+      .select("id, content_json")
+      .eq("workspace_id", workspaceId)
+      .eq("knowledge_base_id", baseId)
+      .eq("file_url", page.url)
+      .maybeSingle();
+    if (existingDoc) {
+      existingId = existingDoc.id;
+      prevHash = (existingDoc.content_json as Record<string, unknown> | null)?.contentHash;
+    }
+  }
+
+  if (existingId) {
+    if (prevHash === page.contentHash) {
+      return "skipped";
+    }
+    await db
+      .from("knowledge_documents")
+      .update({
+        title: page.title,
+        file_size: page.text.length,
+        content_json: contentJson,
+        chunks_count: parsed.chunks.length,
+        status: "ready",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", existingId);
+
+    await db.from("knowledge_chunks").delete().eq("document_id", existingId);
+    if (parsed.chunks.length > 0) {
+      await db.from("knowledge_chunks").insert(
+        parsed.chunks.map((c) => ({
+          workspace_id: workspaceId,
+          knowledge_base_id: baseId,
+          document_id: existingId,
+          content: c.content,
+          metadata: c.metadata,
+        })),
+      );
+    }
+    return "updated";
+  }
+
+  const { data: doc } = await db
+    .from("knowledge_documents")
+    .insert({
+      workspace_id: workspaceId,
+      knowledge_base_id: baseId,
+      title: page.title,
+      source_type: "url",
+      file_url: page.url,
+      file_size: page.text.length,
+      content_json: contentJson,
+      chunks_count: parsed.chunks.length,
+      status: "ready",
+    })
+    .select("id")
+    .single();
+
+  if (doc && parsed.chunks.length > 0) {
+    await db.from("knowledge_chunks").insert(
+      parsed.chunks.map((c) => ({
+        workspace_id: workspaceId,
+        knowledge_base_id: baseId,
+        document_id: doc.id,
+        content: c.content,
+        metadata: c.metadata,
+      })),
+    );
+  }
+  return "created";
+}
+
+export async function refreshOnlineKnowledgeSourcesAction(
+  baseId: string,
+): Promise<{ ok: boolean; updated: number; created: number; skipped: number; error?: string }> {
+  try {
+    const { workspaceId } = await requireSession();
+    const db = admin();
+
+    const { data: urlDocs, error: fetchErr } = await db
+      .from("knowledge_documents")
+      .select("id, file_url, content_json")
+      .eq("workspace_id", workspaceId)
+      .eq("knowledge_base_id", baseId)
+      .eq("source_type", "url")
+      .not("file_url", "is", null);
+
+    if (fetchErr) {
+      return { ok: false, updated: 0, created: 0, skipped: 0, error: fetchErr.message };
+    }
+
+    if (!urlDocs || urlDocs.length === 0) {
+      return { ok: true, updated: 0, created: 0, skipped: 0 };
+    }
+
+    const seedUrls = new Set<string>();
+    const existingLookup = new Map<string, { id: string; contentHash?: string }>();
+
+    for (const doc of urlDocs) {
+      if (!doc.file_url) continue;
+      const cj = doc.content_json as Record<string, unknown> | null;
+      const contentHash = typeof cj?.contentHash === "string" ? cj.contentHash : undefined;
+      existingLookup.set(doc.file_url, { id: doc.id, contentHash });
+
+      const rootUrl = typeof cj?.rootUrl === "string" && cj.rootUrl.startsWith("http")
+        ? cj.rootUrl
+        : doc.file_url;
+      seedUrls.add(rootUrl);
+    }
+
+    const crawledBatches = await Promise.all(
+      Array.from(seedUrls).map((seed) =>
+        crawlWebsiteRecursive(seed, { maxPages: 20, concurrency: 6 }).catch(() => []),
+      ),
+    );
+
+    const uniquePages = new Map<string, CrawledPageInput>();
+    for (const batch of crawledBatches) {
+      for (const page of batch) {
+        if (!uniquePages.has(page.url)) {
+          uniquePages.set(page.url, page);
+        }
+      }
+    }
+
+    let updated = 0;
+    let created = 0;
+    let skipped = 0;
+
+    for (const page of uniquePages.values()) {
+      const outcome = await upsertCrawledPage(db, workspaceId, baseId, page, existingLookup);
+      if (outcome === "updated") updated++;
+      else if (outcome === "created") created++;
+      else skipped++;
+    }
+
+    revalidatePath(`/app/knowledge/${baseId}`);
+    revalidatePath("/app/knowledge");
+
+    return { ok: true, updated, created, skipped };
+  } catch (err) {
+    return {
+      ok: false,
+      updated: 0,
+      created: 0,
+      skipped: 0,
+      error: err instanceof Error ? err.message : "Erro ao atualizar fontes online",
+    };
+  }
 }
 
 export async function deleteKnowledgeBase(id: string) {

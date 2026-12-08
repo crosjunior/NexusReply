@@ -38,6 +38,7 @@ import {
 } from "./areas";
 import { classifyTicketQueue, parseOpenTicketTag } from "./ticket-routing";
 import { classifyConversationTopic, computeAgentAnalytics } from "./agent-analytics";
+import { extractRichTextFromHtml, sha256Text, sortPriorityUrls } from "../knowledge/web-crawler";
 
 describe("RBAC por perfil de acesso", () => {
   it("administrador administra tudo e atendente não acessa auditoria", () => {
@@ -422,5 +423,33 @@ describe("Analytics de eficiência e eficácia do Agente de Atendimento", () => 
     expect(summary.reopenedConversations).toBe(1);
     expect(summary.reopenRatePct).toBe(50);
     expect(summary.costPerResultUsd).toBe(0.5);
+  });
+});
+
+describe("Raspagem web recursiva e hash incremental de conhecimento", () => {
+  it("extrai título, texto estruturado, JSON-LD e prioriza links de lojas/cinema/eventos", () => {
+    const html = `
+      <html>
+        <head>
+          <title>Shopping Villamar — Oficial</title>
+          <script type="application/ld+json">{"@type":"ShoppingCenter","openingHours":"10:00-22:00"}</script>
+        </head>
+        <body>
+          <h1>Horário de Funcionamento</h1>
+          <p>Lojas das 10h às 22h</p>
+          <a href="/politica-de-privacidade">Privacidade</a>
+          <a href="/lojas">Lojas</a>
+          <a href="/cinema">Cinema em Cartaz</a>
+        </body>
+      </html>
+    `;
+    const extracted = extractRichTextFromHtml(html, "https://shoppingvillamar.com.br/");
+    expect(extracted.title).toContain("Shopping Villamar");
+    expect(extracted.text).toContain("Lojas das 10h às 22h");
+    expect(extracted.text).toContain("10:00-22:00");
+    const sorted = sortPriorityUrls(extracted.links);
+    expect(sorted[0]).toMatch(/\/lojas|\/cinema/);
+    expect(sha256Text("abc")).toBe(sha256Text("abc"));
+    expect(sha256Text("abc")).not.toBe(sha256Text("abcd"));
   });
 });
