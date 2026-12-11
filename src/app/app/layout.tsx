@@ -13,7 +13,18 @@ import { buildBrandCssVars } from "@/lib/brand/theme";
 import type { CSSProperties } from "react";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { workspaceName, user, workspace, workspaceId, role, accessProfile, memberEmail, brand } = await requireSession();
+  const {
+    workspaceName,
+    user,
+    workspace,
+    workspaceId,
+    role,
+    accessProfile,
+    memberEmail,
+    brand,
+    accessibleCompanies,
+    isReadOnlyGroupViewer,
+  } = await requireSession();
 
   // Se o usuário estiver bloqueado pelo administrador
   if (workspace.isBlocked) {
@@ -66,10 +77,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     unreadNotifCache.set(notifKey, unreadCount, 20_000);
   }
 
-  const profile = workspace.isSuperAdmin
-    ? "administrador"
-    : normalizeProfile(accessProfile ?? undefined, role ?? undefined);
-  const profileLabel = PROFILES.find((p) => p.key === profile)?.name ?? "Administrador";
+  const profile = isReadOnlyGroupViewer
+    ? "diretor"
+    : workspace.isSuperAdmin
+      ? "administrador"
+      : normalizeProfile(accessProfile ?? undefined, role ?? undefined);
+  const profileLabel = isReadOnlyGroupViewer
+    ? "Leitura (Grupo)"
+    : (PROFILES.find((p) => p.key === profile)?.name ?? "Administrador");
 
   // Menu e cards aparecem apenas se o perfil possuir leitura no recurso (PRD §2.7.18)
   const allowed = NAV_GROUPS.flatMap((g) => g.items)
@@ -93,7 +108,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       />
 
       <main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0 flex flex-col">
-        <TopBar userEmail={user.email ?? ""} unreadCount={unreadCount} signOutAction={signOut} />
+        <TopBar
+          userEmail={user.email ?? ""}
+          unreadCount={unreadCount}
+          signOutAction={signOut}
+          activeWorkspaceId={workspaceId}
+          accessibleCompanies={accessibleCompanies}
+          isReadOnlyGroupViewer={isReadOnlyGroupViewer}
+        />
 
         {/* Banner de Período de Teste Gratuito */}
         {!workspace.isUnlimited && (

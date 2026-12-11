@@ -74,16 +74,25 @@ const g = globalThis as unknown as {
   __nxWorkspaceMemberCache?: TtlCache<CachedWorkspaceMember>;
   __nxMembersListCache?: TtlCache<CachedMemberLite[]>;
   __nxUnreadNotifCache?: TtlCache<number>;
+  __nxAccessibleCompaniesCache?: TtlCache<unknown[]>;
 };
 
 export const userTokenCache = (g.__nxUserTokenCache ??= new TtlCache<unknown>(500));
 export const workspaceMemberCache = (g.__nxWorkspaceMemberCache ??= new TtlCache<CachedWorkspaceMember>(500));
 export const membersListCache = (g.__nxMembersListCache ??= new TtlCache<CachedMemberLite[]>(200));
 export const unreadNotifCache = (g.__nxUnreadNotifCache ??= new TtlCache<number>(500));
+export const accessibleCompaniesCache = (g.__nxAccessibleCompaniesCache ??= new TtlCache<unknown[]>(500));
 
 export function invalidateWorkspaceCache(workspaceId: string): void {
   workspaceMemberCache.deleteWhere((m) => m.workspace_id === workspaceId);
   membersListCache.delete(workspaceId);
+  accessibleCompaniesCache.clear();
+}
+
+export function invalidateUserCompanyCache(userId: string): void {
+  workspaceMemberCache.deletePrefix(`${userId}:`);
+  workspaceMemberCache.delete(userId);
+  accessibleCompaniesCache.delete(userId);
 }
 
 export function invalidateNotificationsCache(workspaceId: string): void {

@@ -19,8 +19,21 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserCircle,
   Users,
+  FolderKanban,
 } from "lucide-react";
+import {
+  CompanyGroupsTab,
+  CompanySwitcherBanner,
+  UserProfileTab,
+  type CompanyGroupsData,
+} from "@/components/company/GroupsAndProfileTabs";
+import type {
+  AccessibleCompany,
+  CompanyAccessLevel,
+  UserProfileRecord,
+} from "@/lib/company/rules";
 import {
   createPrivacyRequest,
   deleteCustomField,
@@ -156,7 +169,17 @@ export interface AuditRow {
   created_at: string;
 }
 
-type AdminTab = "overview" | "profile" | "brand" | "teams" | "rbac" | "sla" | "fields" | "governance";
+type AdminTab =
+  | "overview"
+  | "groups"
+  | "user_profile"
+  | "profile"
+  | "brand"
+  | "teams"
+  | "rbac"
+  | "sla"
+  | "fields"
+  | "governance";
 
 const WEEK_DAYS = [
   { n: 1, label: "Seg" },
@@ -179,6 +202,12 @@ export function CompanyAdminManager({
   auditLogs,
   canManageCompany,
   canManageUsers,
+  accessibleCompanies = [],
+  companyAccessLevel = "admin",
+  isReadOnlyGroupViewer = false,
+  isCompanyAdmin = true,
+  userProfile,
+  groupsData,
 }: {
   workspace: CompanyWorkspace;
   teams: TeamRow[];
@@ -190,6 +219,12 @@ export function CompanyAdminManager({
   auditLogs: AuditRow[];
   canManageCompany: boolean;
   canManageUsers: boolean;
+  accessibleCompanies?: AccessibleCompany[];
+  companyAccessLevel?: CompanyAccessLevel;
+  isReadOnlyGroupViewer?: boolean;
+  isCompanyAdmin?: boolean;
+  userProfile: UserProfileRecord;
+  groupsData: CompanyGroupsData;
 }) {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [pending, start] = useTransition();
@@ -299,6 +334,15 @@ export function CompanyAdminManager({
 
   return (
     <div className="space-y-6">
+      <CompanySwitcherBanner
+        activeWorkspaceId={workspace.id}
+        activeCompanyName={workspace.trade_name || workspace.name}
+        accessibleCompanies={accessibleCompanies}
+        companyAccessLevel={companyAccessLevel}
+        isReadOnlyGroupViewer={isReadOnlyGroupViewer}
+        onFeedback={setFeedback}
+      />
+
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard icon={Building} label="Empresa" value={workspace.trade_name || workspace.name} hint={workspace.cnpj || "CNPJ não informado"} tone="brand" />
         <StatCard icon={Users} label="Membros e equipes" value={`${members.length} usuários`} hint={`${teams.length} equipes · ${queues.length} filas`} tone="sky" />
@@ -317,6 +361,8 @@ export function CompanyAdminManager({
       <div className="flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-white p-1">
         {[
           { id: "overview" as const, label: "Visão Geral", icon: Building },
+          { id: "groups" as const, label: "Empresas & Grupos", icon: FolderKanban },
+          { id: "user_profile" as const, label: "Meu Perfil", icon: UserCircle },
           { id: "profile" as const, label: "Dados & LGPD DPO", icon: Globe },
           { id: "brand" as const, label: "Marca & Portal", icon: Palette },
           { id: "teams" as const, label: "Equipes & Filas", icon: Users },
@@ -340,6 +386,20 @@ export function CompanyAdminManager({
           );
         })}
       </div>
+
+      {tab === "groups" && (
+        <CompanyGroupsTab
+          activeWorkspaceId={workspace.id}
+          activeCompanyName={workspace.trade_name || workspace.name}
+          isCompanyAdmin={isCompanyAdmin}
+          groupsData={groupsData}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {tab === "user_profile" && (
+        <UserProfileTab profile={userProfile} onFeedback={setFeedback} />
+      )}
 
       {tab === "overview" && (
         <div className="grid gap-6 lg:grid-cols-2">

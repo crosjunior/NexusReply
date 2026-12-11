@@ -274,11 +274,12 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     return {
       title: "Administração da Empresa",
       module: "Configurações",
-      whatItDoes: "Gerencia dados cadastrais, identidade visual (cores, logo, portal e extração pelo site), equipes internas, filas de atendimento, RBAC, SLA, campos customizados e LGPD.",
-      objective: "Configurar toda a governança, estrutura organizacional e personalização white-label da empresa.",
+      whatItDoes: "Gerencia empresas, Workspaces (Grupos), perfil do usuário, dados cadastrais, identidade visual, equipes, filas, RBAC, SLA e LGPD.",
+      objective: "Configurar cada empresa individualmente, agrupar múltiplas empresas em um Workspace e controlar permissões de visualização vs. edição.",
       requiredInfo: [
-        "Informe o site oficial da empresa para extrair cores, fonte e logotipo automaticamente na aba Marca & Portal.",
-        "Cadastre, edite ou exclua Equipes internas e Filas de Atendimento na aba Equipes & Filas.",
+        "Use o seletor de empresa no topo da página (ou na barra superior global) para alternar a empresa exibida.",
+        "Em Empresas & Grupos, cadastre novas empresas, crie um Workspace (Grupo) ou envie convite por CNPJ + e-mail do administrador.",
+        "Empresas vinculadas por convite em modo somente leitura podem ser consultadas pelo Admin do Grupo sem permitir alterações cadastrais.",
       ],
     };
   }

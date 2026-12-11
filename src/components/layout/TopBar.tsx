@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Bell, Search, LogOut, CheckCheck, HelpCircle, X, CheckCircle2, Lightbulb } from "lucide-react";
+import { Bell, Search, LogOut, CheckCheck, HelpCircle, X, CheckCircle2, Lightbulb, Building2, Eye } from "lucide-react";
 import { listNotifications, markNotificationsRead, type NotificationItem } from "@/app/app/notifications-actions";
+import { switchActiveCompanyAction } from "@/app/app/company/multi-company-actions";
+import { accessLevelLabel, type AccessibleCompany } from "@/lib/company/rules";
 import { getPageHelp } from "@/lib/help/page-help";
 
 function ago(iso: string) {
@@ -25,11 +27,18 @@ export function TopBar({
   userEmail,
   unreadCount,
   signOutAction,
+  activeWorkspaceId,
+  accessibleCompanies = [],
+  isReadOnlyGroupViewer = false,
 }: {
   userEmail: string;
   unreadCount: number;
   signOutAction: () => Promise<void>;
+  activeWorkspaceId?: string;
+  accessibleCompanies?: AccessibleCompany[];
+  isReadOnlyGroupViewer?: boolean;
 }) {
+  const router = useRouter();
   const pathname = usePathname() ?? "/app";
   const searchParams = useSearchParams();
   const [open, setOpen] = useState(false);
@@ -37,8 +46,17 @@ export function TopBar({
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [unread, setUnread] = useState(unreadCount);
   const [pending, start] = useTransition();
+  const [switchingCompany, startSwitch] = useTransition();
   const ref = useRef<HTMLDivElement>(null);
   const pageHelp = getPageHelp(pathname, searchParams?.toString());
+
+  function onCompanyChange(nextId: string) {
+    if (!nextId || nextId === activeWorkspaceId) return;
+    startSwitch(async () => {
+      const res = await switchActiveCompanyAction(nextId);
+      if (res.ok) router.refresh();
+    });
+  }
 
   useEffect(() => setUnread(unreadCount), [unreadCount]);
 
@@ -82,7 +100,46 @@ export function TopBar({
         </label>
       </form>
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1.5">
+        {accessibleCompanies.length > 1 ? (
+          <label className="hidden sm:flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs text-zinc-700">
+            <Building2 className="h-3.5 w-3.5 text-brand-600 shrink-0" />
+            <span className="sr-only">Selecionar empresa</span>
+            <select
+              value={activeWorkspaceId ?? accessibleCompanies[0]?.workspaceId ?? ""}
+              disabled={switchingCompany}
+              onChange={(e) => onCompanyChange(e.target.value)}
+              aria-label="Filtrar aplicação por empresa"
+              className="max-w-44 bg-transparent font-medium text-zinc-800 outline-none cursor-pointer disabled:opacity-60"
+            >
+              {accessibleCompanies.map((c) => (
+                <option key={c.workspaceId} value={c.workspaceId}>
+                  {(c.tradeName || c.name)} ({accessLevelLabel(c.accessLevel)})
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : accessibleCompanies.length === 1 ? (
+          <Link
+            href="/app/company"
+            className="hidden lg:flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:border-brand-300"
+            title="Gerenciar empresa, grupo e perfil"
+          >
+            <Building2 className="h-3.5 w-3.5 text-brand-600" />
+            <span className="max-w-36 truncate">{accessibleCompanies[0].tradeName || accessibleCompanies[0].name}</span>
+          </Link>
+        ) : null}
+
+        {isReadOnlyGroupViewer && (
+          <span
+            className="hidden md:inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800"
+            title="Visualização pelo Grupo em modo somente leitura"
+          >
+            <Eye className="h-3 w-3" />
+            Somente leitura
+          </span>
+        )}
+
         <button
           type="button"
           onClick={() => setHelpOpen(true)}
