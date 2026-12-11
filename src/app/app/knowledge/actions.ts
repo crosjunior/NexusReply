@@ -6,6 +6,7 @@ import { admin } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
 import { parseAndChunkContent } from "@/lib/knowledge/parser";
 import { crawlWebsiteRecursive } from "@/lib/knowledge/web-crawler";
+import { knowledgeArchiveCutoff, knowledgeLimitMessage, KNOWLEDGE_RESTORE_DAYS } from "@/lib/knowledge/limits";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
 import {
   assertKnowledgeBaseCapacity,
@@ -122,88 +123,108 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
   revalidatePath("/app/knowledge");
 }
 
-export async function addBatchDocumentsAction(data: {
+/** Importa uma fonte por chamada, para que um arquivo com falha não derrube os demais. */
+export async function importKnowledgeItemAction(data: {
   baseId: string;
-  items: Array<{
+  item: {
     title: string;
     sourceType: DocumentSourceType;
     content?: string;
     url?: string;
     fileSize?: number;
-  }>;
-}): Promise<{ ok: boolean; count: number; error?: string }> {
+  };
+}): Promise<{ ok: boolean; count: number; error?: string; limitReached?: boolean }> {
   const { workspaceId } = await requireSession();
   const db = admin();
-  const cap = await assertKnowledgeBaseCapacity(workspaceId, data.baseId, 1);
-  if (!cap.ok) {
-    return { ok: false, count: 0, error: cap.error };
-  }
-  let successCount = 0;
+  const { baseId, item } = data;
 
-  for (const item of data.items) {
-    try {
-      let textToParse = (item.content ?? "").trim();
+  const cap = await assertKnowledgeBaseCapacity(workspaceId, baseId, 1);
+  if (!cap.ok) return { ok: false, count: 0, error: cap.error, limitReached: true };
 
-      // Se for URL, faz varredura recursiva rápida no site e subpáginas (lojas, cinema, eventos, horários)
-      if (item.sourceType === "url" && item.url) {
-        const crawledPages = await crawlWebsiteRecursive(item.url, { maxPages: 20, concurrency: 6 });
-        if (crawledPages.length > 0) {
-          for (const page of crawledPages) {
-            const outcome = await upsertCrawledPage(db, workspaceId, data.baseId, page);
-            if (outcome !== "skipped" || page.text.length > 0) {
-              successCount++;
-            }
-          }
-          continue;
+  try {
+    let textToParse = (item.content ?? "").trim();
+
+    // Se for URL, faz varredura recursiva rápida no site e subpáginas (lojas, cinema, eventos, horários)
+    if (item.sourceType === "url" && item.url) {
+      const crawledPages = await crawlWebsiteRecursive(item.url, { maxPages: 20, concurrency: 6 });
+      if (crawledPages.length > 0) {
+        let count = 0;
+        let limitReached = false;
+        for (const page of crawledPages) {
+          const outcome = await upsertCrawledPage(db, workspaceId, baseId, page);
+          if (outcome === "limit") limitReached = true;
+          else count++;
         }
-
-        if (!textToParse) {
-          textToParse = `Link: ${item.url}\n(Conteúdo não pôde ser raspado automaticamente mas o link foi indexado como referência)`;
-        }
+        revalidatePath(`/app/knowledge/${baseId}`);
+        revalidatePath("/app/knowledge");
+        return {
+          ok: count > 0,
+          count,
+          limitReached,
+          error: limitReached
+            ? `O limite de ${cap.max} fontes foi atingido: ${count} de ${crawledPages.length} páginas do site foram importadas.`
+            : undefined,
+        };
       }
 
-      if (!textToParse) continue;
-
-      const parsed = parseAndChunkContent(
-        item.title,
-        item.sourceType,
-        textToParse,
-        item.url ? { url: item.url } : {}
-      );
-
-      const { data: doc, error: docErr } = await db
-        .from("knowledge_documents")
-        .insert({
-          workspace_id: workspaceId,
-          knowledge_base_id: data.baseId,
-          title: item.title,
-          source_type: item.sourceType,
-          file_url: item.url ?? null,
-          file_size: item.fileSize || textToParse.length,
-          content_json: parsed.contentJson,
-          chunks_count: parsed.chunks.length,
-          status: "ready",
-        })
-        .select("id")
-        .single();
-
-      if (doc && parsed.chunks.length > 0) {
-        await insertKnowledgeChunksOptimized({
-          workspaceId,
-          baseId: data.baseId,
-          documentId: doc.id,
-          chunks: parsed.chunks,
-        });
-        successCount++;
+      if (!textToParse) {
+        textToParse = `Link: ${item.url}\n(Conteúdo não pôde ser raspado automaticamente mas o link foi indexado como referência)`;
       }
-    } catch (err) {
-      console.error("Erro ao indexar item:", item.title, err);
     }
+
+    if (!textToParse) return { ok: false, count: 0, error: "O arquivo está vazio." };
+
+    const parsed = parseAndChunkContent(
+      item.title,
+      item.sourceType,
+      textToParse,
+      item.url ? { url: item.url } : {},
+    );
+
+    const { data: doc, error: docErr } = await db
+      .from("knowledge_documents")
+      .insert({
+        workspace_id: workspaceId,
+        knowledge_base_id: baseId,
+        title: item.title,
+        source_type: item.sourceType,
+        file_url: item.url ?? null,
+        file_size: item.fileSize || textToParse.length,
+        content_json: parsed.contentJson,
+        chunks_count: parsed.chunks.length,
+        status: "ready",
+      })
+      .select("id")
+      .single();
+
+    if (docErr || !doc) {
+      // P0001: trava de limite do banco (trg_knowledge_documents_limit)
+      if (docErr?.code === "P0001") {
+        return { ok: false, count: 0, error: knowledgeLimitMessage(cap.max, cap.max), limitReached: true };
+      }
+      throw new Error(docErr?.message);
+    }
+
+    try {
+      await insertKnowledgeChunksOptimized({
+        workspaceId,
+        baseId,
+        documentId: doc.id,
+        chunks: parsed.chunks,
+      });
+    } catch (err) {
+      // Não deixa uma fonte incompleta ocupando uma vaga da base
+      await db.from("knowledge_documents").delete().eq("id", doc.id).eq("workspace_id", workspaceId);
+      throw err;
+    }
+  } catch (err) {
+    console.error("Erro ao indexar item:", item.title, err);
+    return { ok: false, count: 0, error: "Não foi possível processar esta fonte. Tente novamente." };
   }
 
-  revalidatePath(`/app/knowledge/${data.baseId}`);
+  revalidatePath(`/app/knowledge/${baseId}`);
   revalidatePath("/app/knowledge");
-  return { ok: true, count: successCount };
+  return { ok: true, count: 1 };
 }
 
 type CrawledPageInput = Awaited<ReturnType<typeof crawlWebsiteRecursive>>[number];
@@ -214,7 +235,7 @@ async function upsertCrawledPage(
   baseId: string,
   page: CrawledPageInput,
   existingLookup?: Map<string, { id: string; contentHash?: string }>,
-): Promise<"updated" | "created" | "skipped"> {
+): Promise<"updated" | "created" | "skipped" | "limit"> {
   const parsed = parseAndChunkContent(page.title, "url", page.text, {
     url: page.url,
     rootUrl: page.rootUrl,
@@ -281,10 +302,10 @@ async function upsertCrawledPage(
 
   const capCheck = await assertKnowledgeBaseCapacity(workspaceId, baseId, 1);
   if (!capCheck.ok) {
-    return "skipped";
+    return "limit";
   }
 
-  const { data: doc } = await db
+  const { data: doc, error: docErr } = await db
     .from("knowledge_documents")
     .insert({
       workspace_id: workspaceId,
@@ -299,6 +320,9 @@ async function upsertCrawledPage(
     })
     .select("id")
     .single();
+
+  if (docErr?.code === "P0001") return "limit";
+  if (docErr) throw new Error(docErr.message);
 
   if (doc && parsed.chunks.length > 0) {
     await db.from("knowledge_chunks").insert(
@@ -393,18 +417,63 @@ export async function refreshOnlineKnowledgeSourcesAction(
   }
 }
 
-export async function deleteKnowledgeBase(id: string) {
+/** Bases nunca são excluídas pelo usuário: ficam arquivadas e o worker as remove após o prazo. */
+export async function archiveKnowledgeBase(id: string): Promise<{ ok: false; error: string }> {
   const { workspaceId } = await requireSession();
-  const db = admin();
-  await db.from("knowledge_bases").delete().eq("id", id).eq("workspace_id", workspaceId);
+  const { error } = await admin()
+    .from("knowledge_bases")
+    .update({ archived_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("workspace_id", workspaceId)
+    .is("archived_at", null);
+
+  if (error) {
+    console.error("Erro ao arquivar base:", error.message);
+    return { ok: false, error: "Não foi possível arquivar a base. Tente novamente." };
+  }
   revalidatePath("/app/knowledge");
+  redirect("/app/knowledge?aba=arquivadas");
 }
 
-export async function deleteKnowledgeDocument(docId: string, baseId: string) {
+export async function restoreKnowledgeBase(id: string): Promise<{ ok: boolean; error?: string }> {
   const { workspaceId } = await requireSession();
-  const db = admin();
-  await db.from("knowledge_documents").delete().eq("id", docId).eq("workspace_id", workspaceId);
+  const { data, error } = await admin()
+    .from("knowledge_bases")
+    .update({ archived_at: null })
+    .eq("id", id)
+    .eq("workspace_id", workspaceId)
+    .gte("archived_at", knowledgeArchiveCutoff())
+    .select("id");
+
+  if (error) {
+    console.error("Erro ao restaurar base:", error.message);
+    return { ok: false, error: "Não foi possível restaurar a base. Tente novamente." };
+  }
+  if (!data?.length) {
+    return { ok: false, error: `O prazo de ${KNOWLEDGE_RESTORE_DAYS} dias para restaurar esta base terminou.` };
+  }
+  revalidatePath("/app/knowledge");
+  return { ok: true };
+}
+
+export async function deleteKnowledgeDocument(
+  docId: string,
+  baseId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const { workspaceId } = await requireSession();
+  const { error } = await admin()
+    .from("knowledge_documents")
+    .delete()
+    .eq("id", docId)
+    .eq("workspace_id", workspaceId);
+
+  if (error) {
+    console.error("Erro ao excluir fonte:", error.message);
+    return { ok: false, error: "Não foi possível excluir a fonte. Tente novamente." };
+  }
   revalidatePath(`/app/knowledge/${baseId}`);
+  revalidatePath("/app/knowledge");
+  return { ok: true };
 }
 
 export async function getKnowledgeDocumentContent(docId: string): Promise<{
@@ -491,20 +560,25 @@ export async function updateKnowledgeDocument(input: {
 
   await db.from("knowledge_chunks").delete().eq("document_id", input.docId).eq("workspace_id", workspaceId);
 
-  if (parsed.chunks.length > 0) {
-    await insertKnowledgeChunksOptimized({
-      workspaceId,
-      baseId: input.baseId,
-      documentId: input.docId,
-      chunks: parsed.chunks.map((c) => ({
-        content: c.content,
-        metadata: {
-          ...c.metadata,
-          ...(existing.file_url ? { image_url: existing.file_url } : {}),
-        },
-      })),
-      existingHashEmbeddings: existingHashMap,
-    });
+  try {
+    if (parsed.chunks.length > 0) {
+      await insertKnowledgeChunksOptimized({
+        workspaceId,
+        baseId: input.baseId,
+        documentId: input.docId,
+        chunks: parsed.chunks.map((c) => ({
+          content: c.content,
+          metadata: {
+            ...c.metadata,
+            ...(existing.file_url ? { image_url: existing.file_url } : {}),
+          },
+        })),
+        existingHashEmbeddings: existingHashMap,
+      });
+    }
+  } catch (err) {
+    console.error("Erro ao reindexar documento:", input.docId, err);
+    return { ok: false, error: "Não foi possível reindexar o conteúdo. Salve novamente." };
   }
 
   revalidatePath(`/app/knowledge/${input.baseId}`);

@@ -75,6 +75,7 @@ export default async function CmsUnitDetailPage({
       .from("knowledge_bases")
       .select("id, name, category, escopo, empreendimento_id, max_documentos, knowledge_documents(count)")
       .eq("workspace_id", ctx.workspaceId)
+      .is("archived_at", null)
       .order("name", { ascending: true }),
     db
       .from("ai_agents")

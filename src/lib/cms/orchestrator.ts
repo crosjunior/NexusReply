@@ -2,7 +2,7 @@ import { admin } from "../supabase/admin";
 import { callLlmWithUsage, type ChatTurn } from "../ai/client";
 import { resolveActiveAiProvider } from "../ai/global-config";
 import type { AgentRow } from "../ai/agent-service";
-import { searchKnowledge } from "../knowledge/search";
+import { activeKnowledgeBaseIds, searchKnowledge } from "../knowledge/search";
 import { getCachedEmpreendimentoBundle, getCachedWorkspaceUnits } from "./cache";
 import { findSpecialHourForDate, getSaoPauloDateParts, resolveAskedDate } from "./dates";
 import { generateEmbedding768 } from "./embeddings";
@@ -446,12 +446,14 @@ export async function runCmsUnifiedAttendance(opts: {
       contextSections.push(`[CONTEÚDO INSTITUCIONAL DO CMS (${unit.nome})]\n${visibleBlocks.join("\n\n")}`);
     }
 
-    const isolatedIds = filterIsolatedKnowledgeBases(
+    const candidateIds = filterIsolatedKnowledgeBases(
       bundle.knowledgeBases,
       activeAgent?.knowledge_base_ids ?? [],
       activeUnit.id,
       unit.base_conhecimento_padrao_id,
     );
+    const isolatedIds =
+      candidateIds.length > 0 ? await activeKnowledgeBaseIds(opts.workspaceId, candidateIds) : [];
 
     if (isolatedIds.length > 0) {
       basesConsultadas.push(...isolatedIds);

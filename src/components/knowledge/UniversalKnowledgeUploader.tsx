@@ -15,7 +15,9 @@ import {
   FileCode,
   File,
 } from "lucide-react";
-import { addBatchDocumentsAction } from "@/app/app/knowledge/actions";
+import { importKnowledgeItemAction } from "@/app/app/knowledge/actions";
+import { detectDocumentSourceType } from "@/lib/knowledge/parser";
+import { knowledgeLimitMessage, MAX_KNOWLEDGE_FILE_BYTES } from "@/lib/knowledge/limits";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
 
 interface FileEntry {
@@ -25,7 +27,15 @@ interface FileEntry {
   textPreview: string;
 }
 
-export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
+export function UniversalKnowledgeUploader({
+  baseId,
+  currentSources,
+  maxSources,
+}: {
+  baseId: string;
+  currentSources: number;
+  maxSources: number;
+}) {
   const router = useRouter();
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [linksText, setLinksText] = useState("");
@@ -35,25 +45,21 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Detecta automaticamente o tipo da fonte pelo nome do arquivo
-  function detectSourceType(fileName: string): DocumentSourceType {
-    const ext = fileName.split(".").pop()?.toLowerCase();
-    if (ext === "pdf") return "pdf";
-    if (ext === "docx" || ext === "doc") return "docx";
-    if (ext === "xlsx" || ext === "xls" || ext === "csv") return "xlsx";
-    if (ext === "md" || ext === "txt" || ext === "json") return "txt";
-    return "txt";
-  }
-
   // Manipula seleção de múltiplos arquivos
   function handleFilesSelected(selectedFiles: FileList | null) {
     if (!selectedFiles || selectedFiles.length === 0) return;
 
-    const newEntries: FileEntry[] = [];
-    const fileList = Array.from(selectedFiles);
+    const allFiles = Array.from(selectedFiles);
+    const fileList = allFiles.filter((f) => f.size <= MAX_KNOWLEDGE_FILE_BYTES);
+    const tooBig = allFiles.filter((f) => f.size > MAX_KNOWLEDGE_FILE_BYTES);
+    setErrorMessage(
+      tooBig.length > 0
+        ? `Arquivo(s) acima de ${MAX_KNOWLEDGE_FILE_BYTES / 1024 / 1024} MB não foram adicionados: ${tooBig.map((f) => f.name).join(", ")}.`
+        : null,
+    );
 
     fileList.forEach((file) => {
-      const sourceType = detectSourceType(file.name);
+      const sourceType = detectDocumentSourceType(file.name);
       const reader = new FileReader();
 
       reader.onload = (e) => {
@@ -103,6 +109,7 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
         content?: string;
         url?: string;
         fileSize?: number;
+        clear: () => void;
       }> = [];
 
       // 1. Adiciona arquivos selecionados
@@ -112,6 +119,7 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
           sourceType: f.sourceType,
           content: f.textPreview,
           fileSize: f.file.size,
+          clear: () => setFiles((prev) => prev.filter((x) => x !== f)),
         });
       }
 
@@ -130,6 +138,13 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
           title: domain ? `Site: ${domain}` : link,
           sourceType: "url",
           url: link,
+          clear: () =>
+            setLinksText((prev) =>
+              prev
+                .split(/[\n,]+/)
+                .filter((l) => l.trim() !== link)
+                .join("\n"),
+            ),
         });
       }
 
@@ -139,33 +154,48 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
           title: manualTitle.trim() || "Notas e FAQs Manuais",
           sourceType: "txt",
           content: manualText.trim(),
+          clear: () => {
+            setManualText("");
+            setManualTitle("");
+          },
         });
       }
 
       if (itemsToIngest.length === 0) {
+        setStatusMessage(null);
         setErrorMessage("Selecione ao menos um arquivo ou informe um link.");
         setIsProcessing(false);
         return;
       }
 
-      setStatusMessage(`Indexando ${itemsToIngest.length} item(ns) na base...`);
-      const res = await addBatchDocumentsAction({
-        baseId,
-        items: itemsToIngest,
-      });
-
-      if (res.ok) {
-        setStatusMessage(`Sucesso! ${res.count} documento(s) indexado(s) com busca rápida.`);
-        setFiles([]);
-        setLinksText("");
-        setManualText("");
-        setManualTitle("");
-        router.refresh();
-      } else {
-        setErrorMessage(res.error || "Erro ao processar documentos.");
+      // Um item por requisição: evita estourar o limite de envio e isola falhas
+      let count = 0;
+      const failures: string[] = [];
+      for (const [index, { clear, ...item }] of itemsToIngest.entries()) {
+        setStatusMessage(`Indexando ${index + 1} de ${itemsToIngest.length}: ${item.title}`);
+        const res = await importKnowledgeItemAction({ baseId, item }).catch(() => ({
+          ok: false,
+          count: 0,
+          error: "Falha de comunicação com o servidor. Tente novamente.",
+          limitReached: false,
+        }));
+        count += res.count;
+        if (res.ok) clear(); // o que falhou continua na lista para nova tentativa
+        if (res.error) failures.push(`${item.title}: ${res.error}`);
+        if (res.limitReached) {
+          const notTried = itemsToIngest.length - index - 1;
+          if (notTried > 0) failures.push(`${notTried} item(ns) restante(s) não foram importados.`);
+          break;
+        }
       }
+
+      setStatusMessage(count > 0 ? `${count} fonte(s) de conhecimento indexada(s).` : null);
+      setErrorMessage(failures.length > 0 ? failures.join("\n") : null);
+      router.refresh();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Erro desconhecido ao processar.");
+      console.error("Erro ao importar fontes:", err);
+      setStatusMessage(null);
+      setErrorMessage("Não foi possível importar as fontes. Tente novamente.");
     } finally {
       setIsProcessing(false);
     }
@@ -179,6 +209,10 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
       .filter((l) => l.startsWith("http")).length +
     (manualText.trim() ? 1 : 0);
 
+  const remaining = Math.max(0, maxSources - currentSources);
+  const limitReached = remaining === 0;
+  const exceedsLimit = !limitReached && totalItemsCount > remaining;
+
   return (
     <div className="card p-6 space-y-6 bg-white shadow-sm border border-zinc-200">
       <div>
@@ -191,6 +225,14 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
         </p>
       </div>
 
+      {(limitReached || exceedsLimit) && !isProcessing && (
+        <div role="alert" className="rounded-xl bg-amber-50 p-3.5 text-xs text-amber-900 border border-amber-200">
+          {limitReached
+            ? knowledgeLimitMessage(currentSources, maxSources)
+            : `Você selecionou ${totalItemsCount} fontes, mas esta base só comporta mais ${remaining} (limite de ${maxSources}). Remova ${totalItemsCount - remaining} para continuar.`}
+        </div>
+      )}
+
       {statusMessage && (
         <div className="rounded-xl bg-emerald-50 p-3.5 text-xs text-emerald-800 flex items-center gap-2 border border-emerald-200">
           <CheckCircle className="h-4 w-4 text-emerald-600 shrink-0" />
@@ -201,7 +243,7 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
       {errorMessage && (
         <div className="rounded-xl bg-red-50 p-3.5 text-xs text-red-700 flex items-center gap-2 border border-red-200">
           <X className="h-4 w-4 text-red-600 shrink-0" />
-          <span>{errorMessage}</span>
+          <span className="whitespace-pre-line">{errorMessage}</span>
         </div>
       )}
 
@@ -213,7 +255,7 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
             1. Enviar Arquivos (Um ou Vários ao mesmo tempo)
           </label>
 
-          <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-zinc-300 hover:border-brand-500 rounded-2xl bg-zinc-50/60 hover:bg-brand-50/20 cursor-pointer transition-all group text-center">
+          <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-zinc-300 hover:border-brand-500 rounded-2xl bg-zinc-50/60 hover:bg-brand-50/20 cursor-pointer transition-all group text-center has-disabled:cursor-not-allowed has-disabled:opacity-50">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white shadow-sm border border-zinc-200 group-hover:scale-110 transition-transform">
               <Upload className="h-6 w-6 text-brand-600" />
             </div>
@@ -227,7 +269,11 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
               type="file"
               multiple
               accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,.json"
-              onChange={(e) => handleFilesSelected(e.target.files)}
+              disabled={limitReached}
+              onChange={(e) => {
+                handleFilesSelected(e.target.files);
+                e.target.value = ""; // permite escolher o mesmo arquivo de novo
+              }}
               className="hidden"
             />
           </label>
@@ -310,11 +356,15 @@ export function UniversalKnowledgeUploader({ baseId }: { baseId: string }) {
       {/* Barra de Ação */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-zinc-200">
         <div className="text-xs text-zinc-500">
-          Total selecionado: <strong>{totalItemsCount}</strong> fonte(s) de conhecimento.
+          Total selecionado: <strong>{totalItemsCount}</strong> fonte(s). Esta base usa{" "}
+          <strong>
+            {currentSources} de {maxSources}
+          </strong>{" "}
+          fontes de conhecimento.
         </div>
         <button
           type="button"
-          disabled={isProcessing || totalItemsCount === 0}
+          disabled={isProcessing || totalItemsCount === 0 || limitReached || exceedsLimit}
           onClick={handleProcessAll}
           className="btn-primary text-xs py-2 px-5 flex items-center justify-center gap-2 shadow-sm"
         >

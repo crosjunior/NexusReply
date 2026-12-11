@@ -38,7 +38,7 @@ export default async function WizardPage() {
     db.from("sla_policies").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId),
     db.from("ig_accounts").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId).eq("status", "connected"),
     db.from("whatsapp_accounts").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId).eq("status", "connected"),
-    db.from("knowledge_bases").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId),
+    db.from("knowledge_bases").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId).is("archived_at", null),
     db.from("ai_agents").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId),
     db.from("data_imports").select("id", { count: "exact", head: true }).eq("workspace_id", ctx.workspaceId),
   ]);

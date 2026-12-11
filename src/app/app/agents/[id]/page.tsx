@@ -23,7 +23,8 @@ export default async function EditAgentPage({
     db
       .from("knowledge_bases")
       .select("id, name, category, description, knowledge_documents(count)")
-      .eq("workspace_id", workspaceId),
+      .eq("workspace_id", workspaceId)
+      .is("archived_at", null),
     db
       .from("calendar_connections")
       .select("id, provider, account_email")

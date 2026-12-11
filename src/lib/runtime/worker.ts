@@ -1,5 +1,6 @@
 import "server-only";
 import { admin } from "../supabase/admin";
+import { knowledgeArchiveCutoff } from "../knowledge/limits";
 import { encrypt, decrypt } from "../crypto";
 import { refreshToken } from "../instagram/api";
 import { claimJobs, completeJob, failJob, type JobRow } from "./jobs";
@@ -107,6 +108,29 @@ export async function refreshExpiringTokens() {
   }
 }
 
+let lastKnowledgePurgeAt = 0;
+
+/** Exclui em definitivo as bases arquivadas há mais de 30 dias (no máximo uma vez por hora). */
+async function purgeArchivedKnowledgeBases() {
+  if (Date.now() - lastKnowledgePurgeAt < 3_600_000) return;
+  lastKnowledgePurgeAt = Date.now();
+  const db = admin();
+  const { data, error } = await db
+    .from("knowledge_bases")
+    .delete()
+    .lt("archived_at", knowledgeArchiveCutoff())
+    .select("id, workspace_id");
+  if (error) throw new Error(error.message);
+
+  for (const base of data ?? []) {
+    console.log(`[knowledge] base arquivada excluída permanentemente: ${base.id}`);
+    const folder = `${base.workspace_id}/${base.id}`;
+    const bucket = db.storage.from("knowledge-media");
+    const { data: files } = await bucket.list(folder, { limit: 1000 });
+    if (files?.length) await bucket.remove(files.map((f) => `${folder}/${f.name}`));
+  }
+}
+
 /** Uma "batida": processa jobs e reprocessa webhooks presos. Seguro para rodar em paralelo. */
 export async function tick(budgetMs = 45_000) {
   const started = Date.now();
@@ -150,6 +174,12 @@ export async function tick(budgetMs = 45_000) {
     await checkAllSlas();
   } catch (err) {
     console.error("[tick] monitor de SLA falhou", err);
+  }
+
+  try {
+    await purgeArchivedKnowledgeBases();
+  } catch (err) {
+    console.error("[tick] limpeza de bases arquivadas falhou", err);
   }
 
   return { processed, ms: Date.now() - started };

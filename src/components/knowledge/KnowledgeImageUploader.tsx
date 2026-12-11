@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ImagePlus, Loader2, CheckCircle } from "lucide-react";
 import { uploadKnowledgeImageAction } from "@/app/app/knowledge/actions";
 
-export function KnowledgeImageUploader({ baseId }: { baseId: string }) {
+export function KnowledgeImageUploader({ baseId, limitReached }: { baseId: string; limitReached: boolean }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [loading, setLoading] = useState(false);
@@ -18,7 +18,10 @@ export function KnowledgeImageUploader({ baseId }: { baseId: string }) {
     const fd = new FormData(e.currentTarget);
     fd.set("baseId", baseId);
 
-    const res = await uploadKnowledgeImageAction(fd);
+    const res = await uploadKnowledgeImageAction(fd).catch(() => ({
+      ok: false,
+      error: "Não foi possível enviar a foto. Tente novamente.",
+    }));
     setLoading(false);
 
     if (res.ok) {
@@ -97,7 +100,8 @@ export function KnowledgeImageUploader({ baseId }: { baseId: string }) {
       <div className="flex justify-end">
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || limitReached}
+          title={limitReached ? "Limite de fontes desta base atingido" : undefined}
           className="btn-primary text-xs flex items-center gap-1.5 disabled:opacity-50"
         >
           {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}

@@ -1,23 +1,35 @@
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
-import { BookOpen, FolderPlus, FileText, ArrowRight, Layers, Sparkles } from "lucide-react";
+import { Archive, BookOpen, FolderPlus, FileText, ArrowRight, Layers, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { createKnowledgeBase } from "./actions";
+import { RestoreKnowledgeBaseButton } from "@/components/knowledge/KnowledgeArchiveButtons";
+import { daysLeftToRestore, knowledgeArchiveCutoff, KNOWLEDGE_RESTORE_DAYS } from "@/lib/knowledge/limits";
 
-export default async function KnowledgeBasesPage() {
+export default async function KnowledgeBasesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ aba?: string }>;
+}) {
+  const showArchived = (await searchParams).aba === "arquivadas";
   const { workspaceId } = await requireSession();
   const db = admin();
 
   const { data: bases } = await db
     .from("knowledge_bases")
-    .select("id, name, category, description, objective, created_at, knowledge_documents(count)")
+    .select("id, name, category, description, objective, created_at, archived_at, knowledge_documents(count)")
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: false });
 
-  const items = (bases ?? []).map((b) => ({
+  const allItems = (bases ?? []).map((b) => ({
     ...b,
+    archivedAt: b.archived_at as string | null,
     docsCount: (b.knowledge_documents as unknown as Array<{ count: number }>)?.[0]?.count ?? 0,
   }));
+  const items = allItems.filter((b) => !b.archivedAt);
+  // Bases com prazo vencido aguardam apenas a limpeza do worker
+  const cutoffMs = new Date(knowledgeArchiveCutoff()).getTime();
+  const archivedItems = allItems.filter((b) => b.archivedAt && new Date(b.archivedAt).getTime() >= cutoffMs);
 
   // Agrupa por categoria
   const categoriesMap = new Map<string, typeof items>();
@@ -41,7 +53,65 @@ export default async function KnowledgeBasesPage() {
         </div>
       </div>
 
+      <nav className="flex gap-1 border-b border-zinc-200" aria-label="Bases de conhecimento">
+        {[
+          { label: `Ativas (${items.length})`, href: "/app/knowledge", active: !showArchived },
+          { label: `Arquivadas (${archivedItems.length})`, href: "/app/knowledge?aba=arquivadas", active: showArchived },
+        ].map((tab) => (
+          <Link
+            key={tab.href}
+            href={tab.href}
+            aria-current={tab.active ? "page" : undefined}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+              tab.active ? "border-brand-600 text-brand-700" : "border-transparent text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            {tab.label}
+          </Link>
+        ))}
+      </nav>
+
+      {showArchived && archivedItems.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-zinc-200 bg-white p-12 text-center">
+          <Archive className="mx-auto h-12 w-12 text-zinc-300" />
+          <h3 className="mt-4 text-base font-medium text-zinc-900">Nenhuma base arquivada</h3>
+          <p className="mt-1 text-sm text-zinc-500">
+            As bases que você arquivar ficam aqui por {KNOWLEDGE_RESTORE_DAYS} dias.
+          </p>
+        </div>
+      )}
+
+      {showArchived && archivedItems.length > 0 && (
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-500">
+            Bases arquivadas podem ser restauradas em até {KNOWLEDGE_RESTORE_DAYS} dias. Depois disso, são excluídas
+            permanentemente.
+          </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {archivedItems.map((b) => {
+              const days = daysLeftToRestore(b.archivedAt!);
+              return (
+                <div key={b.id} className="card p-5 flex flex-col justify-between gap-4">
+                  <div>
+                    <h4 className="text-base font-semibold text-zinc-900">{b.name}</h4>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {b.docsCount} {b.docsCount === 1 ? "fonte" : "fontes"} · arquivada em{" "}
+                      {new Date(b.archivedAt!).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}
+                    </p>
+                    <p className={`mt-2 text-xs font-medium ${days <= 5 ? "text-red-700" : "text-amber-700"}`}>
+                      {days === 1 ? "Resta 1 dia" : `Restam ${days} dias`} para restaurar
+                    </p>
+                  </div>
+                  <RestoreKnowledgeBaseButton baseId={b.id} />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Formulário Rápido de Criação */}
+      {!showArchived && (
       <div className="card p-5 bg-gradient-to-br from-white to-zinc-50/50">
         <h2 className="text-sm font-semibold text-zinc-900 flex items-center gap-1.5 mb-3">
           <FolderPlus className="h-4 w-4 text-brand-600" />
@@ -84,9 +154,10 @@ export default async function KnowledgeBasesPage() {
           </div>
         </form>
       </div>
+      )}
 
       {/* Listagem das Bases */}
-      {items.length === 0 ? (
+      {showArchived ? null : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-200 bg-white p-12 text-center">
           <Layers className="mx-auto h-12 w-12 text-zinc-300" />
           <h3 className="mt-4 text-base font-medium text-zinc-900">Nenhuma base criada ainda</h3>

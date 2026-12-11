@@ -1,6 +1,18 @@
 import { admin } from "../supabase/admin";
 import type { KnowledgeSearchResult } from "./types";
 
+/** Mantém apenas bases não arquivadas (todas as do workspace quando `baseIds` vem vazio). */
+export async function activeKnowledgeBaseIds(workspaceId: string, baseIds?: string[]): Promise<string[]> {
+  let q = admin().from("knowledge_bases").select("id").eq("workspace_id", workspaceId).is("archived_at", null);
+  if (baseIds && baseIds.length > 0) q = q.in("id", baseIds);
+  const { data, error } = await q;
+  if (error) {
+    console.warn("[knowledge] falha ao filtrar bases arquivadas:", error.message);
+    return baseIds ?? [];
+  }
+  return (data ?? []).map((b) => b.id as string);
+}
+
 /**
  * Busca híbrida nas bases de conhecimento com priorização por recência dos documentos
  * e suporte a busca por título e imagens anexadas.
@@ -8,11 +20,14 @@ import type { KnowledgeSearchResult } from "./types";
 export async function searchKnowledge(
   workspaceId: string,
   query: string,
-  baseIds?: string[],
+  requestedBaseIds?: string[],
   limit = 6,
 ): Promise<KnowledgeSearchResult[]> {
   const clean = query.trim();
   if (!clean) return [];
+
+  const baseIds = await activeKnowledgeBaseIds(workspaceId, requestedBaseIds);
+  if (baseIds.length === 0) return [];
 
   const db = admin();
   const collected = new Map<string, KnowledgeSearchResult>();
@@ -22,7 +37,7 @@ export async function searchKnowledge(
     const { data, error } = await db.rpc("search_knowledge", {
       p_workspace_id: workspaceId,
       p_query: clean,
-      p_base_ids: baseIds && baseIds.length > 0 ? baseIds : null,
+      p_base_ids: baseIds,
       p_limit: Math.max(limit * 2, 10),
     });
 
@@ -55,7 +70,7 @@ export async function searchKnowledge(
     } else {
       q = q.ilike("content", `%${clean}%`);
     }
-    if (baseIds && baseIds.length > 0) q = q.in("knowledge_base_id", baseIds);
+    q = q.in("knowledge_base_id", baseIds);
 
     const { data: fallback } = await q;
     for (const row of fallback ?? []) {
@@ -82,7 +97,7 @@ export async function searchKnowledge(
       .eq("status", "ready")
       .order("updated_at", { ascending: false })
       .limit(asksPhoto ? 8 : 3);
-    if (baseIds && baseIds.length > 0) recentDocsQ = recentDocsQ.in("knowledge_base_id", baseIds);
+    recentDocsQ = recentDocsQ.in("knowledge_base_id", baseIds);
     if (asksPhoto) recentDocsQ = recentDocsQ.eq("source_type", "image");
 
     const { data: recentDocs } = await recentDocsQ;
@@ -156,22 +171,23 @@ export async function searchKnowledge(
 /** Busca todas as imagens disponíveis nas bases de conhecimento do agente. */
 export async function listKnowledgeImages(
   workspaceId: string,
-  baseIds?: string[],
+  requestedBaseIds?: string[],
   limit = 6,
 ): Promise<Array<{ id: string; title: string; url: string; description: string }>> {
-  let q = admin()
+  const baseIds = await activeKnowledgeBaseIds(workspaceId, requestedBaseIds);
+  if (baseIds.length === 0) return [];
+
+  const { data } = await admin()
     .from("knowledge_documents")
     .select("id, title, file_url, content_json")
     .eq("workspace_id", workspaceId)
     .eq("source_type", "image")
     .eq("status", "ready")
+    .in("knowledge_base_id", baseIds)
     .not("file_url", "is", null)
     .order("updated_at", { ascending: false })
     .limit(limit);
 
-  if (baseIds && baseIds.length > 0) q = q.in("knowledge_base_id", baseIds);
-
-  const { data } = await q;
   return (data ?? []).map((d) => {
     const cj = (d.content_json ?? {}) as { fullText?: string; sections?: Array<{ content?: string }> };
     const desc = cj.fullText || cj.sections?.[0]?.content || d.title;

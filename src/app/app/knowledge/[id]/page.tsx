@@ -1,13 +1,13 @@
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
-  Trash2,
   Database,
 } from "lucide-react";
-import { deleteKnowledgeBase } from "../actions";
+import { ArchiveKnowledgeBaseButton } from "@/components/knowledge/KnowledgeArchiveButtons";
+import { MAX_DOCS_PER_KNOWLEDGE_BASE } from "@/lib/cms/embeddings";
 import { UniversalKnowledgeUploader } from "@/components/knowledge/UniversalKnowledgeUploader";
 import { KnowledgeImageUploader } from "@/components/knowledge/KnowledgeImageUploader";
 import { KnowledgeDocumentList } from "@/components/knowledge/KnowledgeDocumentList";
@@ -24,12 +24,13 @@ export default async function KnowledgeBaseDetailPage({
 
   const { data: base } = await db
     .from("knowledge_bases")
-    .select("id, name, category, description, objective, created_at")
+    .select("id, name, category, description, objective, created_at, archived_at, max_documentos")
     .eq("id", id)
     .eq("workspace_id", workspaceId)
     .single();
 
   if (!base) notFound();
+  if (base.archived_at) redirect("/app/knowledge?aba=arquivadas");
 
   // Query ultrarrápida: não seleciona o campo pesado content_json na listagem
   const { data: docs } = await db
@@ -40,6 +41,7 @@ export default async function KnowledgeBaseDetailPage({
     .order("updated_at", { ascending: false });
 
   const documents = docs ?? [];
+  const maxSources = Math.min(Number(base.max_documentos ?? MAX_DOCS_PER_KNOWLEDGE_BASE), MAX_DOCS_PER_KNOWLEDGE_BASE);
   const hasOnlineSources = documents.some((d) => d.source_type === "url" && Boolean(d.file_url));
 
   return (
@@ -65,19 +67,15 @@ export default async function KnowledgeBaseDetailPage({
               </p>
             )}
           </div>
-          <form action={deleteKnowledgeBase.bind(null, base.id)}>
-            <button className="btn-danger text-xs flex items-center gap-1.5">
-              <Trash2 className="h-3.5 w-3.5" /> Excluir Base
-            </button>
-          </form>
+          <ArchiveKnowledgeBaseButton baseId={base.id} name={base.name} />
         </div>
       </div>
 
       {/* Upload Universal: Múltiplos Arquivos e Múltiplos Links sem necessidade de escolher tipo */}
-      <UniversalKnowledgeUploader baseId={base.id} />
+      <UniversalKnowledgeUploader baseId={base.id} currentSources={documents.length} maxSources={maxSources} />
 
       {/* Upload de Fotos/Imagens para envio no WhatsApp */}
-      <KnowledgeImageUploader baseId={base.id} />
+      <KnowledgeImageUploader baseId={base.id} limitReached={documents.length >= maxSources} />
 
       {/* Lista de Documentos Indexados */}
       <div className="space-y-4">
@@ -85,7 +83,7 @@ export default async function KnowledgeBaseDetailPage({
           <div>
             <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
               <Database className="h-4 w-4 text-brand-600" />
-              Documentos Indexados ({documents.length})
+              Documentos Indexados ({documents.length} de {maxSources})
             </h2>
             <span className="text-xs text-zinc-400">
               Clique em Visualizar ou Editar para atualizar informações

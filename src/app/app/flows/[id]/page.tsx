@@ -20,6 +20,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
     .from("knowledge_bases")
     .select("id, name, category, objective")
     .eq("workspace_id", workspaceId)
+    .is("archived_at", null)
     .order("created_at", { ascending: false });
 
   // Busca conta do Instagram para dados realistas de avatar e username na simulação

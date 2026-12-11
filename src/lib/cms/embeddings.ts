@@ -1,9 +1,14 @@
 import { createHash } from "crypto";
 import { resolveActiveAiProvider } from "../ai/global-config";
 import { admin } from "../supabase/admin";
+import { knowledgeLimitMessage } from "../knowledge/limits";
 
 export const MAX_DOCS_PER_KNOWLEDGE_BASE = 30;
 export const MAX_BASES_PER_AGENT = 5;
+const EMBEDDING_CONCURRENCY = 5;
+const MAX_SYNC_EMBEDDINGS_PER_BATCH = 30;
+const SYNC_EMBEDDING_BUDGET_MS = 4000;
+const DB_INSERT_BATCH_SIZE = 100;
 
 export function computeContentHash(text: string): string {
   return createHash("sha256").update(text.trim()).digest("hex");
@@ -94,7 +99,7 @@ export async function assertKnowledgeBaseCapacity(
   const [baseRes, countRes] = await Promise.all([
     db
       .from("knowledge_bases")
-      .select("max_documentos")
+      .select("max_documentos, archived_at")
       .eq("id", baseId)
       .eq("workspace_id", workspaceId)
       .maybeSingle(),
@@ -105,6 +110,13 @@ export async function assertKnowledgeBaseCapacity(
       .eq("workspace_id", workspaceId),
   ]);
 
+  if (!baseRes.data) {
+    return { ok: false, error: "Base de conhecimento não encontrada." };
+  }
+  if (baseRes.data.archived_at) {
+    return { ok: false, error: "Esta base está arquivada. Restaure-a para adicionar fontes." };
+  }
+
   const max = Math.min(
     MAX_DOCS_PER_KNOWLEDGE_BASE,
     Math.max(1, Number((baseRes.data as { max_documentos?: number } | null)?.max_documentos ?? MAX_DOCS_PER_KNOWLEDGE_BASE)),
@@ -114,7 +126,7 @@ export async function assertKnowledgeBaseCapacity(
   if (current + incomingDocs > max) {
     return {
       ok: false,
-      error: `Limite de governança atingido: esta base já possui ${current}/${max} documentos. Crie outra base ou remova documentos antigos.`,
+      error: knowledgeLimitMessage(current, max),
     };
   }
   return { ok: true, current, max };
@@ -132,48 +144,78 @@ export async function insertKnowledgeChunksOptimized(opts: {
   existingHashEmbeddings?: Map<string, string | null>;
   perguntasTipicas?: string[];
   tags?: string[];
+  skipEmbeddings?: boolean;
 }): Promise<void> {
   if (opts.chunks.length === 0) return;
   const db = admin();
 
-  const rowsWithEmbeds = await Promise.all(
-    opts.chunks.map(async (c) => {
-      const hash = computeContentHash(c.content);
-      let embeddingStr: string | null = opts.existingHashEmbeddings?.get(hash) ?? null;
+  const shouldGenerateEmbeds =
+    !opts.skipEmbeddings && opts.chunks.length <= MAX_SYNC_EMBEDDINGS_PER_BATCH * 4;
+  const deadline = Date.now() + SYNC_EMBEDDING_BUDGET_MS;
+  let embedsGenerated = 0;
 
-      if (embeddingStr === undefined || embeddingStr === null) {
-        if (!opts.existingHashEmbeddings?.has(hash)) {
+  const rowsWithEmbeds: Array<Record<string, unknown>> = new Array(opts.chunks.length);
+  let cursor = 0;
+
+  const workerCount = Math.min(EMBEDDING_CONCURRENCY, opts.chunks.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < opts.chunks.length) {
+        const idx = cursor++;
+        const c = opts.chunks[idx];
+        const hash = computeContentHash(c.content);
+        let embeddingStr: string | null = opts.existingHashEmbeddings?.get(hash) ?? null;
+
+        if (
+          embeddingStr === null &&
+          shouldGenerateEmbeds &&
+          !opts.existingHashEmbeddings?.has(hash) &&
+          embedsGenerated < MAX_SYNC_EMBEDDINGS_PER_BATCH &&
+          Date.now() < deadline
+        ) {
+          embedsGenerated++;
           const vec = await generateEmbedding768(c.content);
           if (vec) embeddingStr = `[${vec.join(",")}]`;
         }
-      }
 
-      return {
-        workspace_id: opts.workspaceId,
-        knowledge_base_id: opts.baseId,
-        document_id: opts.documentId,
-        content: c.content,
-        metadata: c.metadata,
-        hash_conteudo: hash,
-        perguntas_tipicas: opts.perguntasTipicas ?? [],
-        tags: opts.tags ?? [],
-        ...(embeddingStr ? { embedding: embeddingStr } : {}),
-      };
+        rowsWithEmbeds[idx] = {
+          workspace_id: opts.workspaceId,
+          knowledge_base_id: opts.baseId,
+          document_id: opts.documentId,
+          content: c.content,
+          metadata: c.metadata,
+          hash_conteudo: hash,
+          perguntas_tipicas: opts.perguntasTipicas ?? [],
+          tags: opts.tags ?? [],
+          ...(embeddingStr ? { embedding: embeddingStr } : {}),
+        };
+      }
     }),
   );
 
-  const { error } = await db.from("knowledge_chunks").insert(rowsWithEmbeds);
-  if (error) {
+  let fallbackFrom = -1;
+  for (let i = 0; i < rowsWithEmbeds.length; i += DB_INSERT_BATCH_SIZE) {
+    const batch = rowsWithEmbeds.slice(i, i + DB_INSERT_BATCH_SIZE);
+    const { error } = await db.from("knowledge_chunks").insert(batch);
+    if (error) {
+      fallbackFrom = i;
+      break;
+    }
+  }
+
+  if (fallbackFrom >= 0) {
     // Fallback compatível caso as colunas da migration 0017 ainda não existam
-    await db.from("knowledge_chunks").insert(
-      opts.chunks.map((c) => ({
+    for (let i = fallbackFrom; i < opts.chunks.length; i += DB_INSERT_BATCH_SIZE) {
+      const fallbackBatch = opts.chunks.slice(i, i + DB_INSERT_BATCH_SIZE).map((c) => ({
         workspace_id: opts.workspaceId,
         knowledge_base_id: opts.baseId,
         document_id: opts.documentId,
         content: c.content,
         metadata: c.metadata,
-      })),
-    );
+      }));
+      const { error } = await db.from("knowledge_chunks").insert(fallbackBatch);
+      if (error) throw new Error(`Falha ao gravar trechos da base: ${error.message}`);
+    }
   }
 }
 

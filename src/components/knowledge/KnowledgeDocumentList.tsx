@@ -18,6 +18,7 @@ import {
   getKnowledgeDocumentContent,
   updateKnowledgeDocument,
 } from "@/app/app/knowledge/actions";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 export interface KnowledgeDocSummary {
   id: string;
@@ -53,6 +54,8 @@ export function KnowledgeDocumentList({
   const [editTitle, setEditTitle] = useState("");
   const [editContent, setEditContent] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [docToDelete, setDocToDelete] = useState<KnowledgeDocSummary | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function openDocument(docId: string, mode: "view" | "edit") {
     setModalMode(mode);
@@ -89,10 +92,16 @@ export function KnowledgeDocumentList({
     });
   }
 
-  function handleDelete(docId: string, title: string) {
-    if (!confirm(`Excluir o documento "${title}" da base de conhecimento?`)) return;
+  function handleDelete() {
+    if (!docToDelete) return;
+    setDeleteError(null);
     startTransition(async () => {
-      await deleteKnowledgeDocument(docId, baseId);
+      const res = await deleteKnowledgeDocument(docToDelete.id, baseId).catch(() => null);
+      if (!res?.ok) {
+        setDeleteError(res?.error ?? "Não foi possível excluir a fonte. Tente novamente.");
+        return;
+      }
+      setDocToDelete(null);
       router.refresh();
     });
   }
@@ -176,7 +185,10 @@ export function KnowledgeDocumentList({
                 <button
                   type="button"
                   disabled={pending}
-                  onClick={() => handleDelete(doc.id, doc.title)}
+                  onClick={() => {
+                    setDeleteError(null);
+                    setDocToDelete(doc);
+                  }}
                   className="text-zinc-400 hover:text-red-600 p-1.5 transition-colors disabled:opacity-50"
                   title="Excluir documento"
                 >
@@ -187,6 +199,22 @@ export function KnowledgeDocumentList({
           );
         })}
       </div>
+
+      <ConfirmDialog
+        open={docToDelete !== null}
+        title="Excluir fonte de conhecimento?"
+        confirmLabel="Excluir fonte"
+        danger
+        pending={pending}
+        error={deleteError}
+        onConfirm={handleDelete}
+        onClose={() => setDocToDelete(null)}
+      >
+        <p>
+          A fonte <strong className="break-words text-zinc-900">{docToDelete?.title}</strong> será removida desta base e
+          seus agentes de IA deixarão de consultá-la. Esta ação não pode ser desfeita.
+        </p>
+      </ConfirmDialog>
 
       {modalMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

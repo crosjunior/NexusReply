@@ -56,8 +56,9 @@ export default async function GlobalSearchPage({
           .limit(20),
         db
           .from("knowledge_documents")
-          .select("id, knowledge_base_id, title, source_type")
+          .select("id, knowledge_base_id, title, source_type, knowledge_bases!inner(archived_at)")
           .eq("workspace_id", ctx.workspaceId)
+          .is("knowledge_bases.archived_at", null)
           .ilike("title", like)
           .limit(15),
       ])
