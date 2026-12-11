@@ -19,6 +19,10 @@ export async function createAgentFromWizard(data: {
   calendarConnectionId?: string | null;
   guardrails?: Record<string, unknown>;
 }) {
+  if ((data.knowledgeBaseIds?.length ?? 0) > 5) {
+    return { ok: false, error: "Cada agente pode ter no máximo 5 bases de conhecimento vinculadas." };
+  }
+
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -110,6 +114,10 @@ export async function publishAgentVersionAction(
     changeSummary?: string;
   }
 ) {
+  if ((data.knowledgeBaseIds?.length ?? 0) > 5) {
+    return { ok: false, error: "Cada agente pode ter no máximo 5 bases de conhecimento vinculadas." };
+  }
+
   const { workspaceId } = await requireSession();
   const db = admin();
 

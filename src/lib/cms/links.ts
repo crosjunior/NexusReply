@@ -1,0 +1,310 @@
+import "server-only";
+import { randomBytes } from "crypto";
+import { admin } from "../supabase/admin";
+import { env } from "../env";
+import type { LinkOrigemTipo } from "./types";
+
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+export function generateShortCode(length = 7): string {
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += BASE62[bytes[i] % BASE62.length];
+  }
+  return out;
+}
+
+/** Anexa parâmetros UTM sem sobrescrever ou duplicar UTMs já existentes na URL original. */
+export function appendUtmParams(
+  originalUrl: string,
+  utm: { utm_source?: string | null; utm_medium?: string | null; utm_campaign?: string | null },
+): string {
+  try {
+    const parsed = new URL(originalUrl);
+    if (utm.utm_source && !parsed.searchParams.has("utm_source")) {
+      parsed.searchParams.set("utm_source", utm.utm_source);
+    }
+    if (utm.utm_medium && !parsed.searchParams.has("utm_medium")) {
+      parsed.searchParams.set("utm_medium", utm.utm_medium);
+    }
+    if (utm.utm_campaign && !parsed.searchParams.has("utm_campaign")) {
+      parsed.searchParams.set("utm_campaign", utm.utm_campaign);
+    }
+    return parsed.toString();
+  } catch {
+    return originalUrl;
+  }
+}
+
+export interface TrackedLinkResult {
+  shortUrl: string;
+  codigoCurto: string;
+  linkId: string | null;
+}
+
+/**
+ * Reutiliza ou cria um registro em `links_rastreaveis`, incrementa `total_envios`
+ * e devolve a URL curta `/r/:codigo_curto` para uso pelo agente.
+ */
+export async function gerarLinkRastreado(opts: {
+  workspaceId: string;
+  empreendimentoId?: string | null;
+  url: string;
+  origemTipo: LinkOrigemTipo;
+  origemId?: string | null;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string | null;
+  baseUrl?: string;
+}): Promise<TrackedLinkResult> {
+  const rawUrl = opts.url.trim();
+  const base = (opts.baseUrl ?? env.appUrl).replace(/\/+$/, "");
+
+  if (!/^https?:\/\//i.test(rawUrl) || rawUrl.startsWith(`${base}/r/`)) {
+    return { shortUrl: rawUrl, codigoCurto: "", linkId: null };
+  }
+
+  const utmSource = (opts.utmSource || "agente_ia").trim();
+  const utmMedium = (opts.utmMedium || "whatsapp").trim();
+  const utmCampaign = opts.utmCampaign?.trim() || null;
+  const origemId = opts.origemId?.trim() || null;
+  const empId = opts.empreendimentoId || null;
+
+  try {
+    const db = admin();
+
+    let lookup = db
+      .from("links_rastreaveis")
+      .select("id, codigo_curto, total_envios")
+      .eq("workspace_id", opts.workspaceId)
+      .eq("url_destino_original", rawUrl)
+      .eq("origem_tipo", opts.origemTipo)
+      .eq("utm_medium", utmMedium);
+
+    lookup = empId ? lookup.eq("empreendimento_id", empId) : lookup.is("empreendimento_id", null);
+    lookup = origemId ? lookup.eq("origem_id", origemId) : lookup.is("origem_id", null);
+
+    const { data: existing, error: findErr } = await lookup.maybeSingle();
+    if (findErr) {
+      return {
+        shortUrl: appendUtmParams(rawUrl, { utm_source: utmSource, utm_medium: utmMedium, utm_campaign: utmCampaign }),
+        codigoCurto: "",
+        linkId: null,
+      };
+    }
+
+    let linkId: string | null = existing?.id ?? null;
+    let codigoCurto: string = existing?.codigo_curto ?? "";
+
+    if (!linkId) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const candidate = generateShortCode(7);
+        const { data: created, error: insertErr } = await db
+          .from("links_rastreaveis")
+          .insert({
+            codigo_curto: candidate,
+            workspace_id: opts.workspaceId,
+            empreendimento_id: empId,
+            url_destino_original: rawUrl,
+            origem_tipo: opts.origemTipo,
+            origem_id: origemId,
+            utm_source: utmSource,
+            utm_medium: utmMedium,
+            utm_campaign: utmCampaign,
+          })
+          .select("id, codigo_curto")
+          .single();
+
+        if (!insertErr && created) {
+          linkId = created.id as string;
+          codigoCurto = created.codigo_curto as string;
+          break;
+        }
+        // Em caso de corrida no índice único, reconsulta antes de tentar outro código
+        const { data: raced } = await lookup.maybeSingle();
+        if (raced) {
+          linkId = raced.id as string;
+          codigoCurto = raced.codigo_curto as string;
+          break;
+        }
+      }
+    }
+
+    if (!linkId || !codigoCurto) {
+      return {
+        shortUrl: appendUtmParams(rawUrl, { utm_source: utmSource, utm_medium: utmMedium, utm_campaign: utmCampaign }),
+        codigoCurto: "",
+        linkId: null,
+      };
+    }
+
+    const { error: rpcErr } = await db.rpc("registrar_envio_link", { p_link_id: linkId });
+    if (rpcErr) {
+      const nextEnvios = Number(existing?.total_envios ?? 0) + 1;
+      await db.from("links_rastreaveis").update({ total_envios: nextEnvios }).eq("id", linkId);
+    }
+
+    return {
+      shortUrl: `${base}/r/${codigoCurto}`,
+      codigoCurto,
+      linkId,
+    };
+  } catch {
+    return {
+      shortUrl: appendUtmParams(rawUrl, { utm_source: utmSource, utm_medium: utmMedium, utm_campaign: utmCampaign }),
+      codigoCurto: "",
+      linkId: null,
+    };
+  }
+}
+
+/**
+ * Converte quaisquer URLs externas presentes na resposta final do agente em links rastreáveis,
+ * preservando URLs dentro de [[SEND_IMAGE:...]] e URLs já rastreadas.
+ */
+export async function replaceUrlsWithTrackedLinks(
+  text: string,
+  opts: {
+    workspaceId: string;
+    empreendimentoId?: string | null;
+    utmMedium: string;
+    utmCampaign?: string | null;
+    linkHints?: Map<string, { origemTipo: LinkOrigemTipo; origemId?: string | null }>;
+  },
+): Promise<{ text: string; generatedCount: number }> {
+  const base = env.appUrl.replace(/\/+$/, "");
+  const protectedBlocks: string[] = [];
+  const masked = text.replace(/\[\[(?:SEND_IMAGE|SCHEDULE|OPEN_TICKET|ROUTE):[^\]]+\]\]/g, (full) => {
+    const idx = protectedBlocks.push(full) - 1;
+    return `__NX_TAG_${idx}__`;
+  });
+
+  const urlRegex = /https?:\/\/[^\s)\]>"]+/gi;
+  const matches = Array.from(new Set(masked.match(urlRegex) ?? []));
+  let output = masked;
+  let generatedCount = 0;
+
+  for (const rawMatch of matches) {
+    const cleanUrl = rawMatch.replace(/[.,;!?]+$/, "");
+    const trailing = rawMatch.slice(cleanUrl.length);
+    if (!cleanUrl || cleanUrl.startsWith(`${base}/r/`) || cleanUrl.startsWith(`${base}/portal/`)) {
+      continue;
+    }
+    const hint = opts.linkHints?.get(cleanUrl);
+    const tracked = await gerarLinkRastreado({
+      workspaceId: opts.workspaceId,
+      empreendimentoId: opts.empreendimentoId,
+      url: cleanUrl,
+      origemTipo: hint?.origemTipo ?? "faq",
+      origemId: hint?.origemId ?? null,
+      utmMedium: opts.utmMedium,
+      utmCampaign: opts.utmCampaign ?? null,
+      baseUrl: base,
+    });
+    if (tracked.linkId) {
+      generatedCount++;
+    }
+    if (tracked.shortUrl && tracked.shortUrl !== cleanUrl) {
+      output = output.split(rawMatch).join(`${tracked.shortUrl}${trailing}`);
+    }
+  }
+
+  output = output.replace(/__NX_TAG_(\d+)__/g, (_, i) => protectedBlocks[Number(i)] ?? "");
+  return { text: output, generatedCount };
+}
+
+export interface TrackedLinkCategoryStat {
+  origemTipo: LinkOrigemTipo;
+  envios: number;
+  cliques: number;
+  ctrPercent: number;
+}
+
+export interface TrackedLinkStats30d {
+  totalEnvios: number;
+  totalCliques: number;
+  ctrPercent: number;
+  byCategory: TrackedLinkCategoryStat[];
+  topLinks: Array<{
+    id: string;
+    codigo_curto: string;
+    url_destino_original: string;
+    origem_tipo: LinkOrigemTipo;
+    total_envios: number;
+    total_cliques: number;
+  }>;
+}
+
+export async function getTrackedLinksStats30d(
+  workspaceId: string,
+  empreendimentoId: string,
+): Promise<TrackedLinkStats30d> {
+  const empty: TrackedLinkStats30d = {
+    totalEnvios: 0,
+    totalCliques: 0,
+    ctrPercent: 0,
+    byCategory: [],
+    topLinks: [],
+  };
+
+  try {
+    const db = admin();
+    const sinceDate = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+
+    const [dailyRes, topRes] = await Promise.all([
+      db
+        .from("links_metricas_diarias")
+        .select("origem_tipo, envios, cliques")
+        .eq("workspace_id", workspaceId)
+        .eq("empreendimento_id", empreendimentoId)
+        .gte("dia", sinceDate),
+      db
+        .from("links_rastreaveis")
+        .select("id, codigo_curto, url_destino_original, origem_tipo, total_envios, total_cliques")
+        .eq("workspace_id", workspaceId)
+        .eq("empreendimento_id", empreendimentoId)
+        .order("total_cliques", { ascending: false })
+        .limit(10),
+    ]);
+
+    if (dailyRes.error && topRes.error) return empty;
+
+    const map = new Map<LinkOrigemTipo, { envios: number; cliques: number }>();
+    let totalEnvios = 0;
+    let totalCliques = 0;
+
+    for (const row of dailyRes.data ?? []) {
+      const cat = (row.origem_tipo || "faq") as LinkOrigemTipo;
+      const envios = Number(row.envios ?? 0);
+      const cliques = Number(row.cliques ?? 0);
+      totalEnvios += envios;
+      totalCliques += cliques;
+      const cur = map.get(cat) ?? { envios: 0, cliques: 0 };
+      cur.envios += envios;
+      cur.cliques += cliques;
+      map.set(cat, cur);
+    }
+
+    const byCategory = Array.from(map.entries())
+      .map(([origemTipo, vals]) => ({
+        origemTipo,
+        envios: vals.envios,
+        cliques: vals.cliques,
+        ctrPercent: vals.envios > 0 ? Math.round((vals.cliques / vals.envios) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.cliques - a.cliques || b.envios - a.envios);
+
+    const ctrPercent = totalEnvios > 0 ? Math.round((totalCliques / totalEnvios) * 1000) / 10 : 0;
+
+    return {
+      totalEnvios,
+      totalCliques,
+      ctrPercent,
+      byCategory,
+      topLinks: (topRes.data ?? []) as TrackedLinkStats30d["topLinks"],
+    };
+  } catch {
+    return empty;
+  }
+}

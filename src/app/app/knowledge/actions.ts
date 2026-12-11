@@ -7,6 +7,12 @@ import { redirect } from "next/navigation";
 import { parseAndChunkContent } from "@/lib/knowledge/parser";
 import { crawlWebsiteRecursive } from "@/lib/knowledge/web-crawler";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
+import {
+  assertKnowledgeBaseCapacity,
+  insertKnowledgeChunksOptimized,
+  loadExistingChunkHashesForDocument,
+} from "@/lib/cms/embeddings";
+import type { KnowledgeEscopo } from "@/lib/cms/types";
 
 export async function createKnowledgeBase(formData: FormData): Promise<void> {
   const { workspaceId } = await requireSession();
@@ -76,6 +82,12 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
   const parsed = parseAndChunkContent(title, sourceType, textToParse, { url });
   const db = admin();
 
+  const cap = await assertKnowledgeBaseCapacity(workspaceId, baseId, 1);
+  if (!cap.ok) {
+    console.warn("[knowledge]", cap.error);
+    return;
+  }
+
   // 1. Grava o documento com JSON estruturado
   const { data: doc, error: docErr } = await db
     .from("knowledge_documents")
@@ -98,18 +110,13 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
     return;
   }
 
-  // 2. Grava os chunks para busca
-  const chunkRows = parsed.chunks.map((c) => ({
-    workspace_id: workspaceId,
-    knowledge_base_id: baseId,
-    document_id: doc.id,
-    content: c.content,
-    metadata: c.metadata,
-  }));
-
-  if (chunkRows.length > 0) {
-    await db.from("knowledge_chunks").insert(chunkRows);
-  }
+  // 2. Grava os chunks com geração de embedding somente para hashes inéditos
+  await insertKnowledgeChunksOptimized({
+    workspaceId,
+    baseId,
+    documentId: doc.id,
+    chunks: parsed.chunks,
+  });
 
   revalidatePath(`/app/knowledge/${baseId}`);
   revalidatePath("/app/knowledge");
@@ -127,6 +134,10 @@ export async function addBatchDocumentsAction(data: {
 }): Promise<{ ok: boolean; count: number; error?: string }> {
   const { workspaceId } = await requireSession();
   const db = admin();
+  const cap = await assertKnowledgeBaseCapacity(workspaceId, data.baseId, 1);
+  if (!cap.ok) {
+    return { ok: false, count: 0, error: cap.error };
+  }
   let successCount = 0;
 
   for (const item of data.items) {
@@ -177,15 +188,12 @@ export async function addBatchDocumentsAction(data: {
         .single();
 
       if (doc && parsed.chunks.length > 0) {
-        await db.from("knowledge_chunks").insert(
-          parsed.chunks.map((c) => ({
-            workspace_id: workspaceId,
-            knowledge_base_id: data.baseId,
-            document_id: doc.id,
-            content: c.content,
-            metadata: c.metadata,
-          }))
-        );
+        await insertKnowledgeChunksOptimized({
+          workspaceId,
+          baseId: data.baseId,
+          documentId: doc.id,
+          chunks: parsed.chunks,
+        });
         successCount++;
       }
     } catch (err) {
@@ -245,6 +253,7 @@ async function upsertCrawledPage(
     if (prevHash === page.contentHash) {
       return "skipped";
     }
+    const existingHashMap = await loadExistingChunkHashesForDocument(existingId);
     await db
       .from("knowledge_documents")
       .update({
@@ -259,17 +268,20 @@ async function upsertCrawledPage(
 
     await db.from("knowledge_chunks").delete().eq("document_id", existingId);
     if (parsed.chunks.length > 0) {
-      await db.from("knowledge_chunks").insert(
-        parsed.chunks.map((c) => ({
-          workspace_id: workspaceId,
-          knowledge_base_id: baseId,
-          document_id: existingId,
-          content: c.content,
-          metadata: c.metadata,
-        })),
-      );
+      await insertKnowledgeChunksOptimized({
+        workspaceId,
+        baseId,
+        documentId: existingId,
+        chunks: parsed.chunks,
+        existingHashEmbeddings: existingHashMap,
+      });
     }
     return "updated";
+  }
+
+  const capCheck = await assertKnowledgeBaseCapacity(workspaceId, baseId, 1);
+  if (!capCheck.ok) {
+    return "skipped";
   }
 
   const { data: doc } = await db
@@ -457,6 +469,7 @@ export async function updateKnowledgeDocument(input: {
 
   if (!existing) return { ok: false, error: "Documento não encontrado." };
 
+  const existingHashMap = await loadExistingChunkHashesForDocument(input.docId);
   const sourceType = (existing.source_type as DocumentSourceType) || "txt";
   const parsed = parseAndChunkContent(title, sourceType, content, {
     url: (existing.file_url as string | null) ?? undefined,
@@ -479,18 +492,19 @@ export async function updateKnowledgeDocument(input: {
   await db.from("knowledge_chunks").delete().eq("document_id", input.docId).eq("workspace_id", workspaceId);
 
   if (parsed.chunks.length > 0) {
-    await db.from("knowledge_chunks").insert(
-      parsed.chunks.map((c) => ({
-        workspace_id: workspaceId,
-        knowledge_base_id: input.baseId,
-        document_id: input.docId,
+    await insertKnowledgeChunksOptimized({
+      workspaceId,
+      baseId: input.baseId,
+      documentId: input.docId,
+      chunks: parsed.chunks.map((c) => ({
         content: c.content,
         metadata: {
           ...c.metadata,
           ...(existing.file_url ? { image_url: existing.file_url } : {}),
         },
       })),
-    );
+      existingHashEmbeddings: existingHashMap,
+    });
   }
 
   revalidatePath(`/app/knowledge/${input.baseId}`);
@@ -510,6 +524,9 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
   const file = formData.get("file") as File | null;
 
   if (!baseId) return { ok: false, error: "Base inválida." };
+
+  const cap = await assertKnowledgeBaseCapacity(workspaceId, baseId, 1);
+  if (!cap.ok) return { ok: false, error: cap.error };
 
   const db = admin();
   let publicUrl = imageUrlInput;
@@ -577,5 +594,27 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
 
   revalidatePath(`/app/knowledge/${baseId}`);
   revalidatePath("/app/knowledge");
+  return { ok: true };
+}
+
+export async function updateKnowledgeBaseScopeAction(input: {
+  baseId: string;
+  escopo: KnowledgeEscopo;
+  empreendimentoId: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { workspaceId } = await requireSession();
+  const { error } = await admin()
+    .from("knowledge_bases")
+    .update({
+      escopo: input.escopo,
+      empreendimento_id: input.escopo === "global" ? null : input.empreendimentoId || null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.baseId)
+    .eq("workspace_id", workspaceId);
+
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/app/knowledge");
+  revalidatePath(`/app/knowledge/${input.baseId}`);
   return { ok: true };
 }

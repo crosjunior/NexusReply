@@ -321,6 +321,32 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     };
   }
 
+  if (pathname === "/app/cms/usuarios") {
+    return {
+      title: "Usuários & Permissões do CMS",
+      module: "CMS & Landing Pages",
+      whatItDoes: "Define quais membros são Admin Geral, Gestores de Unidade ou Editores de Conteúdo e quais empreendimentos cada usuário pode visualizar e editar.",
+      objective: "Garantir governança por empreendimento sem permitir alterações acidentais entre unidades.",
+      requiredInfo: [
+        "Selecione o papel de cada membro e marque as caixas das unidades autorizadas.",
+      ],
+    };
+  }
+
+  if (pathname.startsWith("/app/cms")) {
+    return {
+      title: "CMS Unificado & Landing Pages",
+      module: "CMS & Landing Pages",
+      whatItDoes: "Gerencia em uma única fonte de verdade os textos, banners, horários, diretório, eventos, campanhas, programação/webhooks, bases de conhecimento e cliques em links rastreados de cada empreendimento.",
+      objective: "Manter Landing Pages e Agentes de IA (WhatsApp/Webchat) sempre sincronizados em tempo real.",
+      requiredInfo: [
+        "Cadastre ou importe o JSON inicial do empreendimento.",
+        "Configure links de fallback (ex.: programação de cinema) e teste o agente na aba Simulador.",
+      ],
+      tips: "Toda edição invalida o cache da unidade automaticamente e aparece na hora tanto na LP quanto no atendimento.",
+    };
+  }
+
   if (pathname === "/app/admin") {
     return {
       title: "Console Global (SuperAdmin)",

@@ -50,6 +50,7 @@ export interface ConversationRow {
   channel?: "instagram" | "whatsapp";
   ig_account_id?: string | null;
   wa_account_id?: string | null;
+  empreendimento_id?: string | null;
   status: "bot" | "human" | "closed";
 }
 

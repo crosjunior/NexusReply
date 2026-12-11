@@ -24,6 +24,7 @@ import { classifyTicketQueue, parseOpenTicketTag } from "../crm/ticket-routing";
 import { createTicketRecord } from "../crm/tickets-server";
 import { notify } from "../crm/audit";
 import { classifyConversationTopic } from "../crm/agent-analytics";
+import { runCmsUnifiedAttendance } from "../cms/orchestrator";
 import { env } from "../env";
 
 const wsSettingsCache = new Map<string, { at: number; settings: Record<string, unknown> | null }>();
@@ -256,12 +257,20 @@ async function upsertContact(
 
 async function upsertConversation(account: IgAccountRow, contact: ContactRow): Promise<ConversationRow> {
   const db = admin();
-  const { data: existing } = await db
+  const { data: existing, error: exErr } = await db
     .from("conversations")
-    .select("id, workspace_id, contact_id, status")
+    .select("id, workspace_id, contact_id, status, empreendimento_id")
     .eq("contact_id", contact.id)
     .maybeSingle<ConversationRow>();
   if (existing) return existing;
+  if (exErr) {
+    const { data: legacy } = await db
+      .from("conversations")
+      .select("id, workspace_id, contact_id, status")
+      .eq("contact_id", contact.id)
+      .maybeSingle<ConversationRow>();
+    if (legacy) return legacy;
+  }
 
   const wsSettings = await loadWorkspaceSettings(account.workspace_id);
   const routing = resolveChannelRouting(account as unknown as Record<string, unknown>, wsSettings, account.id);
@@ -430,11 +439,19 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     const wsSettings = await loadWorkspaceSettings(account.workspace_id);
     const waRouting = resolveChannelRouting(account as unknown as Record<string, unknown>, wsSettings, account.id);
 
-    const { data: existingConv } = await db
+    let { data: existingConv, error: exConvErr } = await db
       .from("conversations")
-      .select("id, workspace_id, contact_id, status")
+      .select("id, workspace_id, contact_id, status, empreendimento_id")
       .eq("contact_id", contact.id)
       .maybeSingle<ConversationRow>();
+    if (exConvErr) {
+      const legacy = await db
+        .from("conversations")
+        .select("id, workspace_id, contact_id, status")
+        .eq("contact_id", contact.id)
+        .maybeSingle<ConversationRow>();
+      existingConv = legacy.data;
+    }
 
     let conversation: ConversationRow;
     if (existingConv) {
@@ -536,8 +553,8 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       preferredAgentId: waRouting.agent_id,
       area: waRouting.area,
     });
-    if (agent && ev.text) {
-      if (matchesHandoffKeyword(agent, ev.text)) {
+    if (ev.text) {
+      if (agent && matchesHandoffKeyword(agent, ev.text)) {
         const handoffMsg =
           "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";
         const mid = await waSendText(ctx, handoffMsg);
@@ -572,28 +589,59 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       const hasHistory = history.length > 1;
       if (history.at(-1)?.content !== ev.text) history.push({ role: "user", content: ev.text });
       const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
-      let prompt = await buildAgentPrompt(agent, ev.text, {
-        contactName: customerIdentity.contactName || contact.name,
-        contactPhone: customerIdentity.phoneNumber || contact.phone_number,
-        hasHistory,
-        isKnownCustomer: customerIdentity.isKnownCustomer,
-        companyName: customerIdentity.companyName,
-        email: customerIdentity.email,
-        document: customerIdentity.document,
-        openTicketsCount: customerIdentity.openTicketsCount,
-        portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
-        queueNames: customerIdentity.queues.map((q) => q.name),
-      });
-      if (waRouting.areas.length > 1) {
-        prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (comercial = compra/locação/lead; relationship = cliente B2B/lojista/suporte/manutenção; public = visitante/dúvida geral/horários/eventos). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
-      }
-      let reply = await generateReply({
-        systemPrompt: prompt,
-        history,
-        channel: "whatsapp",
+
+      // Tenta primeiro o Orquestrador Unificado (multi-unidade + CMS + links rastreáveis + cache)
+      const cmsResult = await runCmsUnifiedAttendance({
         workspaceId: account.workspace_id,
-        source: "whatsapp_agent",
+        channel: "whatsapp",
+        userMessage: ev.text,
+        history,
+        conversationId: conversation.id,
+        sessionEmpreendimentoId: conversation.empreendimento_id ?? null,
+        baseAgent: agent,
+        contactContext: {
+          contactName: customerIdentity.contactName || contact.name,
+          contactPhone: customerIdentity.phoneNumber || contact.phone_number,
+          isKnownCustomer: customerIdentity.isKnownCustomer,
+          companyName: customerIdentity.companyName,
+          email: customerIdentity.email,
+          document: customerIdentity.document,
+          openTicketsCount: customerIdentity.openTicketsCount,
+          portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
+          queueNames: customerIdentity.queues.map((q) => q.name),
+        },
       });
+
+      if (!cmsResult.handled && !agent) {
+        // Sem empreendimentos CMS e sem agente ativo: cai para default_reply abaixo
+      } else {
+        let reply = "";
+        if (cmsResult.handled) {
+          reply = cmsResult.reply;
+        } else if (agent) {
+          let prompt = await buildAgentPrompt(agent, ev.text, {
+            contactName: customerIdentity.contactName || contact.name,
+            contactPhone: customerIdentity.phoneNumber || contact.phone_number,
+            hasHistory,
+            isKnownCustomer: customerIdentity.isKnownCustomer,
+            companyName: customerIdentity.companyName,
+            email: customerIdentity.email,
+            document: customerIdentity.document,
+            openTicketsCount: customerIdentity.openTicketsCount,
+            portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
+            queueNames: customerIdentity.queues.map((q) => q.name),
+          });
+          if (waRouting.areas.length > 1) {
+            prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (comercial = compra/locação/lead; relationship = cliente B2B/lojista/suporte/manutenção; public = visitante/dúvida geral/horários/eventos). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
+          }
+          reply = await generateReply({
+            systemPrompt: prompt,
+            history,
+            channel: "whatsapp",
+            workspaceId: account.workspace_id,
+            source: "whatsapp_agent",
+          });
+        }
 
       // 0. Roteamento automático do Agente Orquestrador [[ROUTE:area]]
       const routeMatch = reply.match(/\[\[ROUTE:(commercial|relationship|public)\]\]/i);
@@ -715,6 +763,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         }
       }
       return "done";
+      }
     }
 
     const def = pickTrigger(triggers, "default_reply", "") ?? pickTrigger(triggers, "wa_default" as any, "");

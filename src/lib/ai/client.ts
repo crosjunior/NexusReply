@@ -159,8 +159,14 @@ async function callOpenAiCompat(opts: LlmCallOptions): Promise<LlmResult> {
   return { text, inputTokens, outputTokens };
 }
 
-/** Executa uma chamada de chat em qualquer provedor configurado e registra consumo de tokens. */
-export async function callLlm(opts: LlmCallOptions): Promise<string> {
+/** Executa uma chamada de chat em qualquer provedor configurado, registra consumo e retorna métricas. */
+export async function callLlmWithUsage(opts: LlmCallOptions): Promise<{
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+  latencyMs: number;
+}> {
   const started = Date.now();
   const res =
     opts.provider === "gemini"
@@ -168,6 +174,8 @@ export async function callLlm(opts: LlmCallOptions): Promise<string> {
       : opts.provider === "claude"
       ? await callClaude(opts)
       : await callOpenAiCompat(opts);
+
+  const latencyMs = Date.now() - started;
 
   void recordAiTokenUsage({
     workspaceId: opts.workspaceId,
@@ -177,9 +185,21 @@ export async function callLlm(opts: LlmCallOptions): Promise<string> {
     outputTokens: res.outputTokens,
     source: opts.source ?? "chat",
     channel: opts.channel ?? null,
-    latencyMs: Date.now() - started,
+    latencyMs,
   });
 
+  return {
+    text: res.text,
+    inputTokens: res.inputTokens,
+    outputTokens: res.outputTokens,
+    model: opts.model,
+    latencyMs,
+  };
+}
+
+/** Executa uma chamada de chat em qualquer provedor configurado e registra consumo de tokens. */
+export async function callLlm(opts: LlmCallOptions): Promise<string> {
+  const res = await callLlmWithUsage(opts);
   return res.text;
 }
 

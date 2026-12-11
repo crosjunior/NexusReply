@@ -55,7 +55,8 @@ export type Resource =
   | "automations"
   | "lead_intelligence"
   | "custom_fields"
-  | "reports";
+  | "reports"
+  | "cms";
 
 export const RESOURCE_LABELS: Record<Resource, { label: string; group: string }> = {
   company_profile: { label: "Dados cadastrais da empresa", group: "Administração da empresa" },
@@ -86,6 +87,7 @@ export const RESOURCE_LABELS: Record<Resource, { label: string; group: string }>
   lead_intelligence: { label: "Lead Intelligence (scoring)", group: "Conhecimento, chatbot, IA e automação" },
   custom_fields: { label: "Campos customizados", group: "Integrações, dados e governança" },
   reports: { label: "Relatórios e dashboards", group: "Integrações, dados e governança" },
+  cms: { label: "CMS & Landing Pages", group: "Conhecimento, chatbot, IA e automação" },
 };
 
 /** Grant compacto: "ACRUDE:ALL" → ações + escopo. Vazio = não permitido. */
@@ -120,6 +122,7 @@ const M: Record<Resource, Record<AccessProfile, Grant>> = {
   lead_intelligence: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "R:T", coordenador: "R:T", analista: "RU:T", atendente: "R:O" },
   custom_fields: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "RU:T", atendente: "R:ALL" },
   reports: { administrador: "ACRUE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRUE:T", coordenador: "CRUE:T", analista: "CRUE:T", atendente: "R:O" },
+  cms: { administrador: "ACRUDP:ALL", diretor: "RP:ALL", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:T" },
 };
 
 export const ALL_RESOURCES = Object.keys(M) as Resource[];

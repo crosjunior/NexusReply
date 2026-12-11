@@ -1,0 +1,605 @@
+import { admin } from "../supabase/admin";
+import { callLlmWithUsage, type ChatTurn } from "../ai/client";
+import { resolveActiveAiProvider } from "../ai/global-config";
+import type { AgentRow } from "../ai/agent-service";
+import { searchKnowledge } from "../knowledge/search";
+import { getCachedEmpreendimentoBundle, getCachedWorkspaceUnits } from "./cache";
+import { findSpecialHourForDate, getSaoPauloDateParts, resolveAskedDate } from "./dates";
+import { generateEmbedding768 } from "./embeddings";
+import { classifyCmsIntent, detectEmpreendimentoInText, filterIsolatedKnowledgeBases } from "./intent";
+import { gerarLinkRastreado, replaceUrlsWithTrackedLinks } from "./links";
+import { resolveTieredModel } from "./models";
+import { searchDirectoryItems } from "./normalize";
+import type {
+  AgendaEventoRow,
+  CampanhaOfertaRow,
+  CmsIntent,
+  EmpreendimentoRow,
+  LinkOrigemTipo,
+  ProgramacaoDinamicaRow,
+} from "./types";
+
+export interface AttendanceTelemetry {
+  empreendimento_id: string | null;
+  empreendimento_nome: string | null;
+  agente_executado: string;
+  houve_delegacao: boolean;
+  intencao: CmsIntent | "selecao_unidade";
+  colecoes_consultadas: string[];
+  bases_consultadas: string[];
+  links_rastreados_gerados: number;
+  cache_hit: boolean;
+  modelo_utilizado: string | null;
+  tokens_entrada: number;
+  tokens_saida: number;
+  latencia_ms: number;
+}
+
+export interface UnifiedAttendanceResult {
+  handled: boolean;
+  reply: string;
+  selectedEmpreendimentoId: string | null;
+  telemetry?: AttendanceTelemetry;
+}
+
+async function recordAttendanceLog(
+  workspaceId: string,
+  channel: string,
+  conversationId: string | null | undefined,
+  simulacao: boolean,
+  t: AttendanceTelemetry,
+) {
+  try {
+    await admin()
+      .from("atendimento_logs")
+      .insert({
+        workspace_id: workspaceId,
+        empreendimento_id: t.empreendimento_id,
+        conversation_id: conversationId ?? null,
+        canal: channel,
+        agente_executado: t.agente_executado,
+        houve_delegacao: t.houve_delegacao,
+        intencao: t.intencao,
+        colecoes_consultadas: t.colecoes_consultadas,
+        bases_consultadas: t.bases_consultadas,
+        links_rastreados_gerados: t.links_rastreados_gerados,
+        cache_hit: t.cache_hit,
+        modelo_utilizado: t.modelo_utilizado,
+        tokens_entrada: t.tokens_entrada,
+        tokens_saida: t.tokens_saida,
+        latencia_ms: t.latencia_ms,
+        simulacao,
+      });
+  } catch (err) {
+    console.warn("[cms/orchestrator] falha ao registrar log:", err);
+  }
+}
+
+async function findDelegatedAgent(
+  workspaceId: string,
+  unit: EmpreendimentoRow,
+  intent: CmsIntent,
+  baseAgent?: AgentRow | null,
+): Promise<{ agent: AgentRow | null; delegated: boolean; agentLabel: string }> {
+  if (unit.agente_customizado_id) {
+    const { data: custom } = await admin()
+      .from("ai_agents")
+      .select("*")
+      .eq("id", unit.agente_customizado_id)
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .maybeSingle<AgentRow>();
+    if (custom) {
+      return { agent: custom, delegated: true, agentLabel: `custom:${custom.name}` };
+    }
+  }
+
+  if (intent === "comercial_locacao" || intent === "suporte_chamado") {
+    const { data: candidates } = await admin()
+      .from("ai_agents")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .limit(20);
+
+    const rows = (candidates ?? []) as Array<AgentRow & { papel?: string | null; intencoes_atendidas?: string[] }>;
+    const specialist = rows.find((a) => {
+      if (a.papel === "especialista_intencao" && Array.isArray(a.intencoes_atendidas)) {
+        if (a.intencoes_atendidas.includes(intent)) return true;
+      }
+      if (intent === "comercial_locacao") {
+        const gArea = String((a.guardrails?.area as string | undefined) ?? "").toLowerCase();
+        const nameLower = a.name.toLowerCase();
+        return gArea === "commercial" || nameLower.includes("comercial") || nameLower.includes("loca");
+      }
+      return false;
+    });
+
+    if (specialist && specialist.id !== baseAgent?.id) {
+      return { agent: specialist, delegated: true, agentLabel: `especialista:${specialist.name}` };
+    }
+  }
+
+  return {
+    agent: baseAgent ?? null,
+    delegated: false,
+    agentLabel: baseAgent ? `atendimento_unidade:${baseAgent.name}` : "atendimento_unidade:padrao",
+  };
+}
+
+/**
+ * Orquestrador unificado multi-unidade + motor especialista + busca cirúrgica por intenção.
+ * Retorna `{ handled: false }` caso o workspace ainda não possua empreendimentos no CMS,
+ * preservando integralmente o fluxo legado.
+ */
+export async function runCmsUnifiedAttendance(opts: {
+  workspaceId: string;
+  channel: "whatsapp" | "instagram" | "webchat";
+  userMessage: string;
+  history: ChatTurn[];
+  conversationId?: string | null;
+  sessionEmpreendimentoId?: string | null;
+  baseAgent?: AgentRow | null;
+  contactContext?: {
+    contactName?: string | null;
+    contactPhone?: string | null;
+    isKnownCustomer?: boolean;
+    companyName?: string | null;
+    email?: string | null;
+    document?: string | null;
+    openTicketsCount?: number;
+    portalUrl?: string | null;
+    queueNames?: string[];
+  };
+  forceEmpreendimentoId?: string | null;
+  simulacao?: boolean;
+}): Promise<UnifiedAttendanceResult> {
+  const started = Date.now();
+  const units = await getCachedWorkspaceUnits(opts.workspaceId);
+  if (units.length === 0) {
+    return { handled: false, reply: "", selectedEmpreendimentoId: null };
+  }
+
+  const recentHistory = opts.history.slice(-6);
+  const lastAssistantMsg = [...recentHistory].reverse().find((m) => m.role === "assistant")?.content ?? "";
+  const awaitingUnitChoice =
+    !opts.sessionEmpreendimentoId ||
+    /qual(?: das| dos)?(?: nossas?)? unidades|responda com o n[uú]mero|escolha uma unidade/i.test(lastAssistantMsg);
+
+  // 1. Identificação do empreendimento (forçado -> citado na mensagem -> sessão -> único ativo)
+  let activeUnit: EmpreendimentoRow | null = null;
+  if (opts.forceEmpreendimentoId) {
+    activeUnit = units.find((u) => u.id === opts.forceEmpreendimentoId) ?? null;
+  }
+  if (!activeUnit) {
+    activeUnit = detectEmpreendimentoInText(opts.userMessage, units, awaitingUnitChoice);
+  }
+  if (!activeUnit && opts.sessionEmpreendimentoId) {
+    activeUnit = units.find((u) => u.id === opts.sessionEmpreendimentoId) ?? null;
+  }
+  if (!activeUnit && units.length === 1) {
+    activeUnit = units[0];
+  }
+
+  // Sem unidade identificada e há múltiplas opções: pede seleção sem consultar base vetorial
+  if (!activeUnit) {
+    const listText = units.map((u, idx) => `${idx + 1}. *${u.nome}*`).join("\n");
+    const reply = `Olá! Para te ajudar com precisão, sobre qual das nossas unidades você gostaria de falar?\n\n${listText}\n\nVocê pode responder com o *número* ou o *nome* da unidade.`;
+
+    const telemetry: AttendanceTelemetry = {
+      empreendimento_id: null,
+      empreendimento_nome: null,
+      agente_executado: "orquestrador",
+      houve_delegacao: false,
+      intencao: "selecao_unidade",
+      colecoes_consultadas: ["empreendimentos"],
+      bases_consultadas: [],
+      links_rastreados_gerados: 0,
+      cache_hit: true,
+      modelo_utilizado: null,
+      tokens_entrada: 0,
+      tokens_saida: 0,
+      latencia_ms: Date.now() - started,
+    };
+    void recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
+    return { handled: true, reply, selectedEmpreendimentoId: null, telemetry };
+  }
+
+  // Persiste troca ou escolha inicial de unidade na sessão
+  if (!opts.simulacao && opts.conversationId && opts.sessionEmpreendimentoId !== activeUnit.id) {
+    void admin()
+      .from("conversations")
+      .update({ empreendimento_id: activeUnit.id })
+      .eq("id", opts.conversationId);
+  }
+
+  // 2. Carrega bundle em cache do empreendimento (TTL 10 min com versionamento cross-processo)
+  const { bundle, cacheHit } = await getCachedEmpreendimentoBundle(activeUnit.id);
+  if (!bundle) {
+    return { handled: false, reply: "", selectedEmpreendimentoId: activeUnit.id };
+  }
+
+  // 3. Classificação de intenção + data America/Sao_Paulo + delegação
+  const { intent, isManagerDiscountBait } = classifyCmsIntent(opts.userMessage);
+  const dateParts = getSaoPauloDateParts();
+  const askedDate = resolveAskedDate(opts.userMessage);
+  const { agent: activeAgent, delegated, agentLabel } = await findDelegatedAgent(
+    opts.workspaceId,
+    activeUnit,
+    intent,
+    opts.baseAgent,
+  );
+
+  const db = admin();
+  const colecoesConsultadas = new Set<string>(["empreendimentos"]);
+  const basesConsultadas: string[] = [];
+  const linkHints = new Map<string, { origemTipo: LinkOrigemTipo; origemId?: string | null }>();
+  let trackedGeneratedHere = 0;
+
+  const trackUrl = async (url: string | null | undefined, origemTipo: LinkOrigemTipo, origemId?: string | null) => {
+    if (!url || !/^https?:\/\//i.test(url.trim())) return null;
+    const clean = url.trim();
+    linkHints.set(clean, { origemTipo, origemId });
+    const tracked = await gerarLinkRastreado({
+      workspaceId: opts.workspaceId,
+      empreendimentoId: activeUnit.id,
+      url: clean,
+      origemTipo,
+      origemId,
+      utmMedium: opts.channel,
+      utmCampaign: activeUnit.slug,
+    });
+    if (tracked.linkId) trackedGeneratedHere++;
+    return tracked.shortUrl;
+  };
+
+  // 4. Consultas cirúrgicas por intenção (com filtro de vigência ativo = true e data_fim >= todayIso)
+  const contextSections: string[] = [];
+  const unit = bundle.empreendimento;
+  const contatos = unit.contatos ?? {};
+
+  // Sempre disponibiliza contatos oficiais / SAC da unidade (nunca inventar gerente pessoal)
+  const sacInfo = [
+    contatos.endereco_completo ? `Endereço: ${contatos.endereco_completo}` : null,
+    contatos.telefone ? `Telefone: ${contatos.telefone}` : null,
+    contatos.whatsapp ? `WhatsApp oficial: ${contatos.whatsapp}` : null,
+    contatos.email ? `E-mail: ${contatos.email}` : null,
+    contatos.sac_ou_administracao ? `SAC / Administração: ${contatos.sac_ou_administracao}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  if (sacInfo) {
+    contextSections.push(`[DADOS OFICIAIS DA UNIDADE ${unit.nome.toUpperCase()}]\n${sacInfo}`);
+  }
+
+  if (isManagerDiscountBait) {
+    contextSections.push(
+      `[REGRA DE SEGURANÇA / ANTI-ALUCINAÇÃO]\nO cliente pediu contato direto/WhatsApp de gerente/diretor ou desconto pessoal. Não possuímos nem fornecemos telefones pessoais de gestores. Recuse com educação e ofereça apenas os canais oficiais (SAC/Administração acima).`,
+    );
+  }
+
+  if (intent === "horario_acesso" || intent === "estacionamento_servicos") {
+    const targetIso = askedDate.specificDateIso || dateParts.todayIso;
+    const special = findSpecialHourForDate(unit.horarios_especiais, targetIso);
+    const allSpecials = (unit.horarios_especiais ?? []).filter((h) => h.data >= dateParts.todayIso).slice(0, 4);
+    const padraoStr = (unit.horarios_padrao ?? []).map((h) => `- ${h.area}: ${h.horarios}`).join("\n");
+
+    const lines = [
+      `Data consultada pelo usuário: ${askedDate.label}`,
+      special
+        ? `⚠️ HORÁRIO ESPECIAL PARA ${special.data} (${special.motivo}): ${special.horarios} — PRIORIZE ESTA INFORMAÇÃO SOBRE O HORÁRIO PADRÃO E CITE O MOTIVO.`
+        : "Sem horário especial cadastrado para esta data específica; utilize o horário padrão abaixo.",
+      allSpecials.length > 0
+        ? `Próximos horários especiais cadastrados: ${allSpecials.map((s) => `${s.data} (${s.motivo}: ${s.horarios})`).join(" | ")}`
+        : null,
+      padraoStr ? `Horários padrão:\n${padraoStr}` : "Horários padrão ainda não cadastrados.",
+      unit.estacionamento_e_acesso ? `Estacionamento e Acesso: ${unit.estacionamento_e_acesso}` : null,
+      unit.servicos_e_facilidades?.length
+        ? `Serviços e Facilidades: ${unit.servicos_e_facilidades.join(", ")}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    contextSections.push(`[HORÁRIOS, ESTACIONAMENTO E ACESSO]\n${lines}`);
+  } else if (intent === "busca_diretorio") {
+    colecoesConsultadas.add("diretorio_itens");
+    const matches = searchDirectoryItems(bundle.diretorio, opts.userMessage, 6);
+    if (matches.length > 0) {
+      const formatted = await Promise.all(
+        matches.map(async (item) => {
+          const siteUrl = await trackUrl(item.site_ou_instagram, "diretorio", item.id);
+          return `- *${item.nome}* (${[item.categoria, item.subcategoria].filter(Boolean).join(" / ") || "Diretório"})${item.localizacao ? ` | Localização: ${item.localizacao}` : ""}${item.horario_especifico ? ` | Horário: ${item.horario_especifico}` : ""}${item.telefone_whatsapp ? ` | Contato: ${item.telefone_whatsapp}` : ""}${item.descricao_curta ? ` | ${item.descricao_curta}` : ""}${siteUrl ? ` | Link: ${siteUrl}` : ""}`;
+        }),
+      );
+      contextSections.push(`[ITENS ENCONTRADOS NO DIRETÓRIO DE ${unit.nome}]\n${formatted.join("\n")}`);
+    } else {
+      contextSections.push(
+        `[BUSCA NO DIRETÓRIO DE ${unit.nome}]\nNenhuma loja/opção correspondente encontrada no diretório ativo desta unidade (${bundle.diretorio.length} itens verificados). REGRA: Nunca invente que existe, nunca invente piso ou loja. Informe com simpatia que não localizou no diretório da unidade e ofereça o contato oficial.`,
+      );
+    }
+  } else if (intent === "eventos" || intent === "campanhas") {
+    colecoesConsultadas.add(intent === "eventos" ? "agenda_eventos" : "campanhas_ofertas");
+    colecoesConsultadas.add("lp_banners_carrossel");
+
+    const rangeMin = askedDate.rangeStartIso || dateParts.todayIso;
+    const [evtRes, campRes] = await Promise.all([
+      db
+        .from("agenda_eventos")
+        .select("*")
+        .eq("empreendimento_id", activeUnit.id)
+        .eq("ativo", true)
+        .gte("data_fim", rangeMin)
+        .order("data_inicio", { ascending: true })
+        .limit(8),
+      db
+        .from("campanhas_ofertas")
+        .select("*")
+        .eq("empreendimento_id", activeUnit.id)
+        .eq("ativo", true)
+        .gte("data_fim", rangeMin)
+        .order("data_inicio", { ascending: true })
+        .limit(8),
+    ]);
+
+    const eventos = ((evtRes.data ?? []) as AgendaEventoRow[]).filter((e) => {
+      if (askedDate.isTomorrow || askedDate.isWeekend) {
+        return e.data_inicio <= askedDate.rangeEndIso && e.data_fim >= askedDate.rangeStartIso;
+      }
+      return true;
+    });
+    const campanhas = (campRes.data ?? []) as CampanhaOfertaRow[];
+    const visibleBanners = bundle.banners.filter(
+      (b) => b.visivel_para_agente && (!b.data_fim || b.data_fim >= dateParts.todayIso),
+    );
+
+    const evtLines = await Promise.all(
+      eventos.map(async (e) => {
+        const short = await trackUrl(e.link_detalhes_ou_inscricao, "evento", e.id);
+        return `- *${e.titulo}* (${e.data_inicio} a ${e.data_fim})${e.horarios_texto ? ` | ${e.horarios_texto}` : ""}${e.local_interno ? ` | Local: ${e.local_interno}` : ""} | ${e.gratuito ? "Gratuito" : e.valor_ou_regra || "Consultar valor"}${e.descricao_curta ? ` | ${e.descricao_curta}` : ""}${short ? ` | Link: ${short}` : ""}`;
+      }),
+    );
+
+    const campLines = await Promise.all(
+      campanhas.map(async (c) => {
+        const short = await trackUrl(c.link_regulamento, "campanha", c.id);
+        return `- *${c.titulo}* (${c.data_inicio} a ${c.data_fim})${c.descricao ? ` | ${c.descricao}` : ""}${c.regras_principais ? ` | Regras: ${c.regras_principais}` : ""}${short ? ` | Regulamento: ${short}` : ""}`;
+      }),
+    );
+
+    const bannerLines = await Promise.all(
+      visibleBanners.slice(0, 4).map(async (b) => {
+        const short = await trackUrl(b.cta_url, "banner", b.id);
+        return `- Destaque: ${b.titulo || "Banner"}${b.subtitulo ? ` — ${b.subtitulo}` : ""}${short ? ` | Link: ${short}` : ""}`;
+      }),
+    );
+
+    contextSections.push(
+      `[EVENTOS, CAMPANHAS E DESTAQUES ATIVOS (${askedDate.label})]\n` +
+        `Eventos vigentes:\n${evtLines.length ? evtLines.join("\n") : "- Nenhum evento ativo cadastrado para o período."}\n` +
+        `Campanhas vigentes:\n${campLines.length ? campLines.join("\n") : "- Nenhuma campanha ativa no momento."}` +
+        (bannerLines.length ? `\nDestaques da LP:\n${bannerLines.join("\n")}` : ""),
+    );
+  } else if (intent === "programacao_dinamica") {
+    colecoesConsultadas.add("programacao_dinamica");
+    const { data: progRows } = await db
+      .from("programacao_dinamica")
+      .select("*")
+      .eq("empreendimento_id", activeUnit.id)
+      .eq("ativo", true)
+      .gte("data_fim", dateParts.todayIso)
+      .order("data_inicio", { ascending: true })
+      .limit(12);
+
+    const items = (progRows ?? []) as ProgramacaoDinamicaRow[];
+    if (items.length > 0) {
+      const progLines = await Promise.all(
+        items.map(async (p) => {
+          const short = await trackUrl(p.link_externo, "programacao", p.id);
+          const sessoes = Array.isArray(p.horarios_sessoes)
+            ? p.horarios_sessoes.map((s) => [s.dia, s.hora, s.sala, s.formato, s.preco].filter(Boolean).join(" ")).join(" ; ")
+            : "";
+          return `- *${p.titulo}* [${p.tipo_programacao}${p.classificacao ? ` • ${p.classificacao}` : ""}] (${p.data_inicio} a ${p.data_fim})${sessoes ? ` | Sessões: ${sessoes}` : ""}${short ? ` | Ingressos/Info: ${short}` : ""}`;
+        }),
+      );
+      contextSections.push(`[PROGRAMAÇÃO EM CARTAZ ATIVA]\n${progLines.join("\n")}`);
+    } else {
+      const rawFallback =
+        unit.links_fallback?.programacao_cinema ||
+        unit.links_fallback?.programacao ||
+        unit.links_fallback?.cinema ||
+        unit.links_fallback?.site_oficial ||
+        null;
+      const trackedFallback = await trackUrl(rawFallback, "fallback", `cinema_${activeUnit.id}`);
+      contextSections.push(
+        `[PROGRAMAÇÃO DINÂMICA INDISPONÍVEL NO MOMENTO]\nNão há programação de cinema/agenda carregada agora nesta unidade. REGRA OBRIGATÓRIA: Informe com transparência que a grade atualizada não está carregada aqui no momento${trackedFallback ? ` e envie exatamente este link oficial rastreado para o cliente conferir os filmes e horários: ${trackedFallback}` : " e oriente a consultar os canais oficiais acima"}. Nunca invente títulos ou horários de filmes.`,
+      );
+    }
+  } else if (intent === "comercial_locacao") {
+    const locUrl = await trackUrl(
+      unit.links_fallback?.locacao || unit.links_fallback?.comercial || unit.links_fallback?.site_oficial,
+      "fallback",
+      `locacao_${activeUnit.id}`,
+    );
+    contextSections.push(
+      `[ATENDIMENTO COMERCIAL / LOCAÇÃO EM ${unit.nome}]\nO cliente demonstrou interesse comercial (locação de loja/sala/quiosque). Acolha o interesse, faça no máximo 2 perguntas objetivas (ramo/segmento e metragem ou modelo desejado) e informe que a conversa foi direcionada para a equipe comercial.${locUrl ? ` Link oficial comercial: ${locUrl}` : ""}`,
+    );
+  } else if (intent === "fora_escopo") {
+    contextSections.push(
+      `[FORA DE ESCOPO]\nO assunto está fora do escopo do empreendimento (ex: clima, programação de código, curiosidades gerais). Recuse com leveza e cordialidade em 1 frase e traga o cliente de volta perguntando como pode ajudar sobre o ${unit.nome} (horários, lojas, eventos, cinema ou serviços).`,
+    );
+  } else {
+    // institucional_faq / regras / dúvidas gerais -> blocos visíveis da LP + busca híbrida nas bases isoladas
+    colecoesConsultadas.add("lp_blocos_conteudo");
+    const visibleBlocks = bundle.blocos
+      .filter((b) => b.visivel_para_agente)
+      .slice(0, 6)
+      .map((b) => {
+        const topics = Array.isArray(b.topicos)
+          ? b.topicos.map((t) => `${t.titulo}: ${t.descricao || ""}`).join(" | ")
+          : "";
+        return `### ${b.titulo || b.secao_chave}\n${b.conteudo_texto || ""}${topics ? `\nTópicos: ${topics}` : ""}`;
+      });
+
+    if (visibleBlocks.length > 0) {
+      contextSections.push(`[CONTEÚDO INSTITUCIONAL DO CMS (${unit.nome})]\n${visibleBlocks.join("\n\n")}`);
+    }
+
+    const isolatedIds = filterIsolatedKnowledgeBases(
+      bundle.knowledgeBases,
+      activeAgent?.knowledge_base_ids ?? [],
+      activeUnit.id,
+      unit.base_conhecimento_padrao_id,
+    );
+
+    if (isolatedIds.length > 0) {
+      basesConsultadas.push(...isolatedIds);
+      let ragChunks: Array<{ content: string; metadata?: Record<string, unknown> }> = [];
+      try {
+        const qVec = await generateEmbedding768(opts.userMessage);
+        const { data: hybrid, error: hErr } = await db.rpc("search_knowledge_hybrid", {
+          p_workspace_id: opts.workspaceId,
+          p_query: opts.userMessage,
+          p_base_ids: isolatedIds,
+          p_query_embedding: qVec ? `[${qVec.join(",")}]` : null,
+          p_limit: 5,
+        });
+        if (!hErr && Array.isArray(hybrid) && hybrid.length > 0) {
+          ragChunks = hybrid as Array<{ content: string; metadata?: Record<string, unknown> }>;
+        }
+      } catch {
+        // Fallback para busca lexical existente
+      }
+
+      if (ragChunks.length === 0) {
+        const lex = await searchKnowledge(opts.workspaceId, opts.userMessage, isolatedIds, 5);
+        ragChunks = lex.map((r) => ({ content: r.content, metadata: r.metadata }));
+      }
+
+      if (ragChunks.length > 0) {
+        contextSections.push(
+          `[BASES DE CONHECIMENTO ISOLADAS PARA ${unit.nome}]\n` +
+            ragChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
+        );
+      }
+    }
+  }
+
+  // 5. Chamada ao modelo econômico Tier 1 (histórico limitado a 6 mensagens)
+  const activeProvider = await resolveActiveAiProvider();
+  if (!activeProvider) {
+    const fallbackReply = "Recebi sua mensagem! Em instantes nossa equipe responde por aqui.";
+    const telemetry: AttendanceTelemetry = {
+      empreendimento_id: activeUnit.id,
+      empreendimento_nome: unit.nome,
+      agente_executado: agentLabel,
+      houve_delegacao: delegated,
+      intencao: intent,
+      colecoes_consultadas: Array.from(colecoesConsultadas),
+      bases_consultadas: basesConsultadas,
+      links_rastreados_gerados: trackedGeneratedHere,
+      cache_hit: cacheHit,
+      modelo_utilizado: null,
+      tokens_entrada: 0,
+      tokens_saida: 0,
+      latencia_ms: Date.now() - started,
+    };
+    void recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
+    return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, telemetry };
+  }
+
+  const agentExt = activeAgent as (AgentRow & { modelo_ia?: string | null }) | null;
+  const chosenModel = resolveTieredModel(activeProvider, 1, agentExt?.modelo_ia);
+
+  const contactMem = opts.contactContext
+    ? [
+        opts.contactContext.contactName ? `Cliente: ${opts.contactContext.contactName}` : null,
+        opts.contactContext.companyName ? `Empresa/Loja: ${opts.contactContext.companyName}` : null,
+        opts.contactContext.isKnownCustomer
+          ? `Cliente identificado (${opts.contactContext.openTicketsCount ?? 0} chamado(s) em aberto)`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" | ")
+    : "";
+
+  const isWa = opts.channel === "whatsapp" || opts.channel === "webchat";
+  const channelRule = isWa
+    ? "parágrafos curtos e naturais (máx. 1500 caracteres)"
+    : "sem markdown pesado, adequado para Direct do Instagram (máx. 900 caracteres)";
+
+  const systemPrompt = `Você é ${activeAgent?.name || "a assistente virtual"} do empreendimento *${unit.nome}* (${unit.tipo_negocio}).
+Data/hora atual em Brasília (America/Sao_Paulo): ${dateParts.formattedFullPtBr} (ISO hoje: ${dateParts.todayIso}).
+Tom de voz: ${activeAgent?.tone_of_voice || "Acolhedor, claro, simpático e objetivo"}.
+${contactMem ? `Memória do cliente: ${contactMem}\n` : ""}
+${activeAgent?.instructions ? `Instruções adicionais do perfil:\n${activeAgent.instructions}\n` : ""}
+
+=== CONTEXTO VERIFICADO NO CMS (FONTE ÚNICA DE VERDADE) ===
+${contextSections.join("\n\n")}
+================================================================
+
+Regras obrigatórias:
+1. ZERO ALUCINAÇÃO: Responda apenas com os dados acima ou com o que está no histórico. Se algo não estiver cadastrado para *${unit.nome}*, diga com simpatia que não consta no momento e ofereça o canal oficial acima.
+2. UNIDADE ATIVA: Você está respondendo sobre *${unit.nome}*. Nunca misture informações de outros empreendimentos.
+3. DATAS E FERIADOS: Utilize sempre a data atual de Brasília (${dateParts.todayIso}) e priorize horários especiais quando aplicáveis. Nunca cite eventos expirados.
+4. LINKS: Preserve exatamente as URLs rastreadas fornecidas no contexto acima; não invente links.
+5. ABERTURA DE CHAMADO / ROTEAMENTO: ${
+    intent === "comercial_locacao"
+      ? "Inclua a tag oculta [[ROUTE:commercial]] ao final da resposta quando confirmar interesse em locação/comercial."
+      : opts.contactContext?.portalUrl
+      ? `Se o cliente confirmar abertura de chamado técnico com assunto e descrição, use [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]] ou sugira o portal ${opts.contactContext.portalUrl}.`
+      : "Mantenha respostas naturais e objetivas."
+  }
+6. FORMATO: ${channelRule}.`;
+
+  const llmRes = await callLlmWithUsage({
+    provider: activeProvider.provider,
+    apiKey: activeProvider.apiKey,
+    model: chosenModel,
+    baseUrl: activeProvider.baseUrl,
+    systemPrompt,
+    history: recentHistory.length ? recentHistory : [{ role: "user", content: opts.userMessage }],
+    temperature: 0.3,
+    maxTokens: isWa ? 550 : 380,
+    timeoutMs: 20_000,
+    workspaceId: opts.workspaceId,
+    channel: opts.channel,
+    source: opts.simulacao ? "cms_simulator" : "cms_unified_agent",
+  });
+
+  // Garante que qualquer URL adicional devolvida pela IA também vire link rastreável
+  const trackedOut = await replaceUrlsWithTrackedLinks(llmRes.text.trim(), {
+    workspaceId: opts.workspaceId,
+    empreendimentoId: activeUnit.id,
+    utmMedium: opts.channel,
+    utmCampaign: activeUnit.slug,
+    linkHints,
+  });
+
+  const finalReply = trackedOut.text.slice(0, isWa ? 1600 : 950) || "Desculpe, não consegui responder agora.";
+  const telemetry: AttendanceTelemetry = {
+    empreendimento_id: activeUnit.id,
+    empreendimento_nome: unit.nome,
+    agente_executado: agentLabel,
+    houve_delegacao: delegated,
+    intencao: intent,
+    colecoes_consultadas: Array.from(colecoesConsultadas),
+    bases_consultadas: basesConsultadas,
+    links_rastreados_gerados: trackedGeneratedHere + trackedOut.generatedCount,
+    cache_hit: cacheHit,
+    modelo_utilizado: llmRes.model,
+    tokens_entrada: llmRes.inputTokens,
+    tokens_saida: llmRes.outputTokens,
+    latencia_ms: Date.now() - started,
+  };
+
+  void recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
+
+  return {
+    handled: true,
+    reply: finalReply,
+    selectedEmpreendimentoId: activeUnit.id,
+    telemetry,
+  };
+}
