@@ -81,19 +81,6 @@ async function findDelegatedAgent(
   intent: CmsIntent,
   baseAgent?: AgentRow | null,
 ): Promise<{ agent: AgentRow | null; delegated: boolean; agentLabel: string }> {
-  if (unit.agente_customizado_id) {
-    const { data: custom } = await admin()
-      .from("ai_agents")
-      .select("*")
-      .eq("id", unit.agente_customizado_id)
-      .eq("workspace_id", workspaceId)
-      .eq("status", "active")
-      .maybeSingle<AgentRow>();
-    if (custom) {
-      return { agent: custom, delegated: true, agentLabel: `custom:${custom.name}` };
-    }
-  }
-
   if (intent === "comercial_locacao" || intent === "suporte_chamado") {
     const { data: candidates } = await admin()
       .from("ai_agents")
@@ -117,6 +104,19 @@ async function findDelegatedAgent(
 
     if (specialist && specialist.id !== baseAgent?.id) {
       return { agent: specialist, delegated: true, agentLabel: `especialista:${specialist.name}` };
+    }
+  }
+
+  if (unit.agente_customizado_id) {
+    const { data: custom } = await admin()
+      .from("ai_agents")
+      .select("*")
+      .eq("id", unit.agente_customizado_id)
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .maybeSingle<AgentRow>();
+    if (custom) {
+      return { agent: custom, delegated: true, agentLabel: `custom:${custom.name}` };
     }
   }
 

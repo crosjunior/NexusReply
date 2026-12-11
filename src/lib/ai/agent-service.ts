@@ -65,6 +65,10 @@ export async function findActiveAgentForChannel(
     });
     if (areaMatch) return areaMatch;
   }
+  const orchestrator = channelRows.find(
+    (a) => (a as unknown as { papel?: string | null }).papel === "orquestrador",
+  );
+  if (orchestrator) return orchestrator;
   return (
     rows.find((a) => Array.isArray(a.channels) && a.channels.includes(channel)) ??
     rows.find((a) => !Array.isArray(a.channels) || a.channels.length === 0) ??
