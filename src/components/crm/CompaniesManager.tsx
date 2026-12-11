@@ -6,11 +6,19 @@ import { Plus, Pencil, Archive, Search, Building2, Download } from "lucide-react
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/page";
 import { archiveCompany, saveCompany, type CompanyInput } from "@/app/app/crm/actions";
+import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
+import { formatOwnershipBadge, type DomainOwnershipOptions, type DomainVisibilityScope } from "@/lib/company/rules";
 import { fmtMoney } from "@/lib/crm/format";
 import { toCsv } from "@/lib/crm/import";
 
 export interface CompanyRow {
   id: string;
+  workspace_id?: string;
+  visibility_scope?: DomainVisibilityScope;
+  shared_workspace_ids?: string[];
+  owner_group_id?: string | null;
+  owner_badge?: string;
+  can_edit_record?: boolean;
   name: string;
   trade_name: string | null;
   cnpj: string | null;
@@ -41,11 +49,13 @@ export function CompaniesManager({
   canCreate,
   canEdit,
   canDelete,
+  ownershipOptions,
 }: {
   initial: CompanyRow[];
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  ownershipOptions?: DomainOwnershipOptions;
 }) {
   const [items, setItems] = useState<CompanyRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
@@ -66,7 +76,13 @@ export function CompaniesManager({
   });
 
   function openNew() {
-    setForm(EMPTY);
+    setForm({
+      ...EMPTY,
+      target_workspace_id: ownershipOptions?.activeWorkspaceId,
+      visibility_scope: "company",
+      shared_workspace_ids: [],
+      owner_group_id: null,
+    });
     setTagsText("");
     setMsg(null);
     setOpen(true);
@@ -75,6 +91,10 @@ export function CompaniesManager({
   function openEdit(c: CompanyRow) {
     setForm({
       id: c.id,
+      target_workspace_id: c.workspace_id || ownershipOptions?.activeWorkspaceId,
+      visibility_scope: c.visibility_scope ?? "company",
+      shared_workspace_ids: c.shared_workspace_ids ?? [],
+      owner_group_id: c.owner_group_id ?? null,
       name: c.name,
       trade_name: c.trade_name ?? "",
       cnpj: c.cnpj ?? "",
@@ -98,10 +118,29 @@ export function CompaniesManager({
       const r = await saveCompany({ ...form, tags });
       if (r.ok && r.data) {
         const cleanCnpj = form.cnpj?.replace(/\D/g, "") || null;
+        const ownerWs = form.target_workspace_id || ownershipOptions?.activeWorkspaceId || "";
+        const scope = form.visibility_scope ?? "company";
+        const sharedIds = form.shared_workspace_ids ?? [];
+        const groupId = form.owner_group_id ?? null;
         setItems((prev) => {
           const existing = prev.find((x) => x.id === r.data!.id);
           const row: CompanyRow = {
             id: r.data!.id,
+            workspace_id: ownerWs,
+            visibility_scope: scope,
+            shared_workspace_ids: sharedIds,
+            owner_group_id: groupId,
+            owner_badge: ownershipOptions
+              ? formatOwnershipBadge({
+                  recordWorkspaceId: ownerWs,
+                  activeWorkspaceId: ownershipOptions.activeWorkspaceId,
+                  visibilityScope: scope,
+                  sharedWorkspaceIds: sharedIds,
+                  ownerCompanyName: ownershipOptions.companyNamesById[ownerWs],
+                  ownerGroupName: groupId ? ownershipOptions.groupNamesById[groupId] : null,
+                })
+              : existing?.owner_badge,
+            can_edit_record: true,
             name: form.name.trim(),
             trade_name: form.trade_name?.trim() || null,
             cnpj: cleanCnpj,
@@ -125,7 +164,7 @@ export function CompaniesManager({
   }
 
   function archive(c: CompanyRow) {
-    if (!confirm(`Arquivar a empresa "${c.name}"? Ela deixará de aparecer nas listas.`)) return;
+    if (!confirm(`Arquivar o cliente "${c.trade_name || c.name}"? Ele deixará de aparecer nas listas.`)) return;
     const prevItems = items;
     setItems((prev) => prev.filter((x) => x.id !== c.id));
     start(async () => {
@@ -145,7 +184,7 @@ export function CompaniesManager({
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `empresas-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `clientes-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   }
 
@@ -154,7 +193,7 @@ export function CompaniesManager({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <label className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-          <input className="input pl-9" placeholder="Buscar por nome, CNPJ ou e-mail..." value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar empresas" />
+          <input className="input pl-9" placeholder="Buscar por nome, CNPJ ou e-mail..." value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar clientes" />
         </label>
         <select className="input sm:w-48" value={segment} onChange={(e) => setSegment(e.target.value)} aria-label="Filtrar segmento">
           <option value="">Todos os segmentos</option>
@@ -167,19 +206,19 @@ export function CompaniesManager({
         </button>
         {canCreate && (
           <button type="button" onClick={openNew} className="btn-primary">
-            <Plus className="h-4 w-4" /> Nova empresa
+            <Plus className="h-4 w-4" /> Novo cliente
           </button>
         )}
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title="Nenhuma empresa encontrada" description="Cadastre contas B2B para vincular contatos, negócios e chamados." />
+        <EmptyState title="Nenhum cliente encontrado" description="Cadastre clientes B2B para vincular contatos, negócios e chamados." />
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-zinc-50 text-left text-xs text-zinc-500">
               <tr>
-                <th className="px-4 py-3 font-medium">Empresa</th>
+                <th className="px-4 py-3 font-medium">Cliente</th>
                 <th className="hidden px-4 py-3 font-medium md:table-cell">CNPJ</th>
                 <th className="hidden px-4 py-3 font-medium lg:table-cell">Segmento / porte</th>
                 <th className="px-4 py-3 font-medium">Contatos</th>
@@ -188,7 +227,9 @@ export function CompaniesManager({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
-              {filtered.map((c) => (
+              {filtered.map((c) => {
+                const canMutateRow = c.can_edit_record !== false;
+                return (
                 <tr key={c.id} className="hover:bg-zinc-50/60">
                   <td className="px-4 py-3">
                     <Link href={`/app/crm/companies/${c.id}`} className="flex items-center gap-3">
@@ -196,7 +237,14 @@ export function CompaniesManager({
                         <Building2 className="h-4 w-4" />
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-zinc-900 hover:text-brand-700">{c.trade_name || c.name}</span>
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="truncate font-semibold text-zinc-900 hover:text-brand-700">{c.trade_name || c.name}</span>
+                          {c.owner_badge && (
+                            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                              {c.owner_badge}
+                            </span>
+                          )}
+                        </span>
                         <span className="block truncate text-xs text-zinc-500">
                           {c.trade_name ? c.name : c.email || c.website || "—"}
                           {c.parent_id && ` · filial de ${nameById.get(c.parent_id) ?? "matriz"}`}
@@ -210,12 +258,12 @@ export function CompaniesManager({
                   <td className="hidden px-4 py-3 text-xs font-semibold text-emerald-700 sm:table-cell">{fmtMoney(c.open_pipeline)}</td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1">
-                      {canEdit && (
+                      {canEdit && canMutateRow && (
                         <button type="button" onClick={() => openEdit(c)} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100" title="Editar" aria-label={`Editar ${c.name}`}>
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      {canDelete && (
+                      {canDelete && canMutateRow && (
                         <button type="button" disabled={pending} onClick={() => archive(c)} className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100" title="Arquivar" aria-label={`Arquivar ${c.name}`}>
                           <Archive className="h-3.5 w-3.5" />
                         </button>
@@ -223,7 +271,8 @@ export function CompaniesManager({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -232,7 +281,7 @@ export function CompaniesManager({
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title={form.id ? "Editar empresa" : "Nova empresa"}
+        title={form.id ? "Editar cliente" : "Novo cliente"}
         size="xl"
         footer={
           <>
@@ -240,13 +289,30 @@ export function CompaniesManager({
               Cancelar
             </button>
             <button type="submit" form="company-form" className="btn-primary" disabled={pending}>
-              {pending ? "Salvando..." : "Salvar empresa"}
+              {pending ? "Salvando..." : "Salvar cliente"}
             </button>
           </>
         }
       >
         <form id="company-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
+          <CompanyOwnershipField
+            options={ownershipOptions}
+            allowSharing
+            workspaceId={form.target_workspace_id || ownershipOptions?.activeWorkspaceId || ""}
+            visibilityScope={form.visibility_scope ?? "company"}
+            sharedWorkspaceIds={form.shared_workspace_ids ?? []}
+            ownerGroupId={form.owner_group_id ?? null}
+            onChange={(next) =>
+              setForm({
+                ...form,
+                target_workspace_id: next.workspaceId,
+                visibility_scope: next.visibilityScope,
+                shared_workspace_ids: next.sharedWorkspaceIds,
+                owner_group_id: next.ownerGroupId,
+              })
+            }
+          />
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Razão social / nome" required>
               <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />

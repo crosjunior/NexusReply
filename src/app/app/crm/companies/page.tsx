@@ -1,5 +1,11 @@
 import { Building2 } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
+import {
+  buildSharedDomainOrFilter,
+  loadCompanyGroupIdsForWorkspace,
+  loadOwnershipOptionsForUser,
+} from "@/lib/company/multi-company";
+import { canEditOwnedRecord, formatOwnershipBadge, type DomainVisibilityScope } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
 import { PageHeader } from "@/components/ui/page";
 import { CompaniesManager, type CompanyRow } from "@/components/crm/CompaniesManager";
@@ -9,13 +15,41 @@ export const dynamic = "force-dynamic";
 export default async function CompaniesPage() {
   const ctx = await getCrmContext();
   const db = admin();
-  const [companiesRes, contactsRes, dealsRes] = await Promise.all([
-    db
+
+  const [ownershipOptions, groupIds] = await Promise.all([
+    loadOwnershipOptionsForUser(ctx),
+    loadCompanyGroupIdsForWorkspace(ctx.workspaceId),
+  ]);
+  const writableIds = ownershipOptions.writableCompanies.map((c) => c.workspaceId);
+  const canEditActive = ctx.can("companies", "U");
+  const canDeleteActive = ctx.can("companies", "D");
+
+  const extendedCols =
+    "id, workspace_id, visibility_scope, shared_workspace_ids, owner_group_id, name, trade_name, cnpj, segment, size, website, phone, email, parent_id, tags, notes, created_at";
+  const baseCols =
+    "id, workspace_id, name, trade_name, cnpj, segment, size, website, phone, email, parent_id, tags, notes, created_at";
+
+  let companiesData: Array<Record<string, unknown>> = [];
+  const extRes = await db
+    .from("companies")
+    .select(extendedCols)
+    .or(buildSharedDomainOrFilter(ctx.workspaceId, groupIds))
+    .is("deleted_at", null)
+    .order("name");
+
+  if (!extRes.error) {
+    companiesData = (extRes.data ?? []) as Array<Record<string, unknown>>;
+  } else {
+    const fbRes = await db
       .from("companies")
-      .select("id, name, trade_name, cnpj, segment, size, website, phone, email, parent_id, tags, notes, created_at")
+      .select(baseCols)
       .eq("workspace_id", ctx.workspaceId)
       .is("deleted_at", null)
-      .order("name"),
+      .order("name");
+    companiesData = (fbRes.data ?? []) as Array<Record<string, unknown>>;
+  }
+
+  const [contactsRes, dealsRes] = await Promise.all([
     db.from("contacts").select("company_id").eq("workspace_id", ctx.workspaceId).not("company_id", "is", null),
     db.from("deals").select("company_id, value, status").eq("workspace_id", ctx.workspaceId).not("company_id", "is", null),
   ]);
@@ -27,25 +61,50 @@ export default async function CompaniesPage() {
     if (d.status === "open") pipeline.set(d.company_id as string, (pipeline.get(d.company_id as string) ?? 0) + Number(d.value || 0));
   }
 
-  const rows: CompanyRow[] = (companiesRes.data ?? []).map((c) => ({
-    ...(c as CompanyRow),
-    contacts_count: contactCount.get(c.id) ?? 0,
-    open_pipeline: pipeline.get(c.id) ?? 0,
-  }));
+  const rows: CompanyRow[] = companiesData.map((c) => {
+    const wsId = (c.workspace_id as string) || ctx.workspaceId;
+    const scope = ((c.visibility_scope as string) || "company") as DomainVisibilityScope;
+    const sharedIds = (c.shared_workspace_ids as string[] | null) ?? [];
+    const ownerGroupId = (c.owner_group_id as string | null) ?? null;
+
+    return {
+      ...(c as unknown as CompanyRow),
+      workspace_id: wsId,
+      visibility_scope: scope,
+      shared_workspace_ids: sharedIds,
+      owner_group_id: ownerGroupId,
+      owner_badge: formatOwnershipBadge({
+        recordWorkspaceId: wsId,
+        activeWorkspaceId: ctx.workspaceId,
+        visibilityScope: scope,
+        sharedWorkspaceIds: sharedIds,
+        ownerCompanyName: ownershipOptions.companyNamesById[wsId],
+        ownerGroupName: ownerGroupId ? ownershipOptions.groupNamesById[ownerGroupId] : null,
+      }),
+      can_edit_record: canEditOwnedRecord({
+        recordWorkspaceId: wsId,
+        writableCompanyIds: writableIds,
+        canEditActive,
+      }),
+      contacts_count: contactCount.get(c.id as string) ?? 0,
+      open_pipeline: pipeline.get(c.id as string) ?? 0,
+    };
+  });
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
       <PageHeader
         icon={Building2}
-        title="Empresas e contas"
-        description="Cadastro B2B com CNPJ validado, hierarquia matriz/filial, contatos e pipeline vinculados."
-        breadcrumb={[{ label: "CRM" }, { label: "Empresas" }]}
+        title="Clientes"
+        description="Cadastro de clientes B2B com CNPJ validado, domínio por empresa ou Workspace, contatos e pipeline vinculados."
+        breadcrumb={[{ label: "CRM" }, { label: "Clientes" }]}
       />
       <CompaniesManager
         initial={rows}
         canCreate={ctx.can("companies", "C")}
-        canEdit={ctx.can("companies", "U")}
-        canDelete={ctx.can("companies", "D")}
+        canEdit={canEditActive}
+        canDelete={canDeleteActive}
+        ownershipOptions={ownershipOptions}
       />
     </div>
   );

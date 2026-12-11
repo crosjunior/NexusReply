@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { assertAdminForDelete, assertCan, getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
+import { resolveRecordOwnership } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
 import { decrypt } from "@/lib/crypto";
 import { getUserProfile } from "@/lib/instagram/api";
@@ -45,6 +47,7 @@ export interface CrmContact {
 
 export interface ContactInput {
   id?: string;
+  target_workspace_id?: string;
   name: string;
   email?: string;
   phone_number?: string;
@@ -107,13 +110,28 @@ export async function saveContactAction(input: ContactInput) {
   const { workspaceId, userId } = ctx;
   const db = admin();
 
+  const ownershipOptions = await loadOwnershipOptionsForUser(ctx);
+  let resolvedWsId = workspaceId;
+  try {
+    const resolved = resolveRecordOwnership({
+      requestedWorkspaceId: input.target_workspace_id,
+      activeWorkspaceId: workspaceId,
+      writableCompanyIds: ownershipOptions.writableCompanies.map((c) => c.workspaceId),
+      managedGroups: ownershipOptions.managedGroups,
+      allowSharing: false,
+    });
+    resolvedWsId = resolved.workspaceId;
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Empresa sem permissão." };
+  }
+
   const cleanPhone = input.phone_number?.replace(/\D/g, "") || null;
   const cleanUser = input.username?.trim().replace(/^@/, "") || null;
   let profilePic = input.profile_pic?.trim() || null;
 
   // Tenta recuperar foto do WhatsApp automaticamente se não houver foto ainda
   if (!profilePic && cleanPhone) {
-    const senders = await listActiveWaSenders(workspaceId);
+    const senders = await listActiveWaSenders(resolvedWsId);
     const evo = senders.find((s) => s.provider === "evolution" && s.instanceName);
     if (evo?.instanceName) {
       profilePic = await fetchEvolutionProfilePic(evo.instanceName, cleanPhone);
@@ -121,7 +139,7 @@ export async function saveContactAction(input: ContactInput) {
   }
 
   const payload = {
-    workspace_id: workspaceId,
+    workspace_id: resolvedWsId,
     name: input.name.trim() || null,
     email: input.email?.trim() || null,
     phone_number: cleanPhone,
@@ -147,7 +165,8 @@ export async function saveContactAction(input: ContactInput) {
       .eq("id", input.id)
       .eq("workspace_id", workspaceId)
       .maybeSingle();
-    if (existing?.owner_user_id && existing.owner_user_id !== userId && !isAdminUser(ctx)) {
+    if (!existing) return { ok: false, error: "Contato não encontrado nesta empresa." };
+    if (existing.owner_user_id && existing.owner_user_id !== userId && !isAdminUser(ctx)) {
       return { ok: false, error: "Apenas o dono do contato ou Administrador pode editar este contato." };
     }
     const { data, error } = await db

@@ -31,6 +31,8 @@ import {
   type ParsedContactRow,
 } from "@/lib/contacts/constants";
 import { TagEditor } from "@/components/TagEditor";
+import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
+import type { DomainOwnershipOptions } from "@/lib/company/rules";
 import { WhatsAppIcon, InstagramIcon } from "@/components/inbox/Inbox";
 import {
   type ActiveWaSender,
@@ -71,6 +73,7 @@ export function ContactsManager({
   currentUserId = "",
   isAdmin = false,
   teamMembers = [],
+  ownershipOptions,
 }: {
   initialContacts: CrmContact[];
   templates: MessageTemplateRow[];
@@ -79,6 +82,7 @@ export function ContactsManager({
   currentUserId?: string;
   isAdmin?: boolean;
   teamMembers?: TeamMemberOption[];
+  ownershipOptions?: DomainOwnershipOptions;
 }) {
   const [contacts, setContacts] = useState<CrmContact[]>(initialContacts);
   const [search, setSearch] = useState("");
@@ -99,6 +103,7 @@ export function ContactsManager({
   // Modal Criar / Editar Contato
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
+  const [targetWorkspaceId, setTargetWorkspaceId] = useState(ownershipOptions?.activeWorkspaceId ?? "");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -163,6 +168,7 @@ export function ContactsManager({
 
   function openNew() {
     setEditingId(undefined);
+    setTargetWorkspaceId(ownershipOptions?.activeWorkspaceId ?? "");
     setName("");
     setEmail("");
     setPhone("");
@@ -183,6 +189,7 @@ export function ContactsManager({
 
   function openEdit(c: CrmContact) {
     setEditingId(c.id);
+    setTargetWorkspaceId(c.workspace_id || ownershipOptions?.activeWorkspaceId || "");
     setName(c.name ?? "");
     setEmail(c.email ?? "");
     setPhone(c.phone_number ?? "");
@@ -252,6 +259,7 @@ export function ContactsManager({
     setFormError(null);
     const res = await saveContactAction({
       id: editingId,
+      target_workspace_id: targetWorkspaceId || undefined,
       name,
       email,
       phone_number: phone,
@@ -274,9 +282,19 @@ export function ContactsManager({
     }
 
     const saved = res.contact;
-    setContacts((prev) => (editingId ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev]));
+    const activeWs = ownershipOptions?.activeWorkspaceId;
+    if (activeWs && saved.workspace_id !== activeWs) {
+      setContacts((prev) => prev.filter((c) => c.id !== saved.id));
+      const companyLabel = ownershipOptions?.companyNamesById[saved.workspace_id] || "outra empresa";
+      setFeedback({
+        type: "success",
+        text: `Contato "${saved.name || saved.phone_number || saved.email}" salvo na empresa ${companyLabel}!`,
+      });
+    } else {
+      setContacts((prev) => (editingId ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev]));
+      setFeedback({ type: "success", text: `Contato "${saved.name || saved.phone_number || saved.email}" salvo!` });
+    }
     setFormOpen(false);
-    setFeedback({ type: "success", text: `Contato "${saved.name || saved.phone_number || saved.email}" salvo!` });
   }
 
   function handleArchive(c: CrmContact, archived: boolean) {
@@ -775,6 +793,12 @@ export function ContactsManager({
             </div>
 
             <form id="contact-edit-form" onSubmit={handleSaveContact} className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
+              <CompanyOwnershipField
+                options={ownershipOptions}
+                allowSharing={false}
+                workspaceId={targetWorkspaceId || ownershipOptions?.activeWorkspaceId || ""}
+                onChange={(next) => setTargetWorkspaceId(next.workspaceId)}
+              />
               {/* Foto + Recuperar do IG/WA */}
               <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5">
                 {profilePic ? (

@@ -1,5 +1,6 @@
 import { requireSession } from "@/lib/supabase/server";
 import { getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
 import { admin } from "@/lib/supabase/admin";
 import { ContactsManager, type TeamMemberOption } from "@/components/contacts/ContactsManager";
 import { listActiveWaSenders, type CrmContact } from "./actions";
@@ -11,7 +12,7 @@ export default async function ContactsPage() {
   const [{ user, workspaceId }, ctx] = await Promise.all([requireSession(), getCrmContext()]);
   const db = admin();
 
-  const [contactsRes, tplRes, waSenders, membersRes] = await Promise.all([
+  const [contactsRes, tplRes, waSenders, membersRes, ownershipOptions] = await Promise.all([
     db
       .from("contacts")
       .select("*")
@@ -27,6 +28,7 @@ export default async function ContactsPage() {
       .eq("workspace_id", workspaceId)
       .eq("status", "active")
       .order("display_name", { ascending: true }),
+    loadOwnershipOptionsForUser(ctx),
   ]);
 
   const contacts = (contactsRes.data ?? []) as CrmContact[];
@@ -42,6 +44,7 @@ export default async function ContactsPage() {
       currentUserId={ctx.userId}
       isAdmin={isAdminUser(ctx)}
       teamMembers={teamMembers}
+      ownershipOptions={ownershipOptions}
     />
   );
 }

@@ -2,10 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
-import { assertAdminForDelete, assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { assertAdminForDelete, assertCan, fail, ForbiddenError, getCrmContext, type ActionResult } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import { isValidCnpj, normalizeCnpj, normalizeEmail, normalizePhone } from "@/lib/crm/import";
 import { runAutomations } from "@/lib/crm/automation-runner";
+import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
+import { canEditOwnedRecord, resolveRecordOwnership, type DomainVisibilityScope } from "@/lib/company/rules";
 import {
   formatProductDescription,
   normalizeSearchText,
@@ -18,6 +20,10 @@ import {
 // ---------------------------------------------------------------------
 export interface CompanyInput {
   id?: string;
+  target_workspace_id?: string;
+  visibility_scope?: DomainVisibilityScope;
+  shared_workspace_ids?: string[];
+  owner_group_id?: string | null;
   name: string;
   trade_name?: string;
   cnpj?: string;
@@ -36,23 +42,53 @@ export async function saveCompany(input: CompanyInput): Promise<ActionResult<{ i
     const ctx = await getCrmContext();
     assertCan(ctx, "companies", input.id ? "U" : "C");
     const name = input.name?.trim();
-    if (!name) return { ok: false, error: "Informe a razão social/nome da empresa." };
+    if (!name) return { ok: false, error: "Informe a razão social/nome do cliente." };
     if (input.cnpj && !isValidCnpj(input.cnpj)) return { ok: false, error: "CNPJ inválido. Verifique os dígitos." };
     if (input.email && !normalizeEmail(input.email)) return { ok: false, error: "E-mail inválido." };
-    if (input.id && input.parent_id === input.id) return { ok: false, error: "Uma empresa não pode ser matriz de si mesma." };
+    if (input.id && input.parent_id === input.id) return { ok: false, error: "Um cliente não pode ser matriz de si mesmo." };
 
     const db = admin();
+    const ownershipOptions = await loadOwnershipOptionsForUser(ctx);
+    const writableIds = ownershipOptions.writableCompanies.map((c) => c.workspaceId);
+
+    let existingRow: Record<string, unknown> | null = null;
+    if (input.id) {
+      const { data: before } = await db.from("companies").select("*").eq("id", input.id).maybeSingle();
+      if (!before) return { ok: false, error: "Cliente não encontrado." };
+      if (
+        !canEditOwnedRecord({
+          recordWorkspaceId: before.workspace_id as string,
+          writableCompanyIds: writableIds,
+          canEditActive: true,
+        })
+      ) {
+        throw new ForbiddenError("Somente administradores da empresa dona deste cliente podem alterá-lo.");
+      }
+      existingRow = before as Record<string, unknown>;
+    }
+
+    const resolved = resolveRecordOwnership({
+      requestedWorkspaceId: input.target_workspace_id ?? (existingRow?.workspace_id as string | undefined),
+      requestedScope: input.visibility_scope ?? "company",
+      requestedSharedIds: input.shared_workspace_ids ?? [],
+      requestedGroupId: input.owner_group_id ?? null,
+      activeWorkspaceId: ctx.workspaceId,
+      writableCompanyIds: writableIds,
+      managedGroups: ownershipOptions.managedGroups,
+      allowSharing: true,
+    });
+
     const cnpj = normalizeCnpj(input.cnpj);
     if (cnpj) {
-      let q = db.from("companies").select("id").eq("workspace_id", ctx.workspaceId).eq("cnpj", cnpj).is("deleted_at", null);
+      let q = db.from("companies").select("id").eq("workspace_id", resolved.workspaceId).eq("cnpj", cnpj).is("deleted_at", null);
       if (input.id) q = q.neq("id", input.id);
       const { data: dup } = await q.limit(1);
-      if (dup && dup.length) return { ok: false, error: "Já existe uma empresa cadastrada com este CNPJ." };
+      if (dup && dup.length) return { ok: false, error: "Já existe um cliente cadastrado com este CNPJ nesta empresa." };
     }
 
     const website = input.website?.trim() || null;
-    const payload = {
-      workspace_id: ctx.workspaceId,
+    const basePayload = {
+      workspace_id: resolved.workspaceId,
       name,
       trade_name: input.trade_name?.trim() || null,
       cnpj,
@@ -67,24 +103,47 @@ export async function saveCompany(input: CompanyInput): Promise<ActionResult<{ i
       notes: input.notes?.trim() || null,
       updated_at: new Date().toISOString(),
     };
+    const extendedPayload = {
+      ...basePayload,
+      visibility_scope: resolved.visibilityScope,
+      shared_workspace_ids: resolved.sharedWorkspaceIds,
+      owner_group_id: resolved.ownerGroupId,
+    };
 
-    if (input.id) {
-      const { data: before } = await db.from("companies").select("*").eq("id", input.id).eq("workspace_id", ctx.workspaceId).maybeSingle();
-      const { error } = await db.from("companies").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+    if (input.id && existingRow) {
+      let { error } = await db
+        .from("companies")
+        .update(extendedPayload)
+        .eq("id", input.id)
+        .eq("workspace_id", existingRow.workspace_id as string);
+      if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
+        ({ error } = await db
+          .from("companies")
+          .update(basePayload)
+          .eq("id", input.id)
+          .eq("workspace_id", existingRow.workspace_id as string));
+      }
       if (error) throw error;
-      await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "update", entity: "company", entityId: input.id, summary: `Empresa ${name} atualizada`, before, after: payload });
+      await logAudit(resolved.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "update", entity: "company", entityId: input.id, summary: `Cliente ${name} atualizado`, before: existingRow, after: extendedPayload });
       revalidatePath("/app/crm/companies");
       revalidatePath(`/app/crm/companies/${input.id}`);
       return { ok: true, data: { id: input.id } };
     }
 
-    const { data, error } = await db
+    let { data, error } = await db
       .from("companies")
-      .insert({ ...payload, owner_user_id: ctx.userId })
+      .insert({ ...extendedPayload, owner_user_id: ctx.userId })
       .select("id")
       .single();
-    if (error) throw error;
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "company", entityId: data.id, summary: `Empresa ${name} criada` });
+    if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
+      ({ data, error } = await db
+        .from("companies")
+        .insert({ ...basePayload, owner_user_id: ctx.userId })
+        .select("id")
+        .single());
+    }
+    if (error || !data) throw error ?? new Error("Falha ao cadastrar cliente.");
+    await logAudit(resolved.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "company", entityId: data.id, summary: `Cliente ${name} criado` });
     revalidatePath("/app/crm/companies");
     return { ok: true, data: { id: data.id } };
   } catch (err) {
@@ -97,15 +156,27 @@ export async function archiveCompany(id: string): Promise<ActionResult> {
     const ctx = await getCrmContext();
     assertCan(ctx, "companies", "D");
     const db = admin();
+    const ownershipOptions = await loadOwnershipOptionsForUser(ctx);
+    const { data: comp } = await db.from("companies").select("id, workspace_id").eq("id", id).maybeSingle();
+    if (!comp) return { ok: false, error: "Cliente não encontrado." };
+    if (
+      !canEditOwnedRecord({
+        recordWorkspaceId: comp.workspace_id as string,
+        writableCompanyIds: ownershipOptions.writableCompanies.map((c) => c.workspaceId),
+        canEditActive: true,
+      })
+    ) {
+      throw new ForbiddenError("Somente administradores da empresa dona deste cliente podem arquivá-lo.");
+    }
     const { count } = await db
       .from("deals")
       .select("id", { count: "exact", head: true })
-      .eq("workspace_id", ctx.workspaceId)
+      .eq("workspace_id", comp.workspace_id as string)
       .eq("company_id", id)
       .eq("status", "open");
-    if ((count ?? 0) > 0) return { ok: false, error: `A empresa possui ${count} negócio(s) aberto(s). Transfira ou encerre antes de arquivar.` };
-    await db.from("companies").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("workspace_id", ctx.workspaceId);
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "archive", entity: "company", entityId: id, summary: "Empresa arquivada", severity: "warning" });
+    if ((count ?? 0) > 0) return { ok: false, error: `O cliente possui ${count} negócio(s) aberto(s). Transfira ou encerre antes de arquivar.` };
+    await db.from("companies").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("workspace_id", comp.workspace_id as string);
+    await logAudit(comp.workspace_id as string, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "archive", entity: "company", entityId: id, summary: "Cliente arquivado", severity: "warning" });
     revalidatePath("/app/crm/companies");
     return { ok: true };
   } catch (err) {
@@ -118,6 +189,10 @@ export async function archiveCompany(id: string): Promise<ActionResult> {
 // ---------------------------------------------------------------------
 export interface ProductInput {
   id?: string;
+  target_workspace_id?: string;
+  visibility_scope?: DomainVisibilityScope;
+  shared_workspace_ids?: string[];
+  owner_group_id?: string | null;
   name: string;
   sku?: string;
   kind: "product" | "service";
@@ -143,6 +218,31 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
     if (!input.name?.trim()) return { ok: false, error: "Informe o nome do produto/serviço." };
     if (!(Number(input.price) >= 0)) return { ok: false, error: "Preço inválido." };
     const db = admin();
+
+    const ownershipOptions = await loadOwnershipOptionsForUser(ctx);
+    const writableIds = ownershipOptions.writableCompanies.map((c) => c.workspaceId);
+
+    let existingWsId: string | undefined;
+    if (input.id) {
+      const { data: before } = await db.from("products").select("id, workspace_id").eq("id", input.id).maybeSingle();
+      if (!before) return { ok: false, error: "Item não encontrado." };
+      existingWsId = before.workspace_id as string;
+      if (!canEditOwnedRecord({ recordWorkspaceId: existingWsId, writableCompanyIds: writableIds, canEditActive: true })) {
+        throw new ForbiddenError("Somente administradores da empresa dona deste item podem alterá-lo.");
+      }
+    }
+
+    const resolved = resolveRecordOwnership({
+      requestedWorkspaceId: input.target_workspace_id ?? existingWsId,
+      requestedScope: input.visibility_scope ?? "company",
+      requestedSharedIds: input.shared_workspace_ids ?? [],
+      requestedGroupId: input.owner_group_id ?? null,
+      activeWorkspaceId: ctx.workspaceId,
+      writableCompanyIds: writableIds,
+      managedGroups: ownershipOptions.managedGroups,
+      allowSharing: true,
+    });
+
     const formattedDescription = formatProductDescription(input.description ?? "", {
       availability_status: input.availability_status,
       offer_type: input.offer_type,
@@ -152,7 +252,7 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       attributes: input.attributes,
     });
     const basePayload = {
-      workspace_id: ctx.workspaceId,
+      workspace_id: resolved.workspaceId,
       name: input.name.trim(),
       sku: input.sku?.trim() || null,
       kind: input.kind === "service" ? "service" : "product",
@@ -167,6 +267,9 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
     };
     const extendedPayload = {
       ...basePayload,
+      visibility_scope: resolved.visibilityScope,
+      shared_workspace_ids: resolved.sharedWorkspaceIds,
+      owner_group_id: resolved.ownerGroupId,
       availability_status: input.availability_status ?? "available",
       offer_type: input.offer_type ?? (basePayload.kind === "service" ? "service" : "sale"),
       subcategory: input.subcategory?.trim() || null,
@@ -185,15 +288,15 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       ),
     };
     if (input.sku) {
-      let q = db.from("products").select("id").eq("workspace_id", ctx.workspaceId).eq("sku", input.sku.trim());
+      let q = db.from("products").select("id").eq("workspace_id", resolved.workspaceId).eq("sku", input.sku.trim());
       if (input.id) q = q.neq("id", input.id);
       const { data: dup } = await q.limit(1);
-      if (dup && dup.length) return { ok: false, error: "SKU já utilizado por outro produto." };
+      if (dup && dup.length) return { ok: false, error: "SKU já utilizado por outro produto nesta empresa." };
     }
-    if (input.id) {
-      let { error } = await db.from("products").update(extendedPayload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+    if (input.id && existingWsId) {
+      let { error } = await db.from("products").update(extendedPayload).eq("id", input.id).eq("workspace_id", existingWsId);
       if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
-        ({ error } = await db.from("products").update(basePayload).eq("id", input.id).eq("workspace_id", ctx.workspaceId));
+        ({ error } = await db.from("products").update(basePayload).eq("id", input.id).eq("workspace_id", existingWsId));
       }
       if (error) throw error;
       revalidatePath("/app/crm/products");
@@ -204,7 +307,7 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       ({ data, error } = await db.from("products").insert(basePayload).select("id").single());
     }
     if (error || !data) throw error ?? new Error("Falha ao criar item.");
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "product", entityId: data.id, summary: `Produto ${basePayload.name} criado` });
+    await logAudit(resolved.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "product", entityId: data.id, summary: `Produto ${basePayload.name} criado` });
     revalidatePath("/app/crm/products");
     return { ok: true, data: { id: data.id } };
   } catch (err) {
@@ -218,13 +321,25 @@ export async function deleteProduct(id: string): Promise<ActionResult> {
     assertCan(ctx, "products", "D");
     assertAdminForDelete(ctx);
     const db = admin();
+    const ownershipOptions = await loadOwnershipOptionsForUser(ctx);
+    const { data: prod } = await db.from("products").select("id, workspace_id").eq("id", id).maybeSingle();
+    if (!prod) return { ok: false, error: "Item não encontrado." };
+    if (
+      !canEditOwnedRecord({
+        recordWorkspaceId: prod.workspace_id as string,
+        writableCompanyIds: ownershipOptions.writableCompanies.map((c) => c.workspaceId),
+        canEditActive: true,
+      })
+    ) {
+      throw new ForbiddenError("Somente administradores da empresa dona deste item podem excluí-lo.");
+    }
     const { count } = await db.from("tickets").select("id", { count: "exact", head: true }).eq("product_id", id);
     if ((count ?? 0) > 0) {
-      await db.from("products").update({ status: "inactive" }).eq("id", id).eq("workspace_id", ctx.workspaceId);
+      await db.from("products").update({ status: "inactive" }).eq("id", id).eq("workspace_id", prod.workspace_id as string);
       revalidatePath("/app/crm/products");
       return { ok: true, message: "Produto possui chamados vinculados e foi apenas inativado." };
     }
-    await db.from("products").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
+    await db.from("products").delete().eq("id", id).eq("workspace_id", prod.workspace_id as string);
     revalidatePath("/app/crm/products");
     return { ok: true };
   } catch (err) {

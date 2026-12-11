@@ -152,3 +152,137 @@ export function accessLevelLabel(level: CompanyAccessLevel): string {
       return "Membro";
   }
 }
+
+// ---------------------------------------------------------------------
+// Domínio por Empresa / Múltiplas Empresas / Todo o Workspace
+// ---------------------------------------------------------------------
+export type DomainVisibilityScope = "company" | "selected_companies" | "workspace_group";
+
+export interface DomainOwnershipCompanyOption {
+  workspaceId: string;
+  name: string;
+  accessLevel: CompanyAccessLevel;
+}
+
+export interface DomainOwnershipGroupOption {
+  id: string;
+  name: string;
+  companyIds: string[];
+}
+
+export interface DomainOwnershipOptions {
+  activeWorkspaceId: string;
+  activeCompanyName: string;
+  writableCompanies: DomainOwnershipCompanyOption[];
+  managedGroups: DomainOwnershipGroupOption[];
+  companyNamesById: Record<string, string>;
+  groupNamesById: Record<string, string>;
+}
+
+/**
+ * Resolve e valida o domínio (`workspace_id`, escopo e compartilhamento) de um registro
+ * conforme as empresas graváveis e Workspaces administrados pelo usuário.
+ */
+export function resolveRecordOwnership(opts: {
+  requestedWorkspaceId?: string | null;
+  requestedScope?: DomainVisibilityScope | string | null;
+  requestedSharedIds?: string[] | null;
+  requestedGroupId?: string | null;
+  activeWorkspaceId: string;
+  writableCompanyIds: string[];
+  managedGroups: DomainOwnershipGroupOption[];
+  allowSharing?: boolean;
+}): {
+  workspaceId: string;
+  visibilityScope: DomainVisibilityScope;
+  sharedWorkspaceIds: string[];
+  ownerGroupId: string | null;
+} {
+  const writableSet = new Set(opts.writableCompanyIds);
+  const candidateWs = opts.requestedWorkspaceId?.trim() || opts.activeWorkspaceId;
+  if (!writableSet.has(candidateWs)) {
+    throw new Error("Você não possui permissão de gravação para a empresa selecionada.");
+  }
+
+  if (!opts.allowSharing) {
+    return {
+      workspaceId: candidateWs,
+      visibilityScope: "company",
+      sharedWorkspaceIds: [],
+      ownerGroupId: null,
+    };
+  }
+
+  const rawScope = opts.requestedScope;
+  if (rawScope === "workspace_group") {
+    const reqGroupId = opts.requestedGroupId?.trim() || opts.managedGroups[0]?.id || "";
+    const matched = opts.managedGroups.find((g) => g.id === reqGroupId);
+    if (!matched) {
+      throw new Error("Apenas administradores do Workspace podem compartilhar para todo o grupo.");
+    }
+    return {
+      workspaceId: candidateWs,
+      visibilityScope: "workspace_group",
+      sharedWorkspaceIds: [],
+      ownerGroupId: matched.id,
+    };
+  }
+
+  if (rawScope === "selected_companies") {
+    const cleanShared = Array.from(
+      new Set((opts.requestedSharedIds ?? []).map((id) => id.trim()).filter((id) => id && id !== candidateWs)),
+    );
+    if (cleanShared.length === 0) {
+      return {
+        workspaceId: candidateWs,
+        visibilityScope: "company",
+        sharedWorkspaceIds: [],
+        ownerGroupId: null,
+      };
+    }
+    return {
+      workspaceId: candidateWs,
+      visibilityScope: "selected_companies",
+      sharedWorkspaceIds: cleanShared,
+      ownerGroupId: null,
+    };
+  }
+
+  return {
+    workspaceId: candidateWs,
+    visibilityScope: "company",
+    sharedWorkspaceIds: [],
+    ownerGroupId: null,
+  };
+}
+
+/** Verifica se o usuário atual pode editar/arquivar/excluir um registro conforme a empresa dona. */
+export function canEditOwnedRecord(opts: {
+  recordWorkspaceId?: string | null;
+  writableCompanyIds: string[];
+  canEditActive: boolean;
+}): boolean {
+  if (!opts.canEditActive) return false;
+  if (!opts.recordWorkspaceId) return true;
+  return opts.writableCompanyIds.includes(opts.recordWorkspaceId);
+}
+
+/** Gera um selo curto de domínio/compartilhamento para exibição nos cards e tabelas. */
+export function formatOwnershipBadge(opts: {
+  recordWorkspaceId: string;
+  activeWorkspaceId: string;
+  visibilityScope?: DomainVisibilityScope | string | null;
+  sharedWorkspaceIds?: string[] | null;
+  ownerCompanyName?: string | null;
+  ownerGroupName?: string | null;
+}): string {
+  if (opts.visibilityScope === "workspace_group") {
+    return opts.ownerGroupName ? `Workspace: ${opts.ownerGroupName}` : "Todo o Workspace";
+  }
+  const sharedCount = (opts.sharedWorkspaceIds ?? []).filter((id) => id && id !== opts.recordWorkspaceId).length;
+  const ownerName = opts.ownerCompanyName || "Empresa";
+  if (opts.visibilityScope === "selected_companies" && sharedCount > 0) {
+    return `${ownerName} + ${sharedCount}`;
+  }
+  return ownerName;
+}

@@ -94,7 +94,7 @@ export function TopBar({
           <span className="sr-only">Busca global</span>
           <input
             name="q"
-            placeholder="Buscar contatos, empresas, negócios, chamados..."
+            placeholder="Buscar contatos, clientes, negócios, chamados..."
             className="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-2 pl-9 pr-3 text-sm outline-none focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-100"
           />
         </label>

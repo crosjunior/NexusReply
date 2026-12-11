@@ -5,6 +5,8 @@ import { Plus, Pencil, Trash2, Search, Package, Wrench, MapPin, Eye, X, ChevronL
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
 import { deleteProduct, saveProduct, type ProductInput } from "@/app/app/crm/actions";
+import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
+import { formatOwnershipBadge, type DomainOwnershipOptions, type DomainVisibilityScope } from "@/lib/company/rules";
 import { fmtMoney } from "@/lib/crm/format";
 import {
   AVAILABILITY_LABELS,
@@ -17,6 +19,12 @@ import {
 
 export interface ProductRow {
   id: string;
+  workspace_id?: string;
+  visibility_scope?: DomainVisibilityScope;
+  shared_workspace_ids?: string[];
+  owner_group_id?: string | null;
+  owner_badge?: string;
+  can_edit_record?: boolean;
   name: string;
   sku: string | null;
   kind: "product" | "service";
@@ -70,11 +78,13 @@ export function ProductsManager({
   canCreate,
   canEdit,
   canDelete,
+  ownershipOptions,
 }: {
   initial: ProductRow[];
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  ownershipOptions?: DomainOwnershipOptions;
 }) {
   const [items, setItems] = useState<ProductRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
@@ -140,7 +150,13 @@ export function ProductsManager({
   }, [q, kind, availFilter, catFilter]);
 
   function openNew() {
-    setForm(EMPTY);
+    setForm({
+      ...EMPTY,
+      target_workspace_id: ownershipOptions?.activeWorkspaceId,
+      visibility_scope: "company",
+      shared_workspace_ids: [],
+      owner_group_id: null,
+    });
     setTagsText("");
     setAttrRows([]);
     setMsg(null);
@@ -150,6 +166,10 @@ export function ProductsManager({
   function edit(p: ProductRow) {
     setForm({
       id: p.id,
+      target_workspace_id: p.workspace_id || ownershipOptions?.activeWorkspaceId,
+      visibility_scope: p.visibility_scope ?? "company",
+      shared_workspace_ids: p.shared_workspace_ids ?? [],
+      owner_group_id: p.owner_group_id ?? null,
       name: p.name,
       sku: p.sku ?? "",
       kind: p.kind,
@@ -190,8 +210,27 @@ export function ProductsManager({
     start(async () => {
       const r = await saveProduct(payload);
       if (r.ok && r.data) {
+        const ownerWs = form.target_workspace_id || ownershipOptions?.activeWorkspaceId || "";
+        const scope = form.visibility_scope ?? "company";
+        const sharedIds = form.shared_workspace_ids ?? [];
+        const groupId = form.owner_group_id ?? null;
         const updated: ProductRow = {
           id: r.data.id,
+          workspace_id: ownerWs,
+          visibility_scope: scope,
+          shared_workspace_ids: sharedIds,
+          owner_group_id: groupId,
+          owner_badge: ownershipOptions
+            ? formatOwnershipBadge({
+                recordWorkspaceId: ownerWs,
+                activeWorkspaceId: ownershipOptions.activeWorkspaceId,
+                visibilityScope: scope,
+                sharedWorkspaceIds: sharedIds,
+                ownerCompanyName: ownershipOptions.companyNamesById[ownerWs],
+                ownerGroupName: groupId ? ownershipOptions.groupNamesById[groupId] : null,
+              })
+            : undefined,
+          can_edit_record: true,
           name: form.name.trim(),
           sku: form.sku?.trim() || null,
           kind: form.kind === "service" ? "service" : "product",
@@ -396,18 +435,25 @@ export function ProductsManager({
                   )}
                   {p.summary && <p className="line-clamp-2 text-xs text-zinc-600">{p.summary}</p>}
 
-                  <div className="mt-auto flex items-center justify-between pt-2 text-[11px] text-zinc-500">
-                    <span>{p.sla_hours ? `SLA ${p.sla_hours}h` : p.subcategory || OFFER_TYPE_LABELS[p.offer_type]}</span>
-                    <span className="flex gap-1">
+                  <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px] text-zinc-500">
+                    <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="truncate">{p.sla_hours ? `SLA ${p.sla_hours}h` : p.subcategory || OFFER_TYPE_LABELS[p.offer_type]}</span>
+                      {p.owner_badge && (
+                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                          {p.owner_badge}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex shrink-0 gap-1">
                       <button type="button" onClick={() => setDetailItem(p)} className="rounded-lg border border-zinc-200 p-1.5 hover:bg-zinc-100" aria-label={`Detalhes de ${p.name}`} title="Ver ficha completa">
                         <Eye className="h-3.5 w-3.5" />
                       </button>
-                      {canEdit && (
+                      {canEdit && p.can_edit_record !== false && (
                         <button type="button" onClick={() => edit(p)} className="rounded-lg border border-zinc-200 p-1.5 hover:bg-zinc-100" aria-label={`Editar ${p.name}`} title="Editar">
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      {canDelete && (
+                      {canDelete && p.can_edit_record !== false && (
                         <button type="button" disabled={pending} onClick={() => remove(p)} className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100" aria-label={`Excluir ${p.name}`} title="Excluir">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -509,6 +555,23 @@ export function ProductsManager({
       >
         <form id="product-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
+          <CompanyOwnershipField
+            options={ownershipOptions}
+            allowSharing
+            workspaceId={form.target_workspace_id || ownershipOptions?.activeWorkspaceId || ""}
+            visibilityScope={form.visibility_scope ?? "company"}
+            sharedWorkspaceIds={form.shared_workspace_ids ?? []}
+            ownerGroupId={form.owner_group_id ?? null}
+            onChange={(next) =>
+              setForm({
+                ...form,
+                target_workspace_id: next.workspaceId,
+                visibility_scope: next.visibilityScope,
+                shared_workspace_ids: next.sharedWorkspaceIds,
+                owner_group_id: next.ownerGroupId,
+              })
+            }
+          />
           <div className="grid gap-2.5 sm:grid-cols-4">
             <Field label="Nome" required className="sm:col-span-2">
               <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />

@@ -57,7 +57,7 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
         icon={Building2}
         title={company.trade_name || company.name}
         description={[company.trade_name ? company.name : null, company.segment, company.size].filter(Boolean).join(" · ")}
-        breadcrumb={[{ label: "CRM" }, { label: "Empresas", href: "/app/crm/companies" }, { label: company.trade_name || company.name }]}
+        breadcrumb={[{ label: "CRM" }, { label: "Clientes", href: "/app/crm/companies" }, { label: company.trade_name || company.name }]}
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -69,7 +69,7 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="card space-y-3 p-5 lg:col-span-1">
-          <h2 className="text-sm font-semibold text-zinc-900">Dados da conta</h2>
+          <h2 className="text-sm font-semibold text-zinc-900">Dados do cliente</h2>
           <dl className="space-y-2 text-xs">
             <div className="flex justify-between gap-2"><dt className="text-zinc-500">CNPJ</dt><dd className="font-mono">{company.cnpj ?? "—"}</dd></div>
             <div className="flex items-center gap-2"><Globe className="h-3.5 w-3.5 text-zinc-400" />{company.website ? <a className="text-brand-700 hover:underline" href={company.website} target="_blank" rel="noreferrer">{company.website}</a> : "—"}</div>

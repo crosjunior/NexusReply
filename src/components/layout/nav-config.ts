@@ -54,7 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/app/contacts", label: "Contatos e Leads", icon: Users, resource: "contacts" },
       { href: "/app/deals", label: "Funis e negócios", icon: Kanban, resource: "deals" },
       { href: "/app/lead-intelligence", label: "Lead Intelligence", icon: Gauge, resource: "lead_intelligence" },
-      { href: "/app/crm/companies", label: "Empresas", icon: Building2, resource: "companies" },
+      { href: "/app/crm/companies", label: "Clientes", icon: Building2, resource: "companies" },
       { href: "/app/crm/products", label: "Produtos e serviços", icon: Package, resource: "products" },
       { href: "/app/crm/activities", label: "Atividades", icon: CalendarCheck, resource: "activities" },
     ],

@@ -2,9 +2,13 @@ import "server-only";
 import { admin } from "../supabase/admin";
 import { accessibleCompaniesCache } from "../cache/server-ttl";
 import {
+  canMutateCompany,
   filterActiveCompanies,
   resolveEffectiveAccessLevel,
   type AccessibleCompany,
+  type DomainOwnershipCompanyOption,
+  type DomainOwnershipGroupOption,
+  type DomainOwnershipOptions,
   type GroupAccessMode,
   type GroupLinkDirection,
   type GroupLinkStatus,
@@ -494,4 +498,125 @@ export async function loadWorkspaceCompaniesStats(
   );
 
   return Object.fromEntries(entries);
+}
+
+/**
+ * Carrega empresas onde o usuário tem permissão de gravação + Workspaces administrados,
+ * alimentando o seletor `<CompanyOwnershipField />` e a validação das Server Actions.
+ */
+export async function loadOwnershipOptionsForUser(ctx: {
+  userId: string;
+  workspaceId: string;
+  workspaceName: string;
+  accessibleCompanies: AccessibleCompany[];
+  isReadOnlyGroupViewer: boolean;
+}): Promise<DomainOwnershipOptions> {
+  const companyNamesById: Record<string, string> = {};
+  const groupNamesById: Record<string, string> = {};
+
+  for (const c of ctx.accessibleCompanies) {
+    companyNamesById[c.workspaceId] = c.tradeName || c.name;
+  }
+  if (!companyNamesById[ctx.workspaceId]) {
+    companyNamesById[ctx.workspaceId] = ctx.workspaceName;
+  }
+
+  const writableCompanies: DomainOwnershipCompanyOption[] = ctx.accessibleCompanies
+    .filter((c) => canMutateCompany(c.accessLevel))
+    .map((c) => ({
+      workspaceId: c.workspaceId,
+      name: c.tradeName || c.name,
+      accessLevel: c.accessLevel,
+    }));
+
+  if (writableCompanies.length === 0 && !ctx.isReadOnlyGroupViewer) {
+    writableCompanies.push({
+      workspaceId: ctx.workspaceId,
+      name: ctx.workspaceName,
+      accessLevel: "admin",
+    });
+  }
+
+  const managedGroups: DomainOwnershipGroupOption[] = [];
+  const db = admin();
+  try {
+    const { data: adminRows } = await db
+      .from("workspace_group_admins")
+      .select("group_id, workspace_groups(id, name)")
+      .eq("user_id", ctx.userId);
+
+    const groupIds = (adminRows ?? []).map((r) => r.group_id as string).filter(Boolean);
+    if (groupIds.length > 0) {
+      const { data: linkRows } = await db
+        .from("workspace_group_companies")
+        .select("group_id, workspace_id, workspaces(id, name, trade_name, is_active)")
+        .in("group_id", groupIds)
+        .eq("status", "accepted");
+
+      for (const row of adminRows ?? []) {
+        const g = firstRel(row.workspace_groups as { id?: string; name?: string } | { id?: string; name?: string }[] | null);
+        if (!g?.id) continue;
+        const gName = g.name || "Workspace";
+        groupNamesById[g.id] = gName;
+
+        const companyIds: string[] = [];
+        for (const l of linkRows ?? []) {
+          if (l.group_id !== g.id) continue;
+          const ws = firstRel(l.workspaces as WorkspaceRowSummary | WorkspaceRowSummary[] | null);
+          if (ws?.id) {
+            companyNamesById[ws.id] = ws.trade_name || ws.name || "Empresa";
+            if (ws.is_active !== false) companyIds.push(ws.id);
+          }
+        }
+        managedGroups.push({ id: g.id, name: gName, companyIds });
+      }
+    }
+
+    // Garante nome de grupos aos quais a empresa ativa pertence mesmo quando usuário não é Admin do Grupo
+    const { data: activeGrpLinks } = await db
+      .from("workspace_group_companies")
+      .select("group_id, workspace_groups(id, name)")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("status", "accepted");
+    for (const row of activeGrpLinks ?? []) {
+      const g = firstRel(row.workspace_groups as { id?: string; name?: string } | { id?: string; name?: string }[] | null);
+      if (g?.id && !groupNamesById[g.id]) {
+        groupNamesById[g.id] = g.name || "Workspace";
+      }
+    }
+  } catch {
+    // Fallback silencioso se migration 0019/0020 ainda não aplicada
+  }
+
+  return {
+    activeWorkspaceId: ctx.workspaceId,
+    activeCompanyName: companyNamesById[ctx.workspaceId] || ctx.workspaceName,
+    writableCompanies,
+    managedGroups,
+    companyNamesById,
+    groupNamesById,
+  };
+}
+
+/** Retorna IDs dos Workspaces (Grupos) aos quais a empresa ativa pertence com vínculo aceito. */
+export async function loadCompanyGroupIdsForWorkspace(workspaceId: string): Promise<string[]> {
+  try {
+    const { data } = await admin()
+      .from("workspace_group_companies")
+      .select("group_id")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "accepted");
+    return Array.from(new Set((data ?? []).map((r) => r.group_id as string).filter(Boolean)));
+  } catch {
+    return [];
+  }
+}
+
+/** Constrói filtro PostgREST `.or(...)` combinando empresa dona, múltiplas empresas e Workspace. */
+export function buildSharedDomainOrFilter(workspaceId: string, groupIds: string[]): string {
+  const parts = [`workspace_id.eq.${workspaceId}`, `shared_workspace_ids.cs.{${workspaceId}}`];
+  if (groupIds.length > 0) {
+    parts.push(`and(visibility_scope.eq.workspace_group,owner_group_id.in.(${groupIds.join(",")}))`);
+  }
+  return parts.join(",");
 }

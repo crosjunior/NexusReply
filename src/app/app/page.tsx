@@ -299,7 +299,7 @@ export default async function Dashboard() {
 
           <Link href="/app/crm/companies" className="card p-4 transition hover:border-brand-300">
             <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
-              <span>Empresas B2B</span>
+              <span>Clientes B2B</span>
               <Users className="h-4 w-4 text-purple-600" />
             </div>
             <div className="mt-2 text-2xl font-extrabold text-zinc-900">{companiesCountRes.count ?? 0}</div>

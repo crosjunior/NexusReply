@@ -127,12 +127,13 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
 
   if (pathname.startsWith("/app/crm/companies")) {
     return {
-      title: "Empresas e Contas B2B",
+      title: "Clientes (Contas B2B)",
       module: "Comercial",
-      whatItDoes: "Cadastro de empresas, lojistas e contas corporativas com CNPJ, segmento, porte e contatos vinculados.",
-      objective: "Organizar o relacionamento B2B por conta e acompanhar contratos e chamados por empresa.",
+      whatItDoes: "Cadastro de clientes, lojistas e contas corporativas com CNPJ, segmento, porte, contatos vinculados e domínio por empresa ou Workspace.",
+      objective: "Organizar o relacionamento B2B por conta e compartilhar clientes estratégicos entre empresas selecionadas ou todo o Workspace quando necessário.",
       requiredInfo: [
-        "Nome fantasia/razão social, CNPJ, segmento e dados de contato.",
+        "Empresa dona (obrigatória), razão social/nome fantasia, CNPJ, segmento e dados de contato.",
+        "Administradores de múltiplas empresas ou do Workspace podem compartilhar clientes entre várias empresas.",
       ],
     };
   }
@@ -141,7 +142,7 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     return {
       title: "Produtos, Serviços e Unidades",
       module: "Comercial",
-      whatItDoes: "Catálogo genérico para cadastrar produtos, serviços, assinaturas ou unidades/lojas com status (Disponível, Em negociação, Vendida/Alugada).",
+      whatItDoes: "Catálogo genérico para cadastrar produtos, serviços, assinaturas ou unidades/lojas com domínio por empresa dona, várias empresas ou Workspace.",
       objective: "Padronizar ofertas, preços e atributos para uso em negócios e consultas da equipe e IA.",
       requiredInfo: [
         "Nome, categoria, tipo de oferta, status de disponibilidade e valor.",
