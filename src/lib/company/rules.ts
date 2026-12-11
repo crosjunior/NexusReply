@@ -6,6 +6,7 @@ export type CompanyAccessLevel = "admin" | "member" | "group_admin" | "group_rea
 export type GroupLinkStatus = "pending" | "accepted" | "rejected" | "revoked";
 export type GroupAccessMode = "read_only" | "full_admin";
 export type GroupLinkDirection = "group_invite" | "company_request";
+export type WorkspaceGroupType = "empresa_grupo" | "integrador";
 
 export interface AccessibleCompany {
   workspaceId: string;
@@ -15,6 +16,11 @@ export interface AccessibleCompany {
   accessLevel: CompanyAccessLevel;
   accessProfile: string;
   groupNames: string[];
+  isActive?: boolean;
+}
+
+export function filterActiveCompanies<T extends { isActive?: boolean }>(list: T[]): T[] {
+  return list.filter((c) => c.isActive !== false);
 }
 
 export interface UserProfileRecord {
@@ -33,19 +39,40 @@ export interface WorkspaceGroupOverview {
   id: string;
   name: string;
   description: string | null;
+  groupType: WorkspaceGroupType;
+  legalName: string | null;
+  cnpj: string | null;
+  segment: string | null;
+  website: string | null;
+  phone: string | null;
+  contactEmail: string | null;
+  address: string | null;
+  logoUrl: string | null;
   role: "owner" | "admin";
   companies: Array<{
     linkId: string;
     workspaceId: string;
     name: string;
     tradeName: string | null;
+    legalName?: string | null;
     cnpj: string | null;
+    segment?: string | null;
+    website?: string | null;
+    isActive: boolean;
     status: GroupLinkStatus;
     accessMode: GroupAccessMode;
     direction: GroupLinkDirection;
     targetAdminEmail: string | null;
     createdAt: string;
   }>;
+}
+
+export interface WorkspaceCompanyStats {
+  workspaceId: string;
+  contacts: number;
+  openTickets: number;
+  agents: number;
+  knowledgeBases: number;
 }
 
 export interface PendingGroupRequest {

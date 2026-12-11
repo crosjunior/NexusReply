@@ -2,6 +2,7 @@ import "server-only";
 import { admin } from "../supabase/admin";
 import { accessibleCompaniesCache } from "../cache/server-ttl";
 import {
+  filterActiveCompanies,
   resolveEffectiveAccessLevel,
   type AccessibleCompany,
   type GroupAccessMode,
@@ -9,8 +10,41 @@ import {
   type GroupLinkStatus,
   type PendingGroupRequest,
   type UserProfileRecord,
+  type WorkspaceCompanyStats,
   type WorkspaceGroupOverview,
+  type WorkspaceGroupType,
 } from "./rules";
+
+type WorkspaceRowSummary = {
+  id?: string;
+  name?: string;
+  trade_name?: string | null;
+  legal_name?: string | null;
+  cnpj?: string | null;
+  segment?: string | null;
+  website?: string | null;
+  is_active?: boolean | null;
+};
+
+type GroupRowSummary = {
+  id?: string;
+  name?: string;
+  description?: string | null;
+  group_type?: string | null;
+  legal_name?: string | null;
+  cnpj?: string | null;
+  segment?: string | null;
+  website?: string | null;
+  phone?: string | null;
+  contact_email?: string | null;
+  address?: string | null;
+  logo_url?: string | null;
+};
+
+function firstRel<T>(val: T | T[] | null | undefined): T | null {
+  if (!val) return null;
+  return Array.isArray(val) ? (val[0] ?? null) : val;
+}
 
 function pickGroupMode(modes: GroupAccessMode[]): GroupAccessMode | null {
   if (modes.length === 0) return null;
@@ -32,11 +66,24 @@ export async function listAccessibleCompaniesForUser(
 
   const db = admin();
 
-  const { data: directRows } = await db
-    .from("workspace_members")
-    .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, cnpj)")
-    .eq("user_id", userId)
-    .order("created_at");
+  let directRows: Array<Record<string, unknown>> | null = null;
+  {
+    const res = await db
+      .from("workspace_members")
+      .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, cnpj, is_active)")
+      .eq("user_id", userId)
+      .order("created_at");
+    if (!res.error) {
+      directRows = (res.data ?? []) as Array<Record<string, unknown>>;
+    } else {
+      const fb = await db
+        .from("workspace_members")
+        .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, cnpj)")
+        .eq("user_id", userId)
+        .order("created_at");
+      directRows = (fb.data ?? []) as Array<Record<string, unknown>>;
+    }
+  }
 
   const byWs = new Map<
     string,
@@ -45,6 +92,7 @@ export async function listAccessibleCompaniesForUser(
       name: string;
       tradeName: string | null;
       cnpj: string | null;
+      isActive: boolean;
       directRole?: string | null;
       directAccessProfile?: string | null;
       directStatus?: string | null;
@@ -54,18 +102,14 @@ export async function listAccessibleCompaniesForUser(
   >();
 
   for (const row of directRows ?? []) {
-    const ws = (Array.isArray(row.workspaces) ? row.workspaces[0] : row.workspaces) as {
-      id?: string;
-      name?: string;
-      trade_name?: string | null;
-      cnpj?: string | null;
-    } | null;
+    const ws = firstRel(row.workspaces as WorkspaceRowSummary | WorkspaceRowSummary[] | null);
     if (!ws?.id) continue;
     byWs.set(ws.id, {
       workspaceId: ws.id,
       name: ws.name || "Empresa",
       tradeName: ws.trade_name ?? null,
       cnpj: ws.cnpj ?? null,
+      isActive: ws.is_active !== false,
       directRole: row.role as string | null,
       directAccessProfile: (row.access_profile as string | null) ?? null,
       directStatus: (row.status as string | null) ?? "active",
@@ -85,10 +129,7 @@ export async function listAccessibleCompaniesForUser(
       const groupNameById = new Map<string, string>();
       const groupIds: string[] = [];
       for (const row of adminGroups) {
-        const g = (Array.isArray(row.workspace_groups) ? row.workspace_groups[0] : row.workspace_groups) as {
-          id?: string;
-          name?: string;
-        } | null;
+        const g = firstRel(row.workspace_groups as { id?: string; name?: string } | { id?: string; name?: string }[] | null);
         if (row.group_id) {
           groupIds.push(row.group_id as string);
           groupNameById.set(row.group_id as string, g?.name || "Grupo");
@@ -96,25 +137,30 @@ export async function listAccessibleCompaniesForUser(
       }
 
       if (groupIds.length > 0) {
-        const { data: links } = await db
+        const linksRes = await db
           .from("workspace_group_companies")
-          .select("group_id, workspace_id, access_mode, workspaces(id, name, trade_name, cnpj)")
+          .select("group_id, workspace_id, access_mode, workspaces(id, name, trade_name, cnpj, is_active)")
           .in("group_id", groupIds)
           .eq("status", "accepted");
+        const links = !linksRes.error
+          ? linksRes.data
+          : (
+              await db
+                .from("workspace_group_companies")
+                .select("group_id, workspace_id, access_mode, workspaces(id, name, trade_name, cnpj)")
+                .in("group_id", groupIds)
+                .eq("status", "accepted")
+            ).data;
 
         for (const link of links ?? []) {
-          const ws = (Array.isArray(link.workspaces) ? link.workspaces[0] : link.workspaces) as {
-            id?: string;
-            name?: string;
-            trade_name?: string | null;
-            cnpj?: string | null;
-          } | null;
+          const ws = firstRel(link.workspaces as WorkspaceRowSummary | WorkspaceRowSummary[] | null);
           if (!ws?.id) continue;
           const entry = byWs.get(ws.id) ?? {
             workspaceId: ws.id,
             name: ws.name || "Empresa",
             tradeName: ws.trade_name ?? null,
             cnpj: ws.cnpj ?? null,
+            isActive: ws.is_active !== false,
             groupModes: [],
             groupNames: new Set<string>(),
           };
@@ -130,20 +176,31 @@ export async function listAccessibleCompaniesForUser(
     // Migration 0019 ainda não aplicada: segue apenas com workspace_members
   }
 
-  // SuperAdmin também enxerga empresas recém-criadas caso haja troca explícita, mantendo lista enxuta (até 40)
+  // SuperAdmin também enxerga empresas ativas recém-criadas caso haja troca explícita (até 40)
   if (isSuperAdmin && userEmail?.toLowerCase() === "carlos@conexaoagil.com.br") {
-    const { data: allWs } = await db
+    const allWsRes = await db
       .from("workspaces")
-      .select("id, name, trade_name, cnpj")
+      .select("id, name, trade_name, cnpj, is_active")
       .order("created_at", { ascending: true })
       .limit(40);
-    for (const ws of allWs ?? []) {
+    const allWs = !allWsRes.error
+      ? allWsRes.data
+      : (
+          await db
+            .from("workspaces")
+            .select("id, name, trade_name, cnpj")
+            .order("created_at", { ascending: true })
+            .limit(40)
+        ).data;
+    for (const ws of (allWs ?? []) as WorkspaceRowSummary[]) {
+      if (!ws.id) continue;
       if (!byWs.has(ws.id)) {
         byWs.set(ws.id, {
           workspaceId: ws.id,
           name: ws.name || "Empresa",
           tradeName: ws.trade_name ?? null,
           cnpj: ws.cnpj ?? null,
+          isActive: ws.is_active !== false,
           directRole: "owner",
           directAccessProfile: "administrador",
           directStatus: "active",
@@ -154,7 +211,7 @@ export async function listAccessibleCompaniesForUser(
     }
   }
 
-  const result: AccessibleCompany[] = [];
+  const rawResult: AccessibleCompany[] = [];
   for (const item of byWs.values()) {
     const accessLevel = resolveEffectiveAccessLevel({
       isSuperAdmin,
@@ -164,11 +221,12 @@ export async function listAccessibleCompaniesForUser(
       groupLinkMode: pickGroupMode(item.groupModes),
     });
     if (!accessLevel) continue;
-    result.push({
+    rawResult.push({
       workspaceId: item.workspaceId,
       name: item.name,
       tradeName: item.tradeName,
       cnpj: item.cnpj,
+      isActive: item.isActive,
       accessLevel,
       accessProfile:
         accessLevel === "group_readonly"
@@ -178,6 +236,7 @@ export async function listAccessibleCompaniesForUser(
     });
   }
 
+  const result = filterActiveCompanies(rawResult);
   result.sort((a, b) => (a.tradeName || a.name).localeCompare(b.tradeName || b.name, "pt-BR"));
   accessibleCompaniesCache.set(userId, result, 60_000);
   return result;
@@ -229,42 +288,53 @@ export async function loadGroupsAndRequestsForUser(
   const db = admin();
 
   try {
-    // 1. Grupos que este usuário administra
-    const { data: myGroupRows, error: gErr } = await db
-      .from("workspace_group_admins")
-      .select("group_id, role, workspace_groups(id, name, description)")
-      .eq("user_id", userId);
-
-    if (gErr) return empty;
+    // 1. Grupos que este usuário administra (com fallback caso migration 0020 ainda não aplicada)
+    let myGroupRows: Array<Record<string, unknown>> | null = null;
+    {
+      const fullRes = await db
+        .from("workspace_group_admins")
+        .select("group_id, role, workspace_groups(id, name, description, group_type, legal_name, cnpj, segment, website, phone, contact_email, address, logo_url)")
+        .eq("user_id", userId);
+      if (!fullRes.error) {
+        myGroupRows = (fullRes.data ?? []) as Array<Record<string, unknown>>;
+      } else {
+        const fbRes = await db
+          .from("workspace_group_admins")
+          .select("group_id, role, workspace_groups(id, name, description)")
+          .eq("user_id", userId);
+        if (fbRes.error) return empty;
+        myGroupRows = (fbRes.data ?? []) as Array<Record<string, unknown>>;
+      }
+    }
 
     const myGroupIds = (myGroupRows ?? []).map((r) => r.group_id as string).filter(Boolean);
     const groups: WorkspaceGroupOverview[] = [];
     const pendingForGroups: PendingGroupRequest[] = [];
 
     if (myGroupIds.length > 0) {
-      const { data: linkRows } = await db
+      const linkRes = await db
         .from("workspace_group_companies")
-        .select("id, group_id, workspace_id, status, access_mode, direction, requested_by_email, target_admin_email, expires_at, created_at, workspaces(id, name, trade_name, cnpj)")
+        .select("id, group_id, workspace_id, status, access_mode, direction, requested_by_email, target_admin_email, expires_at, created_at, workspaces(id, name, trade_name, legal_name, cnpj, segment, website, is_active)")
         .in("group_id", myGroupIds)
         .order("created_at", { ascending: false });
+      const linkRows = !linkRes.error
+        ? linkRes.data
+        : (
+            await db
+              .from("workspace_group_companies")
+              .select("id, group_id, workspace_id, status, access_mode, direction, requested_by_email, target_admin_email, expires_at, created_at, workspaces(id, name, trade_name, cnpj)")
+              .in("group_id", myGroupIds)
+              .order("created_at", { ascending: false })
+          ).data;
 
       for (const gr of myGroupRows ?? []) {
-        const g = (Array.isArray(gr.workspace_groups) ? gr.workspace_groups[0] : gr.workspace_groups) as {
-          id?: string;
-          name?: string;
-          description?: string | null;
-        } | null;
+        const g = firstRel(gr.workspace_groups as GroupRowSummary | GroupRowSummary[] | null);
         if (!g?.id) continue;
 
         const matchingLinks = (linkRows ?? []).filter((l) => l.group_id === g.id);
         const companies: WorkspaceGroupOverview["companies"] = [];
         for (const l of matchingLinks) {
-          const ws = (Array.isArray(l.workspaces) ? l.workspaces[0] : l.workspaces) as {
-            id?: string;
-            name?: string;
-            trade_name?: string | null;
-            cnpj?: string | null;
-          } | null;
+          const ws = firstRel(l.workspaces as WorkspaceRowSummary | WorkspaceRowSummary[] | null);
           if (!ws?.id) continue;
           const status = (l.status as GroupLinkStatus) || "pending";
           const direction = (l.direction as GroupLinkDirection) || "group_invite";
@@ -275,7 +345,11 @@ export async function loadGroupsAndRequestsForUser(
             workspaceId: ws.id,
             name: ws.name || "Empresa",
             tradeName: ws.trade_name ?? null,
+            legalName: ws.legal_name ?? null,
             cnpj: ws.cnpj ?? null,
+            segment: ws.segment ?? null,
+            website: ws.website ?? null,
+            isActive: ws.is_active !== false,
             status,
             accessMode,
             direction,
@@ -303,6 +377,15 @@ export async function loadGroupsAndRequestsForUser(
           id: g.id,
           name: g.name || "Grupo",
           description: g.description ?? null,
+          groupType: (g.group_type === "integrador" ? "integrador" : "empresa_grupo") as WorkspaceGroupType,
+          legalName: g.legal_name ?? null,
+          cnpj: g.cnpj ?? null,
+          segment: g.segment ?? null,
+          website: g.website ?? null,
+          phone: g.phone ?? null,
+          contactEmail: g.contact_email ?? null,
+          address: g.address ?? null,
+          logoUrl: g.logo_url ?? null,
           role: gr.role === "owner" ? "owner" : "admin",
           companies,
         });
@@ -371,4 +454,44 @@ export async function loadGroupsAndRequestsForUser(
   } catch {
     return empty;
   }
+}
+
+/**
+ * Carrega contadores leves (head: true) por empresa do Workspace para visão consolidada
+ * sem transferir linhas desnecessárias.
+ */
+export async function loadWorkspaceCompaniesStats(
+  workspaceIds: string[],
+): Promise<Record<string, WorkspaceCompanyStats>> {
+  const uniqueIds = Array.from(new Set(workspaceIds.filter(Boolean))).slice(0, 25);
+  if (uniqueIds.length === 0) return {};
+
+  const db = admin();
+  const entries = await Promise.all(
+    uniqueIds.map(async (workspaceId): Promise<[string, WorkspaceCompanyStats]> => {
+      const [cRes, tRes, aRes, kRes] = await Promise.all([
+        db.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
+        db
+          .from("tickets")
+          .select("id", { count: "exact", head: true })
+          .eq("workspace_id", workspaceId)
+          .is("deleted_at", null)
+          .not("status", "in", "(resolved,closed,cancelled)"),
+        db.from("ai_agents").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
+        db.from("knowledge_bases").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
+      ]);
+      return [
+        workspaceId,
+        {
+          workspaceId,
+          contacts: cRes.count ?? 0,
+          openTickets: tRes.count ?? 0,
+          agents: aRes.count ?? 0,
+          knowledgeBases: kRes.count ?? 0,
+        },
+      ];
+    }),
+  );
+
+  return Object.fromEntries(entries);
 }

@@ -2,17 +2,22 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   Building2,
   Check,
   Copy,
+  ExternalLink,
   FolderKanban,
   MailPlus,
+  Pencil,
   Plus,
+  Power,
   Save,
   ShieldAlert,
   UserCheck,
   UserCircle,
+  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -23,6 +28,8 @@ import {
   respondGroupLinkAction,
   saveUserProfileAction,
   switchActiveCompanyAction,
+  toggleCompanyActiveStatusAction,
+  updateWorkspaceGroupAction,
 } from "@/app/app/company/multi-company-actions";
 import {
   accessLevelLabel,
@@ -33,6 +40,7 @@ import {
   type PendingGroupRequest,
   type UserProfileRecord,
   type WorkspaceGroupOverview,
+  type WorkspaceGroupType,
 } from "@/lib/company/rules";
 import { Field } from "@/components/ui/Modal";
 
@@ -303,7 +311,40 @@ export function CompanyGroupsTab({
   });
 
   // Novo grupo (workspace)
-  const [newGroup, setNewGroup] = useState({ name: "", description: "" });
+  const emptyGroupForm = {
+    name: "",
+    description: "",
+    group_type: "empresa_grupo" as WorkspaceGroupType,
+    legal_name: "",
+    cnpj: "",
+    segment: "",
+    website: "",
+    phone: "",
+    contact_email: "",
+    address: "",
+  };
+  const [newGroup, setNewGroup] = useState(emptyGroupForm);
+  const [showNewGroupDetails, setShowNewGroupDetails] = useState(false);
+
+  // Edição inline de grupo existente
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editGroupForm, setEditGroupForm] = useState(emptyGroupForm);
+
+  function startEditingGroup(g: WorkspaceGroupOverview) {
+    setEditingGroupId(g.id);
+    setEditGroupForm({
+      name: g.name,
+      description: g.description || "",
+      group_type: g.groupType,
+      legal_name: g.legalName || "",
+      cnpj: g.cnpj || "",
+      segment: g.segment || "",
+      website: g.website || "",
+      phone: g.phone || "",
+      contact_email: g.contactEmail || "",
+      address: g.address || "",
+    });
+  }
 
   // Convidar empresa por CNPJ + e-mail do admin
   const [invite, setInvite] = useState({
@@ -552,33 +593,129 @@ export function CompanyGroupsTab({
         {/* Workspaces (Grupos) + Convidar por CNPJ */}
         <div className="space-y-6">
           <div className="card space-y-4 p-5">
-            <div>
-              <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-900">
-                <FolderKanban className="h-4 w-4 text-brand-600" />
-                Workspaces (Grupos de Empresas)
-              </h3>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Crie um grupo para consolidar a visão de várias empresas. Você vira Admin do Workspace mantendo isolamento de edição nas empresas externas.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-900">
+                  <FolderKanban className="h-4 w-4 text-brand-600" />
+                  Workspaces (Grupos de Empresas)
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Crie um grupo para consolidar a visão de várias empresas. Você vira Admin do Workspace mantendo isolamento de edição nas empresas externas.
+                </p>
+              </div>
+              <Link
+                href="/app/workspaces"
+                className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50/70 px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-100/70"
+              >
+                Abrir visão consolidada do Workspace →
+              </Link>
             </div>
             {isCompanyAdmin && (
-              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] items-end">
-                <Field label="Nome do Grupo *">
-                  <input
-                    className="input w-full"
-                    placeholder="Ex.: Grupo Mendes"
-                    value={newGroup.name}
-                    onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
-                  />
-                </Field>
-                <Field label="Descrição">
-                  <input
-                    className="input w-full"
-                    placeholder="Holding / Rede"
-                    value={newGroup.description}
-                    onChange={(e) => setNewGroup({ ...newGroup, description: e.target.value })}
-                  />
-                </Field>
+              <div className="space-y-3 rounded-xl border border-zinc-100 bg-zinc-50/60 p-3">
+                <div className="grid gap-2 sm:grid-cols-2 items-end">
+                  <Field label="Nome do Grupo / Workspace *">
+                    <input
+                      className="input w-full"
+                      placeholder="Ex.: Grupo Mendes"
+                      value={newGroup.name}
+                      onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Perfil do Workspace">
+                    <select
+                      className="input w-full text-xs"
+                      value={newGroup.group_type}
+                      onChange={(e) =>
+                        setNewGroup({ ...newGroup, group_type: e.target.value as WorkspaceGroupType })
+                      }
+                    >
+                      <option value="empresa_grupo">Empresa / Grupo Empresarial (Holding)</option>
+                      <option value="integrador">Integrador (Multi-empresas)</option>
+                    </select>
+                  </Field>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-[1fr_auto] items-end">
+                  <Field label="Descrição">
+                    <input
+                      className="input w-full"
+                      placeholder="Resumo das operações ou propósito integrador"
+                      value={newGroup.description}
+                      onChange={(e) => setNewGroup({ ...newGroup, description: e.target.value })}
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewGroupDetails((v) => !v)}
+                    className="btn-secondary h-10 text-xs"
+                  >
+                    {showNewGroupDetails ? "Ocultar dados completos" : "Dados institucionais"}
+                  </button>
+                </div>
+
+                {showNewGroupDetails && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Field label="Razão Social">
+                      <input
+                        className="input w-full"
+                        placeholder="Ex.: GMendes Participações Ltda."
+                        value={newGroup.legal_name}
+                        onChange={(e) => setNewGroup({ ...newGroup, legal_name: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="CNPJ">
+                      <input
+                        className="input w-full"
+                        placeholder="00.000.000/0001-00"
+                        value={newGroup.cnpj}
+                        onChange={(e) => setNewGroup({ ...newGroup, cnpj: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Segmento / Setores">
+                      <input
+                        className="input w-full"
+                        placeholder="Malls, Incorporações, Serviços..."
+                        value={newGroup.segment}
+                        onChange={(e) => setNewGroup({ ...newGroup, segment: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Site Oficial">
+                      <input
+                        className="input w-full"
+                        placeholder="https://..."
+                        value={newGroup.website}
+                        onChange={(e) => setNewGroup({ ...newGroup, website: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Telefone">
+                      <input
+                        className="input w-full"
+                        placeholder="(13) 3228-7500"
+                        value={newGroup.phone}
+                        onChange={(e) => setNewGroup({ ...newGroup, phone: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="E-mail de contato">
+                      <input
+                        className="input w-full"
+                        placeholder="contato@grupo.com.br"
+                        value={newGroup.contact_email}
+                        onChange={(e) => setNewGroup({ ...newGroup, contact_email: e.target.value })}
+                      />
+                    </Field>
+                    <div className="sm:col-span-2">
+                      <Field label="Endereço sede">
+                        <input
+                          className="input w-full"
+                          placeholder="Rua / Av., número, cidade - UF"
+                          value={newGroup.address}
+                          onChange={(e) => setNewGroup({ ...newGroup, address: e.target.value })}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   disabled={pending || !newGroup.name.trim()}
@@ -586,80 +723,295 @@ export function CompanyGroupsTab({
                     runAction(
                       () => createWorkspaceGroupAction(newGroup),
                       "Workspace (Grupo) criado!",
-                      () => setNewGroup({ name: "", description: "" }),
+                      () => {
+                        setNewGroup(emptyGroupForm);
+                        setShowNewGroupDetails(false);
+                      },
                     )
                   }
-                  className="btn-primary h-10 text-xs"
+                  className="btn-primary h-9 text-xs"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Criar Grupo
+                  <Plus className="h-3.5 w-3.5" /> Criar Workspace (Grupo)
                 </button>
               </div>
             )}
 
             {groupsData.groups.length > 0 && (
               <div className="space-y-3 pt-2">
-                {groupsData.groups.map((g) => (
-                  <div key={g.id} className="rounded-xl border border-zinc-200 p-3.5 text-xs space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-zinc-900">{g.name}</p>
-                        {g.description && <p className="text-zinc-500">{g.description}</p>}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => copyId(g.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-mono text-zinc-600 hover:bg-zinc-50"
-                        title="Copiar ID do Grupo para outras empresas solicitarem entrada"
-                      >
-                        <Copy className="h-3 w-3" /> ID: {g.id.slice(0, 8)}…
-                      </button>
-                    </div>
-                    <div className="space-y-1.5 pt-1">
-                      {g.companies.map((c) => (
-                        <div key={c.linkId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5">
-                          <div>
-                            <span className="font-semibold text-zinc-800">{c.tradeName || c.name}</span>
-                            {c.cnpj && <span className="ml-2 text-zinc-400">{c.cnpj}</span>}
-                          </div>
-                          <div className="flex items-center gap-2">
+                {groupsData.groups.map((g) => {
+                  const isEditing = editingGroupId === g.id;
+                  return (
+                    <div key={g.id} className="rounded-xl border border-zinc-200 p-3.5 text-xs space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-bold text-zinc-900 text-sm">{g.name}</p>
                             <span
                               className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                c.status === "accepted"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : c.status === "pending"
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-zinc-200 text-zinc-600"
+                                g.groupType === "integrador"
+                                  ? "bg-slate-100 text-slate-700"
+                                  : "bg-indigo-50 text-indigo-700"
                               }`}
                             >
-                              {c.status === "accepted"
-                                ? c.accessMode === "full_admin"
-                                  ? "Ativa (Gestão)"
-                                  : "Ativa (Leitura)"
-                                : c.status === "pending"
-                                  ? "Pendente"
-                                  : c.status}
+                              {g.groupType === "integrador" ? "Integrador" : "Empresa / Grupo"}
                             </span>
-                            {c.workspaceId !== activeWorkspaceId && (c.status === "accepted" || c.status === "pending") && (
+                          </div>
+                          {g.description && <p className="text-zinc-500">{g.description}</p>}
+                          {(g.legalName || g.cnpj || g.segment || g.address || g.website || g.phone || g.contactEmail) && (
+                            <div className="flex flex-wrap gap-x-3 gap-y-0.5 pt-0.5 text-[11px] text-zinc-500">
+                              {g.legalName && <span>{g.legalName}</span>}
+                              {g.cnpj && <span>CNPJ {g.cnpj}</span>}
+                              {g.segment && <span>· {g.segment}</span>}
+                              {g.phone && <span>· {g.phone}</span>}
+                              {g.contactEmail && <span>· {g.contactEmail}</span>}
+                              {g.address && <span className="w-full text-zinc-400">{g.address}</span>}
+                              {g.website && (
+                                <a
+                                  href={g.website}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-brand-700 hover:underline"
+                                >
+                                  {g.website} <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => (isEditing ? setEditingGroupId(null) : startEditingGroup(g))}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50"
+                          >
+                            {isEditing ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                            {isEditing ? "Fechar" : "Editar"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyId(g.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-mono text-zinc-600 hover:bg-zinc-50"
+                            title="Copiar ID do Grupo para outras empresas solicitarem entrada"
+                          >
+                            <Copy className="h-3 w-3" /> ID: {g.id.slice(0, 8)}…
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className="space-y-3 rounded-lg border border-indigo-100 bg-indigo-50/30 p-3">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <Field label="Nome do Grupo *">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.name}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, name: e.target.value })}
+                              />
+                            </Field>
+                            <Field label="Tipo do Workspace">
+                              <select
+                                className="input w-full text-xs"
+                                value={editGroupForm.group_type}
+                                onChange={(e) =>
+                                  setEditGroupForm({
+                                    ...editGroupForm,
+                                    group_type: e.target.value as WorkspaceGroupType,
+                                  })
+                                }
+                              >
+                                <option value="empresa_grupo">Empresa / Grupo Empresarial</option>
+                                <option value="integrador">Integrador (Multi-empresas)</option>
+                              </select>
+                            </Field>
+                            <Field label="Razão Social">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.legal_name}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, legal_name: e.target.value })}
+                              />
+                            </Field>
+                            <Field label="CNPJ">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.cnpj}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, cnpj: e.target.value })}
+                              />
+                            </Field>
+                            <Field label="Segmento">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.segment}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, segment: e.target.value })}
+                              />
+                            </Field>
+                            <Field label="Site Oficial">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.website}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, website: e.target.value })}
+                              />
+                            </Field>
+                            <Field label="Telefone">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.phone}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, phone: e.target.value })}
+                              />
+                            </Field>
+                            <Field label="E-mail">
+                              <input
+                                className="input w-full"
+                                value={editGroupForm.contact_email}
+                                onChange={(e) => setEditGroupForm({ ...editGroupForm, contact_email: e.target.value })}
+                              />
+                            </Field>
+                            <div className="sm:col-span-2">
+                              <Field label="Endereço">
+                                <input
+                                  className="input w-full"
+                                  value={editGroupForm.address}
+                                  onChange={(e) => setEditGroupForm({ ...editGroupForm, address: e.target.value })}
+                                />
+                              </Field>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <Field label="Descrição">
+                                <textarea
+                                  rows={2}
+                                  className="input w-full"
+                                  value={editGroupForm.description}
+                                  onChange={(e) => setEditGroupForm({ ...editGroupForm, description: e.target.value })}
+                                />
+                              </Field>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={pending || !editGroupForm.name.trim()}
+                              onClick={() =>
+                                runAction(
+                                  () => updateWorkspaceGroupAction({ groupId: g.id, ...editGroupForm }),
+                                  "Dados do Workspace (Grupo) salvos!",
+                                  () => setEditingGroupId(null),
+                                )
+                              }
+                              className="btn-primary text-xs"
+                            >
+                              <Save className="h-3.5 w-3.5" /> Salvar alterações
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGroupId(null)}
+                              className="btn-secondary text-xs"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 pt-1">
+                        {g.companies.map((c) => (
+                          <div
+                            key={c.linkId}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-2 ${
+                              c.isActive ? "bg-zinc-50" : "bg-zinc-100/80 opacity-85"
+                            }`}
+                          >
+                            <div>
+                              <span className="font-semibold text-zinc-800">{c.tradeName || c.name}</span>
+                              {c.cnpj && <span className="ml-2 text-zinc-400">{c.cnpj}</span>}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  c.isActive
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-zinc-200 text-zinc-700"
+                                }`}
+                              >
+                                {c.isActive ? "Ativa" : "Desativada (oculta na app)"}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  c.status === "accepted"
+                                    ? "bg-blue-50 text-blue-700"
+                                    : c.status === "pending"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-zinc-200 text-zinc-600"
+                                }`}
+                              >
+                                {c.status === "accepted"
+                                  ? c.accessMode === "full_admin"
+                                    ? "Gestão completa"
+                                    : "Somente leitura"
+                                  : c.status === "pending"
+                                    ? "Pendente"
+                                    : c.status}
+                              </span>
+                              {c.isActive && c.status === "accepted" && c.workspaceId !== activeWorkspaceId && (
+                                <button
+                                  type="button"
+                                  disabled={pending}
+                                  onClick={() =>
+                                    runAction(
+                                      () => switchActiveCompanyAction(c.workspaceId),
+                                      `Alternado para "${c.tradeName || c.name}".`,
+                                    )
+                                  }
+                                  className="text-[11px] font-medium text-brand-700 hover:underline"
+                                >
+                                  Acessar
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={pending}
                                 onClick={() =>
                                   runAction(
-                                    () => respondGroupLinkAction({ linkId: c.linkId, decision: "revoke" }),
-                                    "Vínculo removido.",
+                                    () =>
+                                      toggleCompanyActiveStatusAction({
+                                        workspaceId: c.workspaceId,
+                                        isActive: !c.isActive,
+                                      }),
+                                    c.isActive
+                                      ? `"${c.tradeName || c.name}" desativada e oculta do restante da aplicação.`
+                                      : `"${c.tradeName || c.name}" ativada e visível na aplicação!`,
                                   )
                                 }
-                                className="text-[11px] font-medium text-red-600 hover:underline"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-700 hover:underline"
+                                title={
+                                  c.isActive
+                                    ? "Ocultar empresa fora da administração do Workspace"
+                                    : "Reativar empresa para aparecer na aplicação"
+                                }
                               >
-                                Desvincular
+                                <Power className="h-3 w-3" />
+                                {c.isActive ? "Desativar" : "Ativar"}
                               </button>
-                            )}
+                              {c.workspaceId !== activeWorkspaceId && (c.status === "accepted" || c.status === "pending") && (
+                                <button
+                                  type="button"
+                                  disabled={pending}
+                                  onClick={() =>
+                                    runAction(
+                                      () => respondGroupLinkAction({ linkId: c.linkId, decision: "revoke" }),
+                                      "Vínculo removido.",
+                                    )
+                                  }
+                                  className="text-[11px] font-medium text-red-600 hover:underline"
+                                >
+                                  Desvincular
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

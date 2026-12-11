@@ -14,6 +14,7 @@ import {
   normalizeCnpjDigits,
   type GroupAccessMode,
   type GroupLinkDirection,
+  type WorkspaceGroupType,
 } from "@/lib/company/rules";
 import { listAccessibleCompaniesForUser } from "@/lib/company/multi-company";
 
@@ -232,10 +233,52 @@ export async function createCompanyWorkspaceAction(input: {
   }
 }
 
-export async function createWorkspaceGroupAction(input: {
+export interface WorkspaceGroupFormInput {
   name: string;
   description?: string;
-}): Promise<ActionResult<{ groupId: string }>> {
+  group_type?: WorkspaceGroupType;
+  legal_name?: string;
+  cnpj?: string;
+  segment?: string;
+  website?: string;
+  phone?: string;
+  contact_email?: string;
+  address?: string;
+  logo_url?: string;
+}
+
+function buildGroupDbFields(input: WorkspaceGroupFormInput) {
+  const name = input.name.trim();
+  if (!name) throw new Error("Informe o nome do Workspace (Grupo).");
+
+  const rawCnpj = input.cnpj?.trim() ?? "";
+  let cleanCnpj: string | null = null;
+  if (rawCnpj) {
+    const digits = normalizeCnpjDigits(rawCnpj);
+    if (!digits) {
+      throw new Error("CNPJ do Grupo inválido. Informe 14 dígitos.");
+    }
+    cleanCnpj = digits;
+  }
+
+  return {
+    name,
+    description: input.description?.trim() || null,
+    group_type: (input.group_type === "integrador" ? "integrador" : "empresa_grupo") as WorkspaceGroupType,
+    legal_name: input.legal_name?.trim() || null,
+    cnpj: cleanCnpj,
+    segment: input.segment?.trim() || null,
+    website: input.website?.trim() || null,
+    phone: input.phone?.trim() || null,
+    contact_email: input.contact_email?.trim() || null,
+    address: input.address?.trim() || null,
+    logo_url: input.logo_url?.trim() || null,
+  };
+}
+
+export async function createWorkspaceGroupAction(
+  input: WorkspaceGroupFormInput,
+): Promise<ActionResult<{ groupId: string }>> {
   try {
     const ctx = await getCrmContext();
     if (ctx.isReadOnlyGroupViewer || (ctx.profile !== "administrador" && !ctx.isSuperAdmin)) {
@@ -245,25 +288,31 @@ export async function createWorkspaceGroupAction(input: {
       };
     }
 
-    const name = input.name.trim();
-    if (!name) return { ok: false, error: "Informe o nome do Workspace (Grupo)." };
-
+    const fields = buildGroupDbFields(input);
     const db = admin();
-    const { data: group, error: gErr } = await db
+    let group: { id: string } | null = null;
+
+    const fullInsert = await db
       .from("workspace_groups")
-      .insert({
-        name,
-        description: input.description?.trim() || null,
-        owner_user_id: ctx.userId,
-      })
+      .insert({ ...fields, owner_user_id: ctx.userId })
       .select("id")
       .single();
 
-    if (gErr || !group) {
-      throw new Error(gErr?.message || "Erro ao criar Workspace (Grupo).");
+    if (!fullInsert.error && fullInsert.data) {
+      group = fullInsert.data as { id: string };
+    } else {
+      const fbInsert = await db
+        .from("workspace_groups")
+        .insert({ name: fields.name, description: fields.description, owner_user_id: ctx.userId })
+        .select("id")
+        .single();
+      if (fbInsert.error || !fbInsert.data) {
+        throw new Error(fullInsert.error?.message || fbInsert.error?.message || "Erro ao criar Workspace (Grupo).");
+      }
+      group = fbInsert.data as { id: string };
     }
 
-    const groupId = group.id as string;
+    const groupId = group.id;
 
     await db.from("workspace_group_admins").insert({
       group_id: groupId,
@@ -290,13 +339,180 @@ export async function createWorkspaceGroupAction(input: {
       action: "create",
       entity: "workspace_group",
       entityId: groupId,
-      summary: `Workspace (Grupo) "${name}" criado`,
+      summary: `Workspace (Grupo) "${fields.name}" criado`,
     });
 
     invalidateUserCompanyCache(ctx.userId);
     revalidatePath("/app/company");
     revalidatePath("/app", "layout");
     return { ok: true, data: { groupId } };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateWorkspaceGroupAction(
+  input: WorkspaceGroupFormInput & { groupId: string },
+): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    const groupId = input.groupId.trim();
+    if (!groupId) return { ok: false, error: "Workspace (Grupo) inválido." };
+
+    const db = admin();
+    const { data: gAdmin } = await db
+      .from("workspace_group_admins")
+      .select("role")
+      .eq("group_id", groupId)
+      .eq("user_id", ctx.userId)
+      .maybeSingle();
+
+    if (!gAdmin && !ctx.isSuperAdmin) {
+      return {
+        ok: false,
+        error: "Apenas administradores deste Workspace (Grupo) podem editar os dados.",
+      };
+    }
+
+    const fields = buildGroupDbFields(input);
+    const { error } = await db
+      .from("workspace_groups")
+      .update({
+        ...fields,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", groupId);
+
+    if (error) {
+      throw new Error(error.message || "Não foi possível atualizar o Workspace (Grupo).");
+    }
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_group",
+      entityId: groupId,
+      summary: `Dados do Workspace "${fields.name}" atualizados`,
+    });
+
+    invalidateUserCompanyCache(ctx.userId);
+    revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function toggleCompanyActiveStatusAction(input: {
+  workspaceId: string;
+  isActive: boolean;
+}): Promise<ActionResult<{ switchedToWorkspaceId?: string }>> {
+  try {
+    const ctx = await getCrmContext();
+    const targetWorkspaceId = input.workspaceId.trim();
+    if (!targetWorkspaceId) return { ok: false, error: "Empresa inválida." };
+
+    const db = admin();
+
+    // Verifica permissão administrativa na empresa (membro admin direto, SuperAdmin ou admin de grupo com full_admin)
+    let authorized = ctx.isSuperAdmin;
+    if (!authorized) {
+      const { data: member } = await db
+        .from("workspace_members")
+        .select("role, access_profile, status")
+        .eq("workspace_id", targetWorkspaceId)
+        .eq("user_id", ctx.userId)
+        .maybeSingle();
+      if (
+        member &&
+        member.status !== "suspended" &&
+        (member.role === "owner" || member.role === "admin" || member.access_profile === "administrador")
+      ) {
+        authorized = true;
+      }
+    }
+    if (!authorized) {
+      const { data: grpLinks } = await db
+        .from("workspace_group_companies")
+        .select("group_id, access_mode, status")
+        .eq("workspace_id", targetWorkspaceId)
+        .eq("status", "accepted")
+        .eq("access_mode", "full_admin");
+      const groupIds = (grpLinks ?? []).map((l) => l.group_id as string).filter(Boolean);
+      if (groupIds.length > 0) {
+        const { data: grpAdmin } = await db
+          .from("workspace_group_admins")
+          .select("group_id")
+          .in("group_id", groupIds)
+          .eq("user_id", ctx.userId)
+          .limit(1)
+          .maybeSingle();
+        if (grpAdmin) authorized = true;
+      }
+    }
+
+    if (!authorized) {
+      return { ok: false, error: "Apenas administradores com acesso completo podem alterar o status da empresa." };
+    }
+
+    let switchedToWorkspaceId: string | undefined;
+    if (!input.isActive) {
+      const activeCompanies = await listAccessibleCompaniesForUser(
+        ctx.userId,
+        ctx.userEmail,
+        ctx.isSuperAdmin,
+      );
+      const remaining = activeCompanies.filter((c) => c.workspaceId !== targetWorkspaceId);
+      if (remaining.length === 0) {
+        return {
+          ok: false,
+          error: "Mantenha ao menos uma empresa ativa para não perder acesso à aplicação.",
+        };
+      }
+      if (ctx.workspaceId === targetWorkspaceId) {
+        switchedToWorkspaceId = remaining[0].workspaceId;
+        const cookieStore = await cookies();
+        cookieStore.set(ACTIVE_COMPANY_COOKIE, switchedToWorkspaceId, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 30,
+        });
+      }
+    }
+
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        is_active: input.isActive,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", targetWorkspaceId);
+
+    if (error) {
+      throw new Error(
+        error.message.includes("is_active")
+          ? "Aplique a migration 0020 no banco de dados para gerenciar status Ativo/Desativado."
+          : error.message,
+      );
+    }
+
+    await logAudit(targetWorkspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: input.isActive ? "activate" : "deactivate",
+      entity: "workspace_company",
+      entityId: targetWorkspaceId,
+      summary: `Empresa ${input.isActive ? "ativada" : "desativada (oculta fora do Workspace)"}`,
+    });
+
+    invalidateUserCompanyCache(ctx.userId);
+    invalidateWorkspaceCache(targetWorkspaceId);
+    revalidatePath("/app", "layout");
+    revalidatePath("/app/company");
+    return { ok: true, data: { switchedToWorkspaceId } };
   } catch (err) {
     return fail(err);
   }

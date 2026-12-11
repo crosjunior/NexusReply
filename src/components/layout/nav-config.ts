@@ -23,6 +23,7 @@ import {
   Wand2,
   ShieldCheck,
   Globe,
+  FolderKanban,
   type LucideIcon,
 } from "lucide-react";
 import type { Resource } from "@/lib/crm/rbac";
@@ -92,6 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
     key: "settings",
     label: "Configurações",
     items: [
+      { href: "/app/workspaces", label: "Workspace & Grupo", icon: FolderKanban, resource: "company_profile" },
       { href: "/app/company", label: "Administração da empresa", icon: Building, resource: "company_profile" },
       { href: "/app/settings", label: "Conexões e canais", icon: MessageSquare, resource: "channels" },
       { href: "/app/wizard", label: "Wizard de implantação", icon: Wand2, resource: "company_profile" },

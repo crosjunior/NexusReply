@@ -270,6 +270,19 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     };
   }
 
+  if (pathname === "/app/workspaces") {
+    return {
+      title: "Workspace & Grupo",
+      module: "Configurações",
+      whatItDoes: "Centraliza a visão completa do Workspace (Grupo Empresarial/Holding ou Integrador), seus dados institucionais, indicadores consolidados e todas as empresas vinculadas.",
+      objective: "Visualizar e editar informações do grupo, gerenciar quais empresas ficam ativas na aplicação ou ocultas apenas para testes administrativos e navegar rapidamente entre unidades.",
+      requiredInfo: [
+        "Selecione o Workspace desejado no topo e use 'Editar informações do Workspace' para alterar CNPJ, razão social, endereço, site ou perfil (Grupo vs. Integrador).",
+        "Empresas marcadas como 'Desativada' não aparecem no restante do sistema, apenas nesta página para gestão e testes.",
+      ],
+    };
+  }
+
   if (pathname === "/app/company") {
     return {
       title: "Administração da Empresa",

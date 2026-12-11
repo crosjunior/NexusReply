@@ -4,6 +4,7 @@ import {
   accessLevelLabel,
   canApproveGroupLink,
   canMutateCompany,
+  filterActiveCompanies,
   normalizeCnpjDigits,
   resolveEffectiveAccessLevel,
 } from "./rules";
@@ -95,5 +96,17 @@ describe("Multi-Empresa & Workspaces (Grupos)", () => {
 
     expect(accessLevelLabel("group_readonly")).toBe("Somente leitura");
     expect(accessLevelLabel("admin")).toBe("Admin da empresa");
+  });
+
+  it("oculta empresas desativadas da listagem operacional da aplicação", () => {
+    const companies = [
+      { id: "1", name: "Villamar Shopping", isActive: true },
+      { id: "2", name: "Praiamar Shopping", isActive: false },
+      { id: "3", name: "Brisamar Shopping", isActive: false },
+      { id: "4", name: "Praiamar Corporate", isActive: false },
+      { id: "5", name: "Legado sem flag" },
+    ];
+    const active = filterActiveCompanies(companies);
+    expect(active.map((c) => c.name)).toEqual(["Villamar Shopping", "Legado sem flag"]);
   });
 });
