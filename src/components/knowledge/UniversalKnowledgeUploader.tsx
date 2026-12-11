@@ -15,8 +15,14 @@ import {
   FileCode,
   File,
 } from "lucide-react";
-import { importKnowledgeItemAction } from "@/app/app/knowledge/actions";
-import { detectDocumentSourceType } from "@/lib/knowledge/parser";
+import {
+  importKnowledgeItemAction,
+  uploadKnowledgeDocumentPartAction,
+} from "@/app/app/knowledge/actions";
+import {
+  detectDocumentSourceType,
+  splitTextIntoUploadParts,
+} from "@/lib/knowledge/parser";
 import { knowledgeLimitMessage, MAX_KNOWLEDGE_FILE_BYTES } from "@/lib/knowledge/limits";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
 
@@ -168,10 +174,59 @@ export function UniversalKnowledgeUploader({
         return;
       }
 
-      // Um item por requisição: evita estourar o limite de envio e isola falhas
+      // Um item por requisição (e em fatias < 240 KB quando grande): evita erro 413 e React #441
       let count = 0;
       const failures: string[] = [];
       for (const [index, { clear, ...item }] of itemsToIngest.entries()) {
+        const contentLen = item.content?.length ?? 0;
+        if (item.sourceType !== "url" && contentLen > 240_000 && item.content) {
+          const parts = splitTextIntoUploadParts(item.content, 240_000);
+          let docId: string | undefined;
+          let itemFailed = false;
+          let limitHit = false;
+
+          for (let partIdx = 0; partIdx < parts.length; partIdx++) {
+            setStatusMessage(
+              `Indexando ${index + 1} de ${itemsToIngest.length}: ${item.title} (parte ${partIdx + 1}/${parts.length})`,
+            );
+            const partRes = await uploadKnowledgeDocumentPartAction({
+              baseId,
+              documentId: docId,
+              title: item.title,
+              sourceType: item.sourceType,
+              partContent: parts[partIdx],
+              partIndex: partIdx,
+              partsTotal: parts.length,
+              fileSize: item.fileSize,
+            }).catch(() => ({
+              ok: false,
+              count: 0,
+              documentId: undefined,
+              error: "Falha de comunicação com o servidor ao enviar parte do arquivo.",
+              limitReached: false,
+            }));
+
+            if (!partRes.ok) {
+              itemFailed = true;
+              if (partRes.limitReached) limitHit = true;
+              if (partRes.error) failures.push(`${item.title}: ${partRes.error}`);
+              break;
+            }
+            docId = partRes.documentId;
+          }
+
+          if (!itemFailed) {
+            count += 1;
+            clear();
+          }
+          if (limitHit) {
+            const notTried = itemsToIngest.length - index - 1;
+            if (notTried > 0) failures.push(`${notTried} item(ns) restante(s) não foram importados.`);
+            break;
+          }
+          continue;
+        }
+
         setStatusMessage(`Indexando ${index + 1} de ${itemsToIngest.length}: ${item.title}`);
         const res = await importKnowledgeItemAction({ baseId, item }).catch(() => ({
           ok: false,

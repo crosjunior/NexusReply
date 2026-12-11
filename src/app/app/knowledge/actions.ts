@@ -4,7 +4,10 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
-import { parseAndChunkContent } from "@/lib/knowledge/parser";
+import {
+  parseAndChunkContent,
+  detectDocumentSourceType,
+} from "@/lib/knowledge/parser";
 import { crawlWebsiteRecursive } from "@/lib/knowledge/web-crawler";
 import { knowledgeArchiveCutoff, knowledgeLimitMessage, KNOWLEDGE_RESTORE_DAYS } from "@/lib/knowledge/limits";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
@@ -217,14 +220,149 @@ export async function importKnowledgeItemAction(data: {
       await db.from("knowledge_documents").delete().eq("id", doc.id).eq("workspace_id", workspaceId);
       throw err;
     }
+    revalidatePath(`/app/knowledge/${baseId}`);
+    revalidatePath("/app/knowledge");
+    return { ok: true, count: 1 };
   } catch (err) {
     console.error("Erro ao indexar item:", item.title, err);
     return { ok: false, count: 0, error: "Não foi possível processar esta fonte. Tente novamente." };
   }
+}
 
-  revalidatePath(`/app/knowledge/${baseId}`);
-  revalidatePath("/app/knowledge");
-  return { ok: true, count: 1 };
+/**
+ * Ingestão fatiada para arquivos grandes (.md / .txt > 240 KB):
+ * mantém cada requisição HTTP bem abaixo de 1 MB (Next.js e proxy Nginx),
+ * evitando erro HTTP 413 e React error #441 no navegador.
+ */
+export async function uploadKnowledgeDocumentPartAction(input: {
+  baseId: string;
+  documentId?: string;
+  title: string;
+  sourceType?: DocumentSourceType;
+  partContent: string;
+  partIndex: number;
+  partsTotal: number;
+  fileSize?: number;
+}): Promise<{ ok: boolean; documentId?: string; count?: number; error?: string; limitReached?: boolean }> {
+  try {
+    const { workspaceId } = await requireSession();
+    const db = admin();
+    const title = input.title.trim();
+    const textSlice = input.partContent.trim();
+    const sourceType = input.sourceType || detectDocumentSourceType(title);
+
+    if (!title || !textSlice) {
+      return { ok: false, error: "Título ou conteúdo da parte está vazio." };
+    }
+
+    const parsed = parseAndChunkContent(title, sourceType, textSlice, {
+      part_index: input.partIndex,
+      parts_total: input.partsTotal,
+    });
+
+    const isFirst = input.partIndex === 0;
+    const isLast = input.partIndex >= input.partsTotal - 1;
+    let docId = input.documentId;
+
+    if (isFirst) {
+      const cap = await assertKnowledgeBaseCapacity(workspaceId, input.baseId, 1);
+      if (!cap.ok) {
+        return { ok: false, count: 0, error: cap.error, limitReached: true };
+      }
+
+      const summaryJson = {
+        title,
+        source_type: sourceType,
+        imported_at: new Date().toISOString(),
+        total_characters: input.fileSize || textSlice.length,
+        parts_total: input.partsTotal,
+        chunked_upload: input.partsTotal > 1,
+        sections: (
+          (parsed.contentJson.sections as Array<{ index: number; heading?: string; word_count: number }>) ?? []
+        ).map((s) => ({
+          index: s.index,
+          heading: s.heading,
+          word_count: s.word_count,
+        })),
+      };
+
+      const { data: created, error: createErr } = await db
+        .from("knowledge_documents")
+        .insert({
+          workspace_id: workspaceId,
+          knowledge_base_id: input.baseId,
+          title,
+          source_type: sourceType,
+          file_size: input.fileSize || textSlice.length,
+          content_json: summaryJson,
+          chunks_count: parsed.chunks.length,
+          status: isLast ? "ready" : "processing",
+        })
+        .select("id")
+        .single();
+
+      if (createErr || !created) {
+        if (createErr?.code === "P0001") {
+          return { ok: false, count: 0, error: knowledgeLimitMessage(cap.max, cap.max), limitReached: true };
+        }
+        return { ok: false, error: createErr?.message || "Falha ao criar documento na base." };
+      }
+      docId = created.id;
+    }
+
+    if (!docId) {
+      return { ok: false, error: "Identificador do documento ausente para parte subsequente." };
+    }
+
+    if (parsed.chunks.length > 0) {
+      try {
+        await insertKnowledgeChunksOptimized({
+          workspaceId,
+          baseId: input.baseId,
+          documentId: docId,
+          chunks: parsed.chunks,
+          skipEmbeddings: input.partsTotal > 1,
+        });
+      } catch (chunkErr) {
+        if (isFirst) {
+          await db.from("knowledge_documents").delete().eq("id", docId).eq("workspace_id", workspaceId);
+        }
+        throw chunkErr;
+      }
+    }
+
+    if (!isFirst) {
+      const { count } = await db
+        .from("knowledge_chunks")
+        .select("id", { count: "exact", head: true })
+        .eq("document_id", docId)
+        .eq("workspace_id", workspaceId);
+
+      await db
+        .from("knowledge_documents")
+        .update({
+          chunks_count: count ?? parsed.chunks.length,
+          ...(isLast ? { status: "ready" } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", docId)
+        .eq("workspace_id", workspaceId);
+    }
+
+    if (isLast) {
+      revalidatePath(`/app/knowledge/${input.baseId}`);
+      revalidatePath("/app/knowledge");
+    }
+
+    return { ok: true, documentId: docId, count: isLast ? 1 : 0 };
+  } catch (err) {
+    console.error("Erro em uploadKnowledgeDocumentPartAction:", err);
+    return {
+      ok: false,
+      count: 0,
+      error: err instanceof Error ? err.message : "Falha ao processar parte do arquivo.",
+    };
+  }
 }
 
 type CrawledPageInput = Awaited<ReturnType<typeof crawlWebsiteRecursive>>[number];

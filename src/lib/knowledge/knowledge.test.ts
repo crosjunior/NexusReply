@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { daysLeftToRestore, knowledgeArchiveCutoff } from "./limits";
-import { parseAndChunkContent } from "./parser";
+import { detectDocumentSourceType, parseAndChunkContent, splitTextIntoUploadParts } from "./parser";
 
 const chunkText = (md: string) =>
   parseAndChunkContent("doc.md", "md", md).chunks.map((c) => c.content).join("\n");
@@ -27,6 +27,20 @@ describe("importação de markdown", () => {
     );
     expect(text).toContain("https://www.site.com.br por R$ 1.500,00");
     expect(text).not.toContain("\u0000");
+  });
+
+  it("detecta extensão .md e fatia textos > 240 KB em partes seguras", () => {
+    expect(detectDocumentSourceType("base-conhecimento-brisamar-shopping.md")).toBe("md");
+    const bigMd = Array.from(
+      { length: 2500 },
+      (_, i) => `## Loja ${i}\nLocalizada no piso L${(i % 3) + 1}, horário das 10h às 22h.`,
+    ).join("\n\n");
+    const parts = splitTextIntoUploadParts(bigMd, 50_000);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(part.length).toBeLessThanOrEqual(50_000);
+    }
+    expect(parts.join("\n\n")).toContain("Loja 2499");
   });
 });
 
