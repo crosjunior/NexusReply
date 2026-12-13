@@ -13,9 +13,86 @@ export async function activeKnowledgeBaseIds(workspaceId: string, baseIds?: stri
   return (data ?? []).map((b) => b.id as string);
 }
 
+const QUERY_STOPWORDS = new Set([
+  "a", "as", "o", "os", "um", "uma", "uns", "umas", "de", "da", "do", "das", "dos",
+  "em", "no", "na", "nos", "nas", "ao", "aos", "a", "as", "por", "para", "pra", "pro",
+  "com", "sem", "e", "ou", "que", "qual", "quais", "onde", "como", "quando", "quanto",
+  "fica", "tem", "ter", "tinha", "existe", "existem", "possui", "possuem", "há", "ha",
+  "aqui", "ai", "voce", "voces", "vcs", "vc", "meu", "minha", "seus", "suas", "nosso",
+  "nossa", "nossos", "nossas", "sobre", "gostaria", "saber", "quero", "preciso",
+  "favor", "por", "loja", "lojas", "shopping", "unidade", "unidades", "algum", "alguma",
+  "alguem", "ola", "oi", "bom", "dia", "boa", "tarde", "noite", "tudo", "bem",
+]);
+
+function normalizeForKnowledge(input: string): string {
+  return (input || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
- * Busca híbrida nas bases de conhecimento com priorização por recência dos documentos
- * e suporte a busca por título e imagens anexadas.
+ * Extrai a frase limpa (sem stopwords nas extremidades, preservando conectivos internos
+ * como "luz da lua") e os termos relevantes (>= 3 caracteres) para busca lexical.
+ */
+export function extractKnowledgeSearchTerms(query: string): { phrase: string; terms: string[] } {
+  const norm = normalizeForKnowledge(query);
+  if (!norm) return { phrase: "", terms: [] };
+
+  const rawTokens = norm.split(" ").filter(Boolean);
+  let start = 0;
+  let end = rawTokens.length - 1;
+  while (start <= end && QUERY_STOPWORDS.has(rawTokens[start])) start++;
+  while (end >= start && QUERY_STOPWORDS.has(rawTokens[end])) end--;
+
+  const phraseTokens = start <= end ? rawTokens.slice(start, end + 1) : [];
+  const phrase = phraseTokens.join(" ");
+
+  const terms = Array.from(
+    new Set(
+      rawTokens.filter((t) => t.length >= 3 && !QUERY_STOPWORDS.has(t)),
+    ),
+  ).slice(0, 6);
+
+  return { phrase, terms };
+}
+
+/**
+ * Calcula pontuação lexical combinando o rank original com correspondência exata de frase
+ * e cobertura de termos distintos no chunk.
+ */
+export function rankKnowledgeChunk(content: string, query: string, baseRank = 0): number {
+  const normContent = normalizeForKnowledge(content);
+  if (!normContent) return baseRank;
+
+  const { phrase, terms } = extractKnowledgeSearchTerms(query);
+  let score = baseRank;
+
+  if (phrase.length >= 4 && normContent.includes(phrase)) {
+    score += 10;
+  }
+
+  let matchedTerms = 0;
+  for (const t of terms) {
+    if (normContent.includes(t)) {
+      matchedTerms++;
+      score += 3;
+    }
+  }
+
+  if (terms.length >= 2 && matchedTerms === terms.length) {
+    score += 4;
+  }
+
+  return score;
+}
+
+/**
+ * Busca híbrida nas bases de conhecimento com priorização por relevância (frase exata +
+ * cobertura de termos) e recência em empates.
  */
 export async function searchKnowledge(
   workspaceId: string,
@@ -31,12 +108,14 @@ export async function searchKnowledge(
 
   const db = admin();
   const collected = new Map<string, KnowledgeSearchResult>();
+  const { phrase, terms } = extractKnowledgeSearchTerms(clean);
 
   // 1. Busca textual via RPC (tsvector em português)
   try {
+    const rpcQuery = phrase.length >= 4 ? phrase : clean;
     const { data, error } = await db.rpc("search_knowledge", {
       p_workspace_id: workspaceId,
-      p_query: clean,
+      p_query: rpcQuery,
       p_base_ids: baseIds,
       p_limit: Math.max(limit * 2, 10),
     });
@@ -50,23 +129,44 @@ export async function searchKnowledge(
     console.warn("[searchKnowledge] RPC search_knowledge falhou, usando fallback ilike:", err);
   }
 
-  // 2. Complementa com ilike por palavras-chave (inclusive quando RPC retorna poucos resultados)
-  const words = clean
-    .split(/\s+/)
-    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ""))
-    .filter((w) => w.length >= 3)
-    .slice(0, 5);
+  // 2A. Busca prioritária por frase limpa (ex.: "luz da lua")
+  if (phrase.length >= 4) {
+    const { data: phraseRows } = await db
+      .from("knowledge_chunks")
+      .select("id, document_id, knowledge_base_id, content, metadata")
+      .eq("workspace_id", workspaceId)
+      .in("knowledge_base_id", baseIds)
+      .ilike("content", `%${phrase}%`)
+      .limit(Math.max(limit, 8));
 
-  if (collected.size < limit) {
+    for (const row of phraseRows ?? []) {
+      const existing = collected.get(row.id);
+      if (!existing) {
+        collected.set(row.id, {
+          chunk_id: row.id,
+          document_id: row.document_id,
+          knowledge_base_id: row.knowledge_base_id,
+          content: row.content,
+          metadata: (row.metadata ?? {}) as Record<string, unknown>,
+          rank: 5,
+        });
+      } else {
+        existing.rank = Math.max(existing.rank ?? 0, 5);
+      }
+    }
+  }
+
+  // 2B. Complementa com ilike por termos relevantes (sem stopwords)
+  if (collected.size < limit * 2) {
     let q = db
       .from("knowledge_chunks")
       .select("id, document_id, knowledge_base_id, content, metadata")
       .eq("workspace_id", workspaceId)
       .order("created_at", { ascending: false })
-      .limit(Math.max(limit * 2, 10));
+      .limit(Math.max(limit * 2, 12));
 
-    if (words.length > 0) {
-      q = q.or(words.map((w) => `content.ilike.%${w}%`).join(","));
+    if (terms.length > 0) {
+      q = q.or(terms.map((w) => `content.ilike.%${w}%`).join(","));
     } else {
       q = q.ilike("content", `%${clean}%`);
     }
@@ -156,13 +256,14 @@ export async function searchKnowledge(
     }
   }
 
-  // Ordena priorizando documentos mais recentes + relevância
+  // Ordena priorizando relevância lexical/frase e desempatando por recência
   results.sort((a, b) => {
+    const scoreA = rankKnowledgeChunk(a.content, clean, a.rank ?? 0);
+    const scoreB = rankKnowledgeChunk(b.content, clean, b.rank ?? 0);
+    if (Math.abs(scoreB - scoreA) >= 1) return scoreB - scoreA;
     const ta = a.doc_updated_at ? new Date(a.doc_updated_at).getTime() : 0;
     const tb = b.doc_updated_at ? new Date(b.doc_updated_at).getTime() : 0;
-    const dayDiff = (tb - ta) / 86_400_000;
-    if (Math.abs(dayDiff) >= 1) return tb - ta;
-    return (b.rank ?? 0) - (a.rank ?? 0);
+    return tb - ta;
   });
 
   return results.slice(0, limit);

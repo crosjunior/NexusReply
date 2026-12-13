@@ -15,6 +15,7 @@ import {
   detectEmpreendimentoInText,
   filterIsolatedKnowledgeBases,
 } from "./intent";
+import { normalizeWhatsAppFormatting, resolveEffectiveUserQuery } from "./orchestrator";
 import { normalizeSearchText, searchDirectoryItems } from "./normalize";
 import {
   generateWebhookSecret,
@@ -242,5 +243,40 @@ describe("CMS — Orquestrador Multi-Unidade, Intenções e Isolamento de Bases"
     expect(isolatedForU2).toContain("b-u2");
     expect(isolatedForU2).toContain("b-global");
     expect(isolatedForU2.length).toBeLessThanOrEqual(5);
+  });
+
+  it("resgata pergunta ou confirmação pendente após usuário responder ao menu de unidade", () => {
+    const historyQuestion = [
+      { role: "user" as const, content: "tem a loja luz da lua?" },
+      {
+        role: "assistant" as const,
+        content:
+          "Olá! Para te ajudar com precisão, sobre qual das nossas unidades você gostaria de falar?\n\n1. *Praiamar Shopping*",
+      },
+      { role: "user" as const, content: "1" },
+    ];
+    expect(resolveEffectiveUserQuery("1", historyQuestion, true)).toEqual({
+      effectiveQuery: "tem a loja luz da lua?",
+      resumedFromHistory: true,
+    });
+
+    const historyGreetingOnly = [
+      { role: "user" as const, content: "oi" },
+      {
+        role: "assistant" as const,
+        content: "Olá! Para te ajudar com precisão, sobre qual das nossas unidades você gostaria de falar?",
+      },
+      { role: "user" as const, content: "1" },
+    ];
+    expect(resolveEffectiveUserQuery("1", historyGreetingOnly, true)).toEqual({
+      effectiveQuery: "1",
+      resumedFromHistory: false,
+    });
+  });
+
+  it("converte negrito markdown (**texto**) para formato WhatsApp (*texto*)", () => {
+    expect(normalizeWhatsAppFormatting("Aqui no **Praiamar Shopping** temos **Luz da Lua**.")).toBe(
+      "Aqui no *Praiamar Shopping* temos *Luz da Lua*.",
+    );
   });
 });

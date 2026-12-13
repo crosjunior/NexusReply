@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
 import { daysLeftToRestore, knowledgeArchiveCutoff } from "./limits";
 import { detectDocumentSourceType, parseAndChunkContent, splitTextIntoUploadParts } from "./parser";
+import { extractKnowledgeSearchTerms, rankKnowledgeChunk } from "./search";
 
 const chunkText = (md: string) =>
   parseAndChunkContent("doc.md", "md", md).chunks.map((c) => c.content).join("\n");
@@ -51,5 +55,22 @@ describe("prazo de restauração", () => {
     expect(daysLeftToRestore("2026-12-02T12:00:00Z", now)).toBe(1);
     expect(daysLeftToRestore("2026-11-01T12:00:00Z", now)).toBe(0);
     expect(knowledgeArchiveCutoff(now)).toBe("2026-12-01T12:00:00.000Z");
+  });
+});
+
+describe("busca lexical e ranqueamento da base de conhecimento", () => {
+  it("remove stopwords de perguntas preservando a frase da loja ('luz da lua')", () => {
+    const parsed = extractKnowledgeSearchTerms("tem a loja luz da lua?");
+    expect(parsed.phrase).toBe("luz da lua");
+    expect(parsed.terms).toEqual(["luz", "lua"]);
+  });
+
+  it("ranqueia o chunk com a loja exata acima de chunks genéricos", () => {
+    const storeChunk = "LIZ LINGERIE\nLOUNGERIE\nLUPO\nLUZ DA LUA\nMAHOGANY";
+    const genericChunk = "Todas as lojas do shopping tem horário padrão de funcionamento das 10h às 22h.";
+
+    const scoreStore = rankKnowledgeChunk(storeChunk, "tem a loja luz da lua?", 0.5);
+    const scoreGeneric = rankKnowledgeChunk(genericChunk, "tem a loja luz da lua?", 0.5);
+    expect(scoreStore).toBeGreaterThan(scoreGeneric + 10);
   });
 });

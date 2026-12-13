@@ -10,6 +10,66 @@ import { classifyCmsIntent, detectEmpreendimentoInText, filterIsolatedKnowledgeB
 import { gerarLinkRastreado, replaceUrlsWithTrackedLinks } from "./links";
 import { resolveTieredModel } from "./models";
 import { searchDirectoryItems } from "./normalize";
+
+const PURE_GREETING_RE =
+  /^(oi+|ola+|bom dia|boa tarde|boa noite|tudo bem|td bem|e ai|hey|hi|hello|alo|ok|obrigad[oa]|valeu)$/i;
+
+/**
+ * Converte markdown padrão (`**negrito**`) para formato nativo do WhatsApp (`*negrito*`).
+ */
+export function normalizeWhatsAppFormatting(text: string): string {
+  return (text || "").replace(/\*\*([^*\n]+?)\*\*/g, "*$1*");
+}
+
+/**
+ * Quando o cliente acaba de responder ao menu de seleção de unidade (ex.: "1" ou "Praiamar"),
+ * recupera a pergunta/solicitação anterior que ficou pendente antes do menu.
+ */
+export function resolveEffectiveUserQuery(
+  userMessage: string,
+  history: ChatTurn[],
+  unitSelectionJustHappened: boolean,
+): { effectiveQuery: string; resumedFromHistory: boolean } {
+  if (!unitSelectionJustHappened || history.length === 0) {
+    return { effectiveQuery: userMessage, resumedFromHistory: false };
+  }
+
+  let menuPromptIdx = -1;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const turn = history[i];
+    if (
+      turn.role === "assistant" &&
+      /qual(?: das| dos)?(?: nossas?)? unidades|responda com o \*?n[uú]mero\*?|escolha uma unidade/i.test(
+        turn.content,
+      )
+    ) {
+      menuPromptIdx = i;
+      break;
+    }
+  }
+
+  if (menuPromptIdx <= 0) {
+    return { effectiveQuery: userMessage, resumedFromHistory: false };
+  }
+
+  for (let i = menuPromptIdx - 1; i >= 0; i--) {
+    const turn = history[i];
+    if (turn.role !== "user") continue;
+    const candidate = turn.content.trim();
+    if (!candidate) continue;
+    const norm = candidate
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^\p{L}\p{N}\s]/gu, "")
+      .trim();
+    if (norm.length < 4 || PURE_GREETING_RE.test(norm)) {
+      return { effectiveQuery: userMessage, resumedFromHistory: false };
+    }
+    return { effectiveQuery: candidate, resumedFromHistory: true };
+  }
+
+  return { effectiveQuery: userMessage, resumedFromHistory: false };
+}
 import type {
   AgendaEventoRow,
   CampanhaOfertaRow,
@@ -160,19 +220,25 @@ export async function runCmsUnifiedAttendance(opts: {
     return { handled: false, reply: "", selectedEmpreendimentoId: null };
   }
 
-  const recentHistory = opts.history.slice(-6);
+  const recentHistory = opts.history.slice(-12);
   const lastAssistantMsg = [...recentHistory].reverse().find((m) => m.role === "assistant")?.content ?? "";
-  const awaitingUnitChoice =
-    !opts.sessionEmpreendimentoId ||
-    /qual(?: das| dos)?(?: nossas?)? unidades|responda com o n[uú]mero|escolha uma unidade/i.test(lastAssistantMsg);
+  const askedUnitSelection = /sobre qual(?: das| dos)?(?: nossas?)? unidades|responda com o \*?n[uú]mero\*?|escolha uma unidade/i.test(
+    lastAssistantMsg,
+  );
+  const awaitingUnitChoice = !opts.sessionEmpreendimentoId || askedUnitSelection;
 
   // 1. Identificação do empreendimento (forçado -> citado na mensagem -> sessão -> único ativo)
   let activeUnit: EmpreendimentoRow | null = null;
+  let detectedInCurrentMsg = false;
   if (opts.forceEmpreendimentoId) {
     activeUnit = units.find((u) => u.id === opts.forceEmpreendimentoId) ?? null;
   }
   if (!activeUnit) {
-    activeUnit = detectEmpreendimentoInText(opts.userMessage, units, awaitingUnitChoice);
+    const detected = detectEmpreendimentoInText(opts.userMessage, units, awaitingUnitChoice);
+    if (detected) {
+      activeUnit = detected;
+      detectedInCurrentMsg = true;
+    }
   }
   if (!activeUnit && opts.sessionEmpreendimentoId) {
     activeUnit = units.find((u) => u.id === opts.sessionEmpreendimentoId) ?? null;
@@ -201,16 +267,19 @@ export async function runCmsUnifiedAttendance(opts: {
       tokens_saida: 0,
       latencia_ms: Date.now() - started,
     };
-    void recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
+    await recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
     return { handled: true, reply, selectedEmpreendimentoId: null, telemetry };
   }
 
-  // Persiste troca ou escolha inicial de unidade na sessão
+  // Persiste troca ou escolha inicial de unidade na sessão com await para garantir memória nos próximos turnos
   if (!opts.simulacao && opts.conversationId && opts.sessionEmpreendimentoId !== activeUnit.id) {
-    void admin()
+    const { error: convUpdErr } = await admin()
       .from("conversations")
       .update({ empreendimento_id: activeUnit.id })
       .eq("id", opts.conversationId);
+    if (convUpdErr) {
+      console.warn("[cms/orchestrator] falha ao persistir empreendimento_id:", convUpdErr.message);
+    }
   }
 
   // 2. Carrega bundle em cache do empreendimento (TTL 10 min com versionamento cross-processo)
@@ -219,10 +288,17 @@ export async function runCmsUnifiedAttendance(opts: {
     return { handled: false, reply: "", selectedEmpreendimentoId: activeUnit.id };
   }
 
+  const unitSelectionJustHappened = Boolean(askedUnitSelection && detectedInCurrentMsg);
+  const { effectiveQuery, resumedFromHistory } = resolveEffectiveUserQuery(
+    opts.userMessage,
+    recentHistory,
+    unitSelectionJustHappened,
+  );
+
   // 3. Classificação de intenção + data America/Sao_Paulo + delegação
-  const { intent, isManagerDiscountBait } = classifyCmsIntent(opts.userMessage);
+  const { intent, isManagerDiscountBait } = classifyCmsIntent(effectiveQuery);
   const dateParts = getSaoPauloDateParts();
-  const askedDate = resolveAskedDate(opts.userMessage);
+  const askedDate = resolveAskedDate(effectiveQuery);
   const { agent: activeAgent, delegated, agentLabel } = await findDelegatedAgent(
     opts.workspaceId,
     activeUnit,
@@ -235,6 +311,53 @@ export async function runCmsUnifiedAttendance(opts: {
   const basesConsultadas: string[] = [];
   const linkHints = new Map<string, { origemTipo: LinkOrigemTipo; origemId?: string | null }>();
   let trackedGeneratedHere = 0;
+
+  const fetchIsolatedKnowledgeContext = async (queryText: string) => {
+    const candidateIds = filterIsolatedKnowledgeBases(
+      bundle.knowledgeBases,
+      activeAgent?.knowledge_base_ids ?? [],
+      activeUnit.id,
+      bundle.empreendimento.base_conhecimento_padrao_id,
+    );
+    const isolatedIds =
+      candidateIds.length > 0 ? await activeKnowledgeBaseIds(opts.workspaceId, candidateIds) : [];
+    if (isolatedIds.length === 0) return [] as Array<{ content: string; metadata?: Record<string, unknown> }>;
+
+    basesConsultadas.push(...isolatedIds);
+    let ragChunks: Array<{ content: string; metadata?: Record<string, unknown> }> = [];
+    try {
+      const qVec = await generateEmbedding768(queryText);
+      const { data: hybrid, error: hErr } = await db.rpc("search_knowledge_hybrid", {
+        p_workspace_id: opts.workspaceId,
+        p_query: queryText,
+        p_base_ids: isolatedIds,
+        p_query_embedding: qVec ? `[${qVec.join(",")}]` : null,
+        p_limit: 5,
+      });
+      if (!hErr && Array.isArray(hybrid) && hybrid.length > 0) {
+        ragChunks = hybrid as Array<{ content: string; metadata?: Record<string, unknown> }>;
+      }
+    } catch {
+      // Fallback para busca lexical melhorada
+    }
+
+    // Complementa sempre com busca lexical focada em frase/termos para garantir que nomes exatos (ex.: "Luz da Lua") não escapem do top-5 vetorial
+    const lex = await searchKnowledge(opts.workspaceId, queryText, isolatedIds, 6);
+    if (ragChunks.length === 0) {
+      ragChunks = lex.map((r) => ({ content: r.content, metadata: r.metadata }));
+    } else {
+      const seen = new Set(ragChunks.map((c) => c.content));
+      for (const item of lex) {
+        if (!seen.has(item.content)) {
+          ragChunks.unshift({ content: item.content, metadata: item.metadata });
+          seen.add(item.content);
+        }
+      }
+      ragChunks = ragChunks.slice(0, 6);
+    }
+
+    return ragChunks;
+  };
 
   const trackUrl = async (url: string | null | undefined, origemTipo: LinkOrigemTipo, origemId?: string | null) => {
     if (!url || !/^https?:\/\//i.test(url.trim())) return null;
@@ -305,7 +428,7 @@ export async function runCmsUnifiedAttendance(opts: {
     contextSections.push(`[HORÁRIOS, ESTACIONAMENTO E ACESSO]\n${lines}`);
   } else if (intent === "busca_diretorio") {
     colecoesConsultadas.add("diretorio_itens");
-    const matches = searchDirectoryItems(bundle.diretorio, opts.userMessage, 6);
+    const matches = searchDirectoryItems(bundle.diretorio, effectiveQuery, 6);
     if (matches.length > 0) {
       const formatted = await Promise.all(
         matches.map(async (item) => {
@@ -314,9 +437,23 @@ export async function runCmsUnifiedAttendance(opts: {
         }),
       );
       contextSections.push(`[ITENS ENCONTRADOS NO DIRETÓRIO DE ${unit.nome}]\n${formatted.join("\n")}`);
-    } else {
+    }
+
+    // Sempre consulta as Bases de Conhecimento isoladas quando o diretório tiver poucos/nenhum resultado
+    let kbChunks: Array<{ content: string; metadata?: Record<string, unknown> }> = [];
+    if (matches.length < 2) {
+      kbChunks = await fetchIsolatedKnowledgeContext(effectiveQuery);
+      if (kbChunks.length > 0) {
+        contextSections.push(
+          `[BASES DE CONHECIMENTO OFICIAIS DE ${unit.nome}]\n` +
+            kbChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
+        );
+      }
+    }
+
+    if (matches.length === 0 && kbChunks.length === 0) {
       contextSections.push(
-        `[BUSCA NO DIRETÓRIO DE ${unit.nome}]\nNenhuma loja/opção correspondente encontrada no diretório ativo desta unidade (${bundle.diretorio.length} itens verificados). REGRA: Nunca invente que existe, nunca invente piso ou loja. Informe com simpatia que não localizou no diretório da unidade e ofereça o contato oficial.`,
+        `[BUSCA NO DIRETÓRIO E BASE DE ${unit.nome}]\nNenhuma loja/opção correspondente foi encontrada no diretório (${bundle.diretorio.length} itens) nem nos documentos desta unidade. REGRA: Nunca invente que existe, piso ou telefone. Informe com simpatia que não localizou e ofereça o contato oficial.`,
       );
     }
   } else if (intent === "eventos" || intent === "campanhas") {
@@ -446,45 +583,12 @@ export async function runCmsUnifiedAttendance(opts: {
       contextSections.push(`[CONTEÚDO INSTITUCIONAL DO CMS (${unit.nome})]\n${visibleBlocks.join("\n\n")}`);
     }
 
-    const candidateIds = filterIsolatedKnowledgeBases(
-      bundle.knowledgeBases,
-      activeAgent?.knowledge_base_ids ?? [],
-      activeUnit.id,
-      unit.base_conhecimento_padrao_id,
-    );
-    const isolatedIds =
-      candidateIds.length > 0 ? await activeKnowledgeBaseIds(opts.workspaceId, candidateIds) : [];
-
-    if (isolatedIds.length > 0) {
-      basesConsultadas.push(...isolatedIds);
-      let ragChunks: Array<{ content: string; metadata?: Record<string, unknown> }> = [];
-      try {
-        const qVec = await generateEmbedding768(opts.userMessage);
-        const { data: hybrid, error: hErr } = await db.rpc("search_knowledge_hybrid", {
-          p_workspace_id: opts.workspaceId,
-          p_query: opts.userMessage,
-          p_base_ids: isolatedIds,
-          p_query_embedding: qVec ? `[${qVec.join(",")}]` : null,
-          p_limit: 5,
-        });
-        if (!hErr && Array.isArray(hybrid) && hybrid.length > 0) {
-          ragChunks = hybrid as Array<{ content: string; metadata?: Record<string, unknown> }>;
-        }
-      } catch {
-        // Fallback para busca lexical existente
-      }
-
-      if (ragChunks.length === 0) {
-        const lex = await searchKnowledge(opts.workspaceId, opts.userMessage, isolatedIds, 5);
-        ragChunks = lex.map((r) => ({ content: r.content, metadata: r.metadata }));
-      }
-
-      if (ragChunks.length > 0) {
-        contextSections.push(
-          `[BASES DE CONHECIMENTO ISOLADAS PARA ${unit.nome}]\n` +
-            ragChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
-        );
-      }
+    const ragChunks = await fetchIsolatedKnowledgeContext(effectiveQuery);
+    if (ragChunks.length > 0) {
+      contextSections.push(
+        `[BASES DE CONHECIMENTO ISOLADAS PARA ${unit.nome}]\n` +
+          ragChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
+      );
     }
   }
 
@@ -527,33 +631,46 @@ export async function runCmsUnifiedAttendance(opts: {
     : "";
 
   const isWa = opts.channel === "whatsapp" || opts.channel === "webchat";
-  const channelRule = isWa
-    ? "parágrafos curtos e naturais (máx. 1500 caracteres)"
-    : "sem markdown pesado, adequado para Direct do Instagram (máx. 900 caracteres)";
+  const hasPriorAssistantTurn = recentHistory.some((m) => m.role === "assistant");
+  const channelRule =
+    opts.channel === "whatsapp"
+      ? "parágrafos curtos e naturais (máx. 1500 caracteres); use apenas asterisco simples (*negrito*) e NUNCA asterisco duplo (**texto**)"
+      : isWa
+        ? "parágrafos curtos e naturais (máx. 1500 caracteres)"
+        : "sem markdown pesado, adequado para Direct do Instagram (máx. 900 caracteres)";
 
   const systemPrompt = `Você é ${activeAgent?.name || "a assistente virtual"} do empreendimento *${unit.nome}* (${unit.tipo_negocio}).
 Data/hora atual em Brasília (America/Sao_Paulo): ${dateParts.formattedFullPtBr} (ISO hoje: ${dateParts.todayIso}).
-Tom de voz: ${activeAgent?.tone_of_voice || "Acolhedor, claro, simpático e objetivo"}.
+Tom de voz: ${activeAgent?.tone_of_voice || "Acolhedor, claro, natural e objetivo"}.
 ${contactMem ? `Memória do cliente: ${contactMem}\n` : ""}
 ${activeAgent?.instructions ? `Instruções adicionais do perfil:\n${activeAgent.instructions}\n` : ""}
 
-=== CONTEXTO VERIFICADO NO CMS (FONTE ÚNICA DE VERDADE) ===
+=== CONTEXTO VERIFICADO NO CMS E BASE DE CONHECIMENTO ===
 ${contextSections.join("\n\n")}
-================================================================
+========================================================
 
 Regras obrigatórias:
-1. ZERO ALUCINAÇÃO: Responda apenas com os dados acima ou com o que está no histórico. Se algo não estiver cadastrado para *${unit.nome}*, diga com simpatia que não consta no momento e ofereça o canal oficial acima.
-2. UNIDADE ATIVA: Você está respondendo sobre *${unit.nome}*. Nunca misture informações de outros empreendimentos.
-3. DATAS E FERIADOS: Utilize sempre a data atual de Brasília (${dateParts.todayIso}) e priorize horários especiais quando aplicáveis. Nunca cite eventos expirados.
-4. LINKS: Preserve exatamente as URLs rastreadas fornecidas no contexto acima; não invente links.
-5. ABERTURA DE CHAMADO / ROTEAMENTO: ${
-    intent === "comercial_locacao"
-      ? "Inclua a tag oculta [[ROUTE:commercial]] ao final da resposta quando confirmar interesse em locação/comercial."
-      : opts.contactContext?.portalUrl
-      ? `Se o cliente confirmar abertura de chamado técnico com assunto e descrição, use [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]] ou sugira o portal ${opts.contactContext.portalUrl}.`
-      : "Mantenha respostas naturais e objetivas."
+1. ZERO ALUCINAÇÃO: Responda apenas com os dados acima ou com o que está no histórico. Se algo realmente não estiver nos blocos/diretório de *${unit.nome}*, diga com transparência que não consta no momento e ofereça o canal oficial acima.
+2. UNIDADE ATIVA E MEMÓRIA: Você está respondendo sobre *${unit.nome}*. Nunca misture informações de outros empreendimentos.
+3. FLUIDEZ NA CONVERSA: ${
+    hasPriorAssistantTurn
+      ? `Esta conversa JÁ está em andamento. NÃO comece repetindo "Olá, <Nome>!" ou saudações genéricas; responda diretamente ao que o cliente perguntou/confirmou de forma natural e contínua.`
+      : "Primeiro contato: cumprimente de forma breve e natural e responda objetivamente."
+  }${
+    resumedFromHistory
+      ? `\n4. CONTINUIDADE APÓS ESCOLHA DE UNIDADE: O cliente acabou de escolher *${unit.nome}* para responder à pergunta/pedido anterior dele ("${effectiveQuery}"). Responda diretamente a esse pedido usando o contexto acima.`
+      : ""
   }
-6. FORMATO: ${channelRule}.`;
+5. DATAS E FERIADOS: Utilize sempre a data atual de Brasília (${dateParts.todayIso}) e priorize horários especiais quando aplicáveis. Nunca cite eventos expirados.
+6. LINKS: Preserve exatamente as URLs rastreadas fornecidas no contexto acima; não invente links.
+7. TRANSPARÊNCIA SOBRE AÇÕES (CHAMADOS / CANCELAMENTOS): Nunca afirme que já cancelou, desmarcou ou alterou um chamado/agendamento existente, pois você não executa cancelamentos automáticos no sistema. Quando o cliente pedir para cancelar/desmarcar um chamado ou agendamento, confirme a solicitação com clareza, avise que está direcionando para a equipe humana concluir a alteração com segurança e inclua [[HANDOFF]] ao final.${
+    intent === "comercial_locacao"
+      ? `\n8. ROTEAMENTO COMERCIAL: Inclua a tag oculta [[ROUTE:commercial]] ao final da resposta quando confirmar interesse em locação/comercial.`
+      : opts.contactContext?.portalUrl
+        ? `\n8. ABERTURA DE CHAMADO: Se o cliente quiser abrir um NOVO chamado técnico e informar assunto e descrição, use [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]] ou sugira o portal ${opts.contactContext.portalUrl}.`
+        : ""
+  }
+9. FORMATO: ${channelRule}.`;
 
   const llmRes = await callLlmWithUsage({
     provider: activeProvider.provider,
@@ -570,8 +687,11 @@ Regras obrigatórias:
     source: opts.simulacao ? "cms_simulator" : "cms_unified_agent",
   });
 
+  const normalizedAiText =
+    opts.channel === "whatsapp" ? normalizeWhatsAppFormatting(llmRes.text.trim()) : llmRes.text.trim();
+
   // Garante que qualquer URL adicional devolvida pela IA também vire link rastreável
-  const trackedOut = await replaceUrlsWithTrackedLinks(llmRes.text.trim(), {
+  const trackedOut = await replaceUrlsWithTrackedLinks(normalizedAiText, {
     workspaceId: opts.workspaceId,
     empreendimentoId: activeUnit.id,
     utmMedium: opts.channel,
@@ -596,7 +716,7 @@ Regras obrigatórias:
     latencia_ms: Date.now() - started,
   };
 
-  void recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
+  await recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
 
   return {
     handled: true,
