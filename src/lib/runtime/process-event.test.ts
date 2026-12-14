@@ -135,6 +135,8 @@ vi.mock("next/server", async (importOriginal) => {
 
 import { NextRequest } from "next/server";
 import { findActiveAgentForChannel } from "@/lib/ai/agent-service";
+import { workspaceSettingsCache } from "@/lib/cache/server-ttl";
+import { ensureEvolutionAccount } from "@/lib/whatsapp/evolution-account";
 import { processEvent, processWaEvent } from "./process-event";
 import { POST as evolutionPost } from "@/app/api/webhooks/evolution/route";
 import { POST as instagramPost } from "@/app/api/webhooks/instagram/route";
@@ -364,8 +366,15 @@ function createSupabaseMock(opts: {
 
     if (table === "webhook_events") {
       return {
-        upsert: () => ({
-          select: async () => ({ data: [{ id: "we-1", kind: "wa_message", payload: {} }], error: null }),
+        upsert: (rows: Array<{ kind?: string; payload?: Record<string, unknown> }>) => ({
+          select: async () => ({
+            data: rows.map((r, i) => ({
+              id: `we-${i + 1}`,
+              kind: r.kind ?? "wa_message",
+              payload: r.payload ?? {},
+            })),
+            error: null,
+          }),
         }),
       };
     }
@@ -381,6 +390,7 @@ function createSupabaseMock(opts: {
 describe("process-event (caracterização com auto_deal_from_conversation DESLIGADA)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    workspaceSettingsCache.clear();
   });
 
   it("WhatsApp: contato novo cria contato e conversa, sem criar card em deals nem disparar contact_created", async () => {
@@ -635,6 +645,44 @@ describe("process-event (caracterização com auto_deal_from_conversation DESLIG
     expect(evoRes.status).toBe(200);
     expect(mockAfter).toHaveBeenCalledTimes(1);
     expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
+  it("P3 ON: webhook Evolution com fromMe=true agenda process_event com delay de ~6s sem after()", async () => {
+    workspaceSettingsCache.clear();
+    vi.mocked(ensureEvolutionAccount).mockResolvedValueOnce({
+      id: "wa-1",
+      workspace_id: "ws-p3-evo-fromme-on",
+      phone_number_id: "evo:Inst",
+      status: "active",
+    });
+    createSupabaseMock({ wsId: "ws-p3-evo-fromme-on", settings: { features: { bot_control_v2: true } } });
+    process.env.EVOLUTION_WEBHOOK_APIKEY = "test-evo-key";
+    mockEnqueue.mockResolvedValueOnce(undefined);
+
+    const beforeMs = Date.now();
+    const evoReq = new NextRequest("http://localhost:3000/api/webhooks/evolution", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        event: "messages.upsert",
+        instance: "Inst1",
+        apikey: "test-evo-key",
+        data: {
+          key: { id: "HOOK_FROMME_ON", fromMe: true, remoteJid: "5511977776666@s.whatsapp.net" },
+          message: { conversation: "Resposta celular" },
+        },
+      }),
+    });
+
+    const evoRes = await evolutionPost(evoReq);
+    expect(evoRes.status).toBe(200);
+    expect(mockAfter).not.toHaveBeenCalled();
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
+    const [jobType, payload, runAt] = mockEnqueue.mock.calls[0] as [string, Record<string, unknown>, Date];
+    expect(jobType).toBe("process_event");
+    expect(payload).toEqual({ eventId: "we-1" });
+    expect(runAt).toBeInstanceOf(Date);
+    expect(runAt.getTime() - beforeMs).toBeGreaterThanOrEqual(5000);
   });
 });
 
