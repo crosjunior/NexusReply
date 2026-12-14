@@ -7,6 +7,7 @@ const mockRpc = vi.fn();
 const mockRunAutomations = vi.fn();
 const mockEnsureAutoDeal = vi.fn();
 const mockAfter = vi.fn();
+const mockEnqueue = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
   admin: () => ({
@@ -73,7 +74,7 @@ vi.mock("@/lib/runtime/sessions", () => ({
 }));
 
 vi.mock("@/lib/runtime/jobs", () => ({
-  enqueue: vi.fn().mockResolvedValue(undefined),
+  enqueue: (...args: unknown[]) => mockEnqueue(...args),
 }));
 
 vi.mock("@/lib/runtime/wa-send", () => ({
@@ -133,6 +134,7 @@ vi.mock("next/server", async (importOriginal) => {
 });
 
 import { NextRequest } from "next/server";
+import { findActiveAgentForChannel } from "@/lib/ai/agent-service";
 import { processEvent, processWaEvent } from "./process-event";
 import { POST as evolutionPost } from "@/app/api/webhooks/evolution/route";
 import { POST as instagramPost } from "@/app/api/webhooks/instagram/route";
@@ -140,8 +142,12 @@ import { POST as instagramPost } from "@/app/api/webhooks/instagram/route";
 interface TableCalls {
   contactsInsert: Record<string, unknown>[];
   contactsUpsert: Record<string, unknown>[];
+  contactsUpdate: Record<string, unknown>[];
   conversationsInsert: Record<string, unknown>[];
   conversationsUpsert: Record<string, unknown>[];
+  conversationsUpdate: Record<string, unknown>[];
+  messagesUpsert: Record<string, unknown>[];
+  privacyRequestsInsert: Record<string, unknown>[];
   dealsTouched: boolean;
 }
 
@@ -154,8 +160,12 @@ function createSupabaseMock(opts: {
   const calls: TableCalls = {
     contactsInsert: [],
     contactsUpsert: [],
+    contactsUpdate: [],
     conversationsInsert: [],
     conversationsUpsert: [],
+    conversationsUpdate: [],
+    messagesUpsert: [],
+    privacyRequestsInsert: [],
     dealsTouched: false,
   };
 
@@ -224,9 +234,12 @@ function createSupabaseMock(opts: {
         select: () => chain,
         eq: () => chain,
         maybeSingle: async () => ({ data: opts.existingContact ?? null, error: null }),
-        update: () => ({
-          eq: async () => ({ error: null }),
-        }),
+        update: (payload: Record<string, unknown>) => {
+          calls.contactsUpdate.push(payload);
+          return {
+            eq: async () => ({ error: null }),
+          };
+        },
         insert: (payload: Record<string, unknown>) => {
           calls.contactsInsert.push(payload);
           return {
@@ -274,9 +287,12 @@ function createSupabaseMock(opts: {
         select: () => chain,
         eq: () => chain,
         maybeSingle: async () => ({ data: opts.existingConversation ?? null, error: null }),
-        update: () => ({
-          eq: async () => ({ error: null }),
-        }),
+        update: (payload: Record<string, unknown>) => {
+          calls.conversationsUpdate.push(payload);
+          return {
+            eq: async () => ({ error: null }),
+          };
+        },
         insert: (payload: Record<string, unknown>) => {
           calls.conversationsInsert.push(payload);
           return {
@@ -314,10 +330,26 @@ function createSupabaseMock(opts: {
     }
 
     if (table === "messages") {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        maybeSingle: async () => ({ data: null, error: null }),
+        upsert: (payload: Record<string, unknown>) => {
+          calls.messagesUpsert.push(payload);
+          return {
+            select: async () => ({ data: [{ id: "msg-1" }], error: null }),
+          };
+        },
+      };
+      return chain;
+    }
+
+    if (table === "privacy_requests") {
       return {
-        upsert: () => ({
-          select: async () => ({ data: [{ id: "msg-1" }], error: null }),
-        }),
+        insert: async (payload: Record<string, unknown>) => {
+          calls.privacyRequestsInsert.push(payload);
+          return { data: [{ id: "pr-1" }], error: null };
+        },
       };
     }
 
@@ -459,6 +491,150 @@ describe("process-event (caracterização com auto_deal_from_conversation DESLIG
     expect(await igRes.json()).toEqual({ ok: true });
     expect(mockAfter).toHaveBeenCalledTimes(2);
     expect(calls.dealsTouched).toBe(false);
+  });
+
+  it("P3 OFF: WhatsApp fromMe=true grava outbound sem pausar conversa nem preencher bot_paused_until", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-char-p3-wa-off",
+      settings: { features: { bot_control_v2: false, optout_lgpd: false } },
+      existingContact: {
+        id: "contact-p3-1",
+        workspace_id: "ws-char-p3-wa-off",
+        phone_number: "5511988887777",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-p3-1",
+        workspace_id: "ws-char-p3-wa-off",
+        contact_id: "contact-p3-1",
+        status: "bot",
+      },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511988887777",
+      jid: "5511988887777@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-char-fromme",
+      timestamp: Date.now(),
+      text: "Oi pelo celular",
+    });
+
+    expect(status).toBe("done");
+    expect(calls.messagesUpsert[0]).toMatchObject({ direction: "out", source: "agent", text: "Oi pelo celular" });
+    expect(calls.conversationsUpdate.some((u) => u.status === "human" || "bot_paused_until" in u)).toBe(false);
+  });
+
+  it("P3 OFF: Instagram isEcho=true grava outbound sem pausar conversa", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-char-p3-ig-off",
+      settings: { features: { bot_control_v2: false, optout_lgpd: false } },
+      existingContact: {
+        id: "contact-p3-ig-1",
+        workspace_id: "ws-char-p3-ig-off",
+        igsid: "igsid-p3-1",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-p3-ig-1",
+        workspace_id: "ws-char-p3-ig-off",
+        contact_id: "contact-p3-ig-1",
+        status: "bot",
+      },
+    });
+
+    const status = await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "igsid-p3-1",
+      mid: "ig-mid-char-echo",
+      text: "Eco humano IG",
+      isEcho: true,
+      timestamp: Date.now(),
+    });
+
+    expect(status).toBe("done");
+    expect(calls.messagesUpsert[0]).toMatchObject({ direction: "out", source: "agent", text: "Eco humano IG" });
+    expect(calls.conversationsUpdate.some((u) => u.status === "human" || "bot_paused_until" in u)).toBe(false);
+  });
+
+  it("P3 OFF: mensagem 'SAIR' e '#off' seguem fluxo normal do bot sem opt-out LGPD ou pausa", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-char-p3-opt-off",
+      settings: { features: { bot_control_v2: false, optout_lgpd: false } },
+      existingContact: {
+        id: "contact-p3-opt",
+        workspace_id: "ws-char-p3-opt-off",
+        phone_number: "5511977770000",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-p3-opt",
+        workspace_id: "ws-char-p3-opt-off",
+        contact_id: "contact-p3-opt",
+        status: "bot",
+      },
+    });
+
+    const s1 = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511977770000",
+      jid: "5511977770000@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-sair-off",
+      timestamp: Date.now(),
+      text: "SAIR",
+    });
+    const s2 = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511977770000",
+      jid: "5511977770000@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-off-off",
+      timestamp: Date.now(),
+      text: "#off",
+    });
+
+    expect(s1).toBe("done");
+    expect(s2).toBe("done");
+    expect(findActiveAgentForChannel).toHaveBeenCalledTimes(2);
+    expect(calls.privacyRequestsInsert).toHaveLength(0);
+    expect(calls.contactsUpdate.some((u) => "opted_out_at" in u)).toBe(false);
+    expect(calls.conversationsUpdate.some((u) => u.status === "human" || "bot_paused_until" in u)).toBe(false);
+  });
+
+  it("P3 OFF: webhook Evolution com fromMe=true continua usando after() imediato sem enqueue com delay", async () => {
+    createSupabaseMock({ wsId: "ws-char-evo-fromme", settings: { features: { bot_control_v2: false } } });
+    process.env.EVOLUTION_WEBHOOK_APIKEY = "test-evo-key";
+
+    const evoReq = new NextRequest("http://localhost:3000/api/webhooks/evolution", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        event: "messages.upsert",
+        instance: "Inst1",
+        apikey: "test-evo-key",
+        data: {
+          key: { id: "HOOK_FROMME_OFF", fromMe: true, remoteJid: "5511977776666@s.whatsapp.net" },
+          message: { conversation: "Resposta celular" },
+        },
+      }),
+    });
+
+    const evoRes = await evolutionPost(evoReq);
+    expect(evoRes.status).toBe(200);
+    expect(mockAfter).toHaveBeenCalledTimes(1);
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 });
 
