@@ -49,7 +49,19 @@ export interface WorkspaceAccess {
 
 /** Usuário logado + workspace atual (deduplicado por request com React.cache + cache TTL). */
 export const getSessionContext = cache(async () => {
-  const supabase = await createClient();
+  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
+  const supabase = createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll: (list) => {
+        try {
+          list.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+        } catch {
+          // chamado de Server Component: o proxy renova a sessão
+        }
+      },
+    },
+  });
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -77,7 +89,6 @@ export const getSessionContext = cache(async () => {
   if (!user) return null;
 
   const isSuperAdmin = isPlatformSuperAdmin(user.email);
-  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
   const requestedSlug = normalizeCompanySlug(headerStore.get("x-tenant-slug"));
   const requestedWorkspaceId = cookieStore.get(ACTIVE_COMPANY_COOKIE)?.value?.trim() || "";
 
@@ -272,6 +283,7 @@ export const getSessionContext = cache(async () => {
     user,
     workspaceId: member.workspace_id,
     workspaceName: wsName,
+    workspaceLegalName: (ws.legal_name as string | null) ?? null,
     activeSlug,
     role: member.role,
     accessProfile: (member.access_profile as string | null) ?? null,

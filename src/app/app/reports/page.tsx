@@ -21,7 +21,7 @@ export default async function ReportsPage({
 }: {
   searchParams: Promise<{ area?: string; period?: string; channel?: string }>;
 }) {
-  const params = await searchParams;
+  const [params, ctx] = await Promise.all([searchParams, getCrmContext()]);
   const areaFilter = isValidAreaFilter(params.area) ? params.area : "all";
   const periodDays = params.period === "7d" ? 7 : params.period === "90d" ? 90 : 30;
   const channelFilter =
@@ -30,7 +30,6 @@ export default async function ReportsPage({
       : "all";
   const sinceIso = new Date(Date.now() - periodDays * 86400_000).toISOString();
 
-  const ctx = await getCrmContext();
   const db = admin();
 
   const [
@@ -49,16 +48,19 @@ export default async function ReportsPage({
       .from("deals")
       .select("id, value, status, stage_id, expected_close_date")
       .eq("workspace_id", ctx.workspaceId)
-      .is("deleted_at", null),
+      .is("deleted_at", null)
+      .limit(2000),
     db
       .from("pipeline_stages")
       .select("id, name, probability, color")
-      .eq("workspace_id", ctx.workspaceId),
+      .eq("workspace_id", ctx.workspaceId)
+      .limit(100),
     db
       .from("tickets")
       .select("id, status, priority, channel, sla_breached, csat, queue_id")
       .eq("workspace_id", ctx.workspaceId)
-      .is("deleted_at", null),
+      .is("deleted_at", null)
+      .limit(2000),
     db
       .from("conversations")
       .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at, topic, first_inbound_at, first_response_at, resolved_at, human_handoff, reopen_count")
@@ -71,15 +73,17 @@ export default async function ReportsPage({
       .eq("workspace_id", ctx.workspaceId)
       .gte("created_at", sinceIso)
       .limit(2000),
-    db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId),
+    db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId).limit(100),
     db
       .from("knowledge_documents")
       .select("id, status, valid_until")
-      .eq("workspace_id", ctx.workspaceId),
+      .eq("workspace_id", ctx.workspaceId)
+      .limit(500),
     db
       .from("automations")
       .select("id, status, run_count")
-      .eq("workspace_id", ctx.workspaceId),
+      .eq("workspace_id", ctx.workspaceId)
+      .limit(200),
     db
       .from("audit_logs")
       .select("id, action, entity, summary, created_at, severity")
@@ -89,7 +93,8 @@ export default async function ReportsPage({
     db
       .from("privacy_requests")
       .select("id, status")
-      .eq("workspace_id", ctx.workspaceId),
+      .eq("workspace_id", ctx.workspaceId)
+      .limit(500),
   ]);
 
   const deals = dealsRes.data ?? [];
@@ -108,12 +113,21 @@ export default async function ReportsPage({
   }, 0);
   const totalWonValue = wonDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
 
+  const openDealsByStage = new Map<string, { count: number; value: number }>();
+  for (const d of openDeals) {
+    const sid = d.stage_id as string;
+    const prev = openDealsByStage.get(sid) ?? { count: 0, value: 0 };
+    prev.count += 1;
+    prev.value += Number(d.value) || 0;
+    openDealsByStage.set(sid, prev);
+  }
+
   const stageBreakdown = stages
     .map((s) => {
-      const matching = openDeals.filter((d) => d.stage_id === s.id);
+      const agg = openDealsByStage.get(s.id as string);
       return {
-        label: `${s.name} (${matching.length})`,
-        value: matching.reduce((acc, d) => acc + (Number(d.value) || 0), 0),
+        label: `${s.name} (${agg?.count ?? 0})`,
+        value: agg?.value ?? 0,
         color: (s.color as string) || "#7c3aed",
       };
     })
@@ -192,16 +206,29 @@ export default async function ReportsPage({
       : []),
   ];
 
+  const areaCounts = new Map<string, number>();
+  for (const c of allConvs) {
+    const ak = resolveConversationArea({ conv_tags: (c.conv_tags as string[]) ?? [] });
+    areaCounts.set(ak, (areaCounts.get(ak) ?? 0) + 1);
+  }
+
   const convByArea = SERVICE_AREAS.map((ak) => ({
     label: AREA_META[ak].label,
-    value: allConvs.filter((c) => resolveConversationArea({ conv_tags: (c.conv_tags as string[]) ?? [] }) === ak).length,
+    value: areaCounts.get(ak) ?? 0,
     color: ak === "commercial" ? "#d97706" : ak === "relationship" ? "#e11d48" : "#0284c7",
   }));
+
+  const queueCounts = new Map<string, number>();
+  for (const c of convs) {
+    if (c.queue_id) {
+      queueCounts.set(c.queue_id, (queueCounts.get(c.queue_id) ?? 0) + 1);
+    }
+  }
 
   const convByQueue = queues
     .map((q) => ({
       label: q.name as string,
-      value: convs.filter((c) => c.queue_id === q.id).length,
+      value: queueCounts.get(q.id as string) ?? 0,
       color: "#6366f1",
     }))
     .filter((item) => item.value > 0);

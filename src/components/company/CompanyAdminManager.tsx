@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
@@ -26,7 +27,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  CompanyGroupsTab,
   CompanySwitcherBanner,
   type CompanyGroupsData,
 } from "@/components/company/GroupsAndProfileTabs";
@@ -53,11 +53,7 @@ import {
   updateMemberAccess,
   updatePrivacyStatus,
 } from "@/app/app/company/actions";
-import { LogoCropModal, type LogoFormat } from "@/components/company/LogoCropModal";
-import { WorkspaceFeaturesTab } from "@/components/company/WorkspaceFeaturesTab";
-import { QualificationConfigCard } from "@/components/company/QualificationConfigCard";
-import { MfaAdminCard } from "@/components/company/MfaAdminCard";
-import { AuditLogsPanel } from "@/components/company/AuditLogsPanel";
+import type { LogoFormat } from "@/components/company/LogoCropModal";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { MAX_COMPANY_SLUG_LENGTH, normalizeCompanySlug } from "@/lib/company/slug";
 import {
@@ -72,7 +68,32 @@ import {
 import { fmtDateTime } from "@/lib/crm/format";
 import { Badge, EmptyState, StatCard } from "@/components/ui/page";
 import { Feedback, Field } from "@/components/ui/Modal";
-import { CenteredModalPortal } from "@/components/layout/UserMenuModals";
+import { CenteredModalPortal } from "@/components/layout/CenteredModalPortal";
+
+const CompanyGroupsTab = dynamic(
+  () => import("@/components/company/GroupsAndProfileTabs").then((m) => m.CompanyGroupsTab),
+  { ssr: false },
+);
+const LogoCropModal = dynamic(
+  () => import("@/components/company/LogoCropModal").then((m) => m.LogoCropModal),
+  { ssr: false },
+);
+const WorkspaceFeaturesTab = dynamic(
+  () => import("@/components/company/WorkspaceFeaturesTab").then((m) => m.WorkspaceFeaturesTab),
+  { ssr: false },
+);
+const QualificationConfigCard = dynamic(
+  () => import("@/components/company/QualificationConfigCard").then((m) => m.QualificationConfigCard),
+  { ssr: false },
+);
+const MfaAdminCard = dynamic(
+  () => import("@/components/company/MfaAdminCard").then((m) => m.MfaAdminCard),
+  { ssr: false },
+);
+const AuditLogsPanel = dynamic(
+  () => import("@/components/company/AuditLogsPanel").then((m) => m.AuditLogsPanel),
+  { ssr: false },
+);
 
 export interface CompanyWorkspace {
   id: string;

@@ -6,6 +6,7 @@ import { assertAdminForDelete, assertCan, getCrmContext, isAdminUser } from "@/l
 import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
 import { resolveRecordOwnership } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
+import { waSendersCache } from "@/lib/cache/server-ttl";
 import { decrypt } from "@/lib/crypto";
 import { getUserProfile } from "@/lib/instagram/api";
 import { sendWaText } from "@/lib/whatsapp/api";
@@ -74,11 +75,15 @@ export interface ActiveWaSender {
 }
 
 export async function listActiveWaSenders(workspaceId: string): Promise<ActiveWaSender[]> {
+  const cached = waSendersCache.get(workspaceId) as ActiveWaSender[] | undefined;
+  if (cached) return cached;
+
   const { data } = await admin()
     .from("whatsapp_accounts")
     .select("id, name, display_phone_number, provider, instance_name, phone_number_id, status")
     .eq("workspace_id", workspaceId)
-    .eq("status", "active");
+    .eq("status", "active")
+    .limit(50);
 
   const senders: ActiveWaSender[] = (data ?? [])
     .filter((r) => !String(r.phone_number_id).startsWith("deleted:"))
@@ -103,6 +108,7 @@ export async function listActiveWaSenders(workspaceId: string): Promise<ActiveWa
     }
   }
 
+  waSendersCache.set(workspaceId, senders, 30_000);
   return senders;
 }
 

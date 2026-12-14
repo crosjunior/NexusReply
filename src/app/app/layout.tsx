@@ -1,7 +1,11 @@
 import { after } from "next/server";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
-import { unreadNotifCache } from "@/lib/cache/server-ttl";
+import {
+  unreadNotifCache,
+  workspaceRoleMembersCache,
+  workspaceTeamsCache,
+} from "@/lib/cache/server-ttl";
 import { signOut } from "./actions";
 import { Clock, AlertTriangle, Lock } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -23,6 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const {
     supabase,
     workspaceName,
+    workspaceLegalName,
     activeSlug,
     user,
     workspace,
@@ -77,19 +82,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     });
   }
 
-  const notifKey = `${workspaceId}:${user.id}`;
-  let unreadCount = unreadNotifCache.get(notifKey);
-  if (unreadCount === undefined) {
-    const { count } = await admin()
-      .from("notifications")
-      .select("id", { count: "exact", head: true })
-      .eq("workspace_id", workspaceId)
-      .or(`user_id.is.null,user_id.eq.${user.id}`)
-      .is("read_at", null);
-    unreadCount = count ?? 0;
-    unreadNotifCache.set(notifKey, unreadCount, 20_000);
-  }
-
   const profile = isReadOnlyGroupViewer
     ? "diretor"
     : workspace.isSuperAdmin
@@ -104,38 +96,70 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .filter((i) => !i.superAdminOnly && (!i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C")))
     .map((i) => i.href);
 
-  // Checagem de MFA obrigatório no workspace (custo zero quando chave desligada)
-  let needsMfaEnrollment = false;
-  if (isFeatureEnabled(settings, "mfa_required_roles")) {
-    try {
-      const { data: factors } = await supabase.auth.mfa.listFactors();
-      needsMfaEnrollment = shouldRequireMfaEnrollment(settings, profile, hasVerifiedTotpFactor(factors));
-    } catch {
-      needsMfaEnrollment = false;
-    }
-  }
-
   const brandObj = (brand as { primary_color?: string; secondary_color?: string; logo_url?: string; slogan?: string; portal_greeting?: string } | null) ?? {};
   const brandColor = brandObj.primary_color || null;
   const brandLogoUrl = brandObj.logo_url || null;
   const brandVars = buildBrandCssVars(brandObj.primary_color, brandObj.secondary_color) as CSSProperties;
 
-  const [platformBrand, userProfile, teamsRes, membersRes, wsMetaRes] = await Promise.all([
-    getPlatformBrandConfig(),
-    loadUserProfile(user.id, user.email ?? ""),
-    admin().from("teams").select("name").eq("workspace_id", workspaceId).order("name"),
-    admin()
-      .from("workspace_members")
-      .select("user_id, display_name, email, job_title, access_profile, status")
-      .eq("workspace_id", workspaceId),
-    admin().from("workspaces").select("legal_name, trade_name").eq("id", workspaceId).maybeSingle(),
-  ]);
+  const notifKey = `${workspaceId}:${user.id}`;
+  const cachedUnread = unreadNotifCache.get(notifKey);
+  const cachedTeams = workspaceTeamsCache.get(workspaceId);
+  const cachedMembers = workspaceRoleMembersCache.get(workspaceId) as CompanyRoleMemberOption[] | undefined;
+  const mfaFeatureEnabled = isFeatureEnabled(settings, "mfa_required_roles");
 
-  const companyDepartments = ((teamsRes.data ?? []) as Array<{ name?: string }>)
-    .map((t) => t.name || "")
-    .filter(Boolean);
-  const companyMembers = (membersRes.data ?? []) as CompanyRoleMemberOption[];
-  const activeCompanyLegalName = (wsMetaRes.data?.legal_name as string | null) ?? null;
+  const [unreadCount, needsMfaEnrollment, platformBrand, userProfile, companyDepartments, companyMembers] =
+    await Promise.all([
+      cachedUnread !== undefined
+        ? Promise.resolve(cachedUnread)
+        : admin()
+            .from("notifications")
+            .select("id", { count: "exact", head: true })
+            .eq("workspace_id", workspaceId)
+            .or(`user_id.is.null,user_id.eq.${user.id}`)
+            .is("read_at", null)
+            .then(({ count }) => {
+              const n = count ?? 0;
+              unreadNotifCache.set(notifKey, n, 20_000);
+              return n;
+            }),
+      mfaFeatureEnabled
+        ? supabase.auth.mfa
+            .listFactors()
+            .then(({ data: factors }) => shouldRequireMfaEnrollment(settings, profile, hasVerifiedTotpFactor(factors)))
+            .catch(() => false)
+        : Promise.resolve(false),
+      getPlatformBrandConfig(),
+      loadUserProfile(user.id, user.email ?? ""),
+      cachedTeams !== undefined
+        ? Promise.resolve(cachedTeams)
+        : admin()
+            .from("teams")
+            .select("name")
+            .eq("workspace_id", workspaceId)
+            .order("name")
+            .limit(100)
+            .then(({ data }) => {
+              const names = ((data ?? []) as Array<{ name?: string }>)
+                .map((t) => t.name || "")
+                .filter(Boolean);
+              workspaceTeamsCache.set(workspaceId, names, 60_000);
+              return names;
+            }),
+      cachedMembers !== undefined
+        ? Promise.resolve(cachedMembers)
+        : admin()
+            .from("workspace_members")
+            .select("user_id, display_name, email, job_title, access_profile, status")
+            .eq("workspace_id", workspaceId)
+            .limit(200)
+            .then(({ data }) => {
+              const rows = (data ?? []) as CompanyRoleMemberOption[];
+              workspaceRoleMembersCache.set(workspaceId, rows, 60_000);
+              return rows;
+            }),
+    ]);
+
+  const activeCompanyLegalName = workspaceLegalName ?? null;
   const activeCompanySlogan = brandObj.slogan || null;
 
   return (

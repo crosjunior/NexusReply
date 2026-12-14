@@ -33,7 +33,7 @@ import {
 import { TagEditor } from "@/components/TagEditor";
 import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
 import type { DomainOwnershipOptions } from "@/lib/company/rules";
-import { WhatsAppIcon, InstagramIcon } from "@/components/inbox/Inbox";
+import { WhatsAppIcon, InstagramIcon } from "@/components/icons/ChannelIcons";
 import { OriginBadge } from "@/components/crm/OriginBadge";
 import {
   type ActiveWaSender,
