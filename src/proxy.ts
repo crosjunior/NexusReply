@@ -13,6 +13,7 @@ function isBypassedPrefix(path: string): boolean {
     path.startsWith("/api/") ||
     path.startsWith("/auth/") ||
     path.startsWith("/lp/") ||
+    path.startsWith("/mapa/") ||
     path.startsWith("/portal/") ||
     path.startsWith("/kickoff") ||
     path.startsWith("/r/") ||
