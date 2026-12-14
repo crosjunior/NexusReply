@@ -8,6 +8,7 @@ const mockRunAutomations = vi.fn();
 const mockEnsureAutoDeal = vi.fn();
 const mockAfter = vi.fn();
 const mockEnqueue = vi.fn();
+const mockIgSendMessage = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
   admin: () => ({
@@ -23,6 +24,7 @@ vi.mock("@/lib/crypto", () => ({
 
 vi.mock("@/lib/instagram/api", () => ({
   getUserProfile: vi.fn().mockResolvedValue({ username: "maria.ig", name: "Maria IG", profile_pic: null }),
+  sendMessage: (...args: unknown[]) => mockIgSendMessage(...args),
 }));
 
 vi.mock("@/lib/whatsapp/api", () => ({
@@ -137,6 +139,8 @@ import { NextRequest } from "next/server";
 import { findActiveAgentForChannel } from "@/lib/ai/agent-service";
 import { workspaceSettingsCache } from "@/lib/cache/server-ttl";
 import { ensureEvolutionAccount } from "@/lib/whatsapp/evolution-account";
+import { recordOutbound } from "@/lib/runtime/effects";
+import { waSendText } from "@/lib/runtime/wa-send";
 import { processEvent, processWaEvent } from "./process-event";
 import { POST as evolutionPost } from "@/app/api/webhooks/evolution/route";
 import { POST as instagramPost } from "@/app/api/webhooks/instagram/route";
@@ -150,6 +154,8 @@ interface TableCalls {
   conversationsUpdate: Record<string, unknown>[];
   messagesUpsert: Record<string, unknown>[];
   privacyRequestsInsert: Record<string, unknown>[];
+  flowSessionsCancelled: boolean;
+  jobsCancelled: boolean;
   dealsTouched: boolean;
 }
 
@@ -158,6 +164,8 @@ function createSupabaseMock(opts: {
   settings: Record<string, unknown>;
   existingContact?: Record<string, unknown> | null;
   existingConversation?: Record<string, unknown> | null;
+  existingMessageByMid?: Record<string, { source: string }>;
+  simulateMissingP3Columns?: boolean;
 }) {
   const calls: TableCalls = {
     contactsInsert: [],
@@ -168,6 +176,8 @@ function createSupabaseMock(opts: {
     conversationsUpdate: [],
     messagesUpsert: [],
     privacyRequestsInsert: [],
+    flowSessionsCancelled: false,
+    jobsCancelled: false,
     dealsTouched: false,
   };
 
@@ -239,7 +249,12 @@ function createSupabaseMock(opts: {
         update: (payload: Record<string, unknown>) => {
           calls.contactsUpdate.push(payload);
           return {
-            eq: async () => ({ error: null }),
+            eq: async () => {
+              if (opts.simulateMissingP3Columns && "opted_out_at" in payload) {
+                return { error: { message: 'column "opted_out_at" does not exist' } };
+              }
+              return { error: null };
+            },
           };
         },
         insert: (payload: Record<string, unknown>) => {
@@ -292,7 +307,12 @@ function createSupabaseMock(opts: {
         update: (payload: Record<string, unknown>) => {
           calls.conversationsUpdate.push(payload);
           return {
-            eq: async () => ({ error: null }),
+            eq: async () => {
+              if (opts.simulateMissingP3Columns && "bot_paused_until" in payload) {
+                return { error: { message: 'column "bot_paused_until" does not exist' } };
+              }
+              return { error: null };
+            },
           };
         },
         insert: (payload: Record<string, unknown>) => {
@@ -332,18 +352,64 @@ function createSupabaseMock(opts: {
     }
 
     if (table === "messages") {
+      let midFilter: string | null = null;
       const chain = {
         select: () => chain,
-        eq: () => chain,
-        maybeSingle: async () => ({ data: null, error: null }),
+        eq: (col: string, val: string) => {
+          if (col === "mid") midFilter = val;
+          return chain;
+        },
+        maybeSingle: async () => ({
+          data: midFilter && opts.existingMessageByMid?.[midFilter] ? opts.existingMessageByMid[midFilter] : null,
+          error: null,
+        }),
         upsert: (payload: Record<string, unknown>) => {
           calls.messagesUpsert.push(payload);
+          const isBotDuplicate =
+            typeof payload.mid === "string" && Boolean(opts.existingMessageByMid?.[payload.mid]);
           return {
-            select: async () => ({ data: [{ id: "msg-1" }], error: null }),
+            select: async () => ({ data: isBotDuplicate ? [] : [{ id: "msg-1" }], error: null }),
           };
         },
       };
       return chain;
+    }
+
+    if (table === "flow_sessions") {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        order: () => chain,
+        limit: () => chain,
+        maybeSingle: async () => ({ data: null, error: null }),
+        update: () => {
+          calls.flowSessionsCancelled = true;
+          return {
+            eq: () => ({
+              in: () => ({
+                select: async () => ({ data: [{ id: "sess-1" }], error: null }),
+              }),
+            }),
+          };
+        },
+      };
+      return chain;
+    }
+
+    if (table === "jobs") {
+      return {
+        update: () => {
+          calls.jobsCancelled = true;
+          return {
+            eq: () => ({
+              eq: () => ({
+                contains: async () => ({ error: null }),
+              }),
+            }),
+          };
+        },
+      };
     }
 
     if (table === "privacy_requests") {
@@ -683,6 +749,384 @@ describe("process-event (caracterização com auto_deal_from_conversation DESLIG
     expect(payload).toEqual({ eventId: "we-1" });
     expect(runAt).toBeInstanceOf(Date);
     expect(runAt.getTime() - beforeMs).toBeGreaterThanOrEqual(5000);
+  });
+});
+
+describe("process-event com P3 LIGADO (bot_control_v2 e optout_lgpd)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    workspaceSettingsCache.clear();
+    mockIgSendMessage.mockResolvedValue({ message_id: "ig-optout-mid-1" });
+  });
+
+  it("eco do bot (mid com source='bot') com fromMe=true NUNCA pausa a conversa", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-p3-echo",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-echo", workspace_id: "ws-p3-echo", phone_number: "5511999990001", tags: [], fields: {} },
+      existingConversation: { id: "conv-echo", workspace_id: "ws-p3-echo", contact_id: "c-echo", status: "bot" },
+      existingMessageByMid: { "wa-mid-bot-echo": { source: "bot" } },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990001",
+      jid: "5511999990001@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-bot-echo",
+      timestamp: Date.now(),
+      text: "Olá! Sou a assistente virtual.",
+    });
+
+    expect(status).toBe("done");
+    expect(calls.messagesUpsert).toHaveLength(0);
+    expect(calls.conversationsUpdate.some((u) => u.status === "human" || "bot_paused_until" in u)).toBe(false);
+  });
+
+  it("intervenção humana pelo aparelho (fromMe=true com mid novo) pausa conversa por bot_pause_hours", async () => {
+    const beforeMs = Date.now();
+    const calls = createSupabaseMock({
+      wsId: "ws-p3-human-phone",
+      settings: { features: { bot_control_v2: true }, feature_config: { bot_pause_hours: 6 } },
+      existingContact: { id: "c-hp", workspace_id: "ws-p3-human-phone", phone_number: "5511999990002", tags: [], fields: {} },
+      existingConversation: { id: "conv-hp", workspace_id: "ws-p3-human-phone", contact_id: "c-hp", status: "bot" },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990002",
+      jid: "5511999990002@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-human-phone",
+      timestamp: Date.now(),
+      text: "Oi! Aqui é o consultor pelo celular.",
+    });
+
+    expect(status).toBe("done");
+    expect(calls.messagesUpsert[0]).toMatchObject({ direction: "out", source: "agent" });
+    const pausePatch = calls.conversationsUpdate.find((u) => u.status === "human");
+    expect(pausePatch).toBeDefined();
+    const untilMs = Date.parse(String(pausePatch?.bot_paused_until));
+    expect(untilMs - beforeMs).toBeGreaterThanOrEqual(5.9 * 3600_000);
+    expect(untilMs - beforeMs).toBeLessThanOrEqual(6.1 * 3600_000);
+  });
+
+  it("mensagem inbound durante pausa ativa mantém o bot silencioso; após expiração, auto-retoma", async () => {
+    const futureIso = new Date(Date.now() + 3600_000).toISOString();
+    createSupabaseMock({
+      wsId: "ws-p3-paused",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-p", workspace_id: "ws-p3-paused", phone_number: "5511999990003", tags: [], fields: {} },
+      existingConversation: {
+        id: "conv-p",
+        workspace_id: "ws-p3-paused",
+        contact_id: "c-p",
+        status: "human",
+        bot_paused_until: futureIso,
+      },
+    });
+
+    const pausedRes = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990003",
+      jid: "5511999990003@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-during-pause",
+      timestamp: Date.now(),
+      text: "Ainda estou aguardando",
+    });
+    expect(pausedRes).toBe("done");
+    expect(findActiveAgentForChannel).not.toHaveBeenCalled();
+
+    // Agora com bot_paused_until expirado no passado: auto-retoma
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const expiredCalls = createSupabaseMock({
+      wsId: "ws-p3-expired",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-exp", workspace_id: "ws-p3-expired", phone_number: "5511999990004", tags: [], fields: {} },
+      existingConversation: {
+        id: "conv-exp",
+        workspace_id: "ws-p3-expired",
+        contact_id: "c-exp",
+        status: "human",
+        bot_paused_until: pastIso,
+      },
+    });
+
+    const resumedRes = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990004",
+      jid: "5511999990004@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-after-pause",
+      timestamp: Date.now(),
+      text: "Voltei",
+    });
+    expect(resumedRes).toBe("done");
+    expect(expiredCalls.conversationsUpdate).toContainEqual({ status: "bot", bot_paused_until: null });
+    expect(findActiveAgentForChannel).toHaveBeenCalledTimes(1);
+  });
+
+  it("comandos #off e #on pelo aparelho pausam indefinidamente e reativam (bloqueando #on se opted_out)", async () => {
+    const callsOff = createSupabaseMock({
+      wsId: "ws-p3-cmd-off",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-cmd", workspace_id: "ws-p3-cmd-off", phone_number: "5511999990005", tags: [], fields: {} },
+      existingConversation: { id: "conv-cmd", workspace_id: "ws-p3-cmd-off", contact_id: "c-cmd", status: "bot" },
+    });
+
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990005",
+      jid: "5511999990005@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-cmd-off",
+      timestamp: Date.now(),
+      text: "#off",
+    });
+    expect(callsOff.conversationsUpdate).toContainEqual({ status: "human", bot_paused_until: null });
+
+    const callsOn = createSupabaseMock({
+      wsId: "ws-p3-cmd-on",
+      settings: { features: { bot_control_v2: true, optout_lgpd: true } },
+      existingContact: { id: "c-cmd", workspace_id: "ws-p3-cmd-on", phone_number: "5511999990005", tags: [], fields: {} },
+      existingConversation: { id: "conv-cmd", workspace_id: "ws-p3-cmd-on", contact_id: "c-cmd", status: "human", bot_paused_until: null },
+    });
+
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990005",
+      jid: "5511999990005@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-cmd-on",
+      timestamp: Date.now(),
+      text: "#on",
+    });
+    expect(callsOn.conversationsUpdate).toContainEqual({ status: "bot", bot_paused_until: null });
+
+    // Contato com opt-out LGPD não pode ser reativado por #on
+    const callsOptBlocked = createSupabaseMock({
+      wsId: "ws-p3-cmd-on-opt",
+      settings: { features: { bot_control_v2: true, optout_lgpd: true } },
+      existingContact: {
+        id: "c-opt-cmd",
+        workspace_id: "ws-p3-cmd-on-opt",
+        phone_number: "5511999990006",
+        opted_out_at: "2026-12-14T10:00:00.000Z",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: { id: "conv-opt-cmd", workspace_id: "ws-p3-cmd-on-opt", contact_id: "c-opt-cmd", status: "human" },
+    });
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999990006",
+      jid: "5511999990006@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-cmd-on-opt",
+      timestamp: Date.now(),
+      text: "#on",
+    });
+    expect(callsOptBlocked.conversationsUpdate.some((u) => u.status === "bot")).toBe(false);
+  });
+
+  it("Instagram isEcho=true pausa conversa como humano e ignora eco do bot", async () => {
+    const callsHuman = createSupabaseMock({
+      wsId: "ws-p3-ig-human",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-ig-h", workspace_id: "ws-p3-ig-human", igsid: "ig-h-1", tags: [], fields: {} },
+      existingConversation: { id: "conv-ig-h", workspace_id: "ws-p3-ig-human", contact_id: "c-ig-h", status: "bot" },
+    });
+    await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-h-1",
+      mid: "ig-mid-human-app",
+      text: "Oi pelo app IG",
+      isEcho: true,
+      timestamp: Date.now(),
+    });
+    expect(callsHuman.conversationsUpdate.some((u) => u.status === "human" && Boolean(u.bot_paused_until))).toBe(true);
+
+    const callsBotEcho = createSupabaseMock({
+      wsId: "ws-p3-ig-bot",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-ig-b", workspace_id: "ws-p3-ig-bot", igsid: "ig-b-1", tags: [], fields: {} },
+      existingConversation: { id: "conv-ig-b", workspace_id: "ws-p3-ig-bot", contact_id: "c-ig-b", status: "bot" },
+      existingMessageByMid: { "ig-mid-bot-echo": { source: "bot" } },
+    });
+    await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-b-1",
+      mid: "ig-mid-bot-echo",
+      text: "Resposta automática",
+      isEcho: true,
+      timestamp: Date.now(),
+    });
+    expect(callsBotEcho.conversationsUpdate.some((u) => u.status === "human")).toBe(false);
+  });
+
+  it("Opt-out LGPD: grava opted_out_at, privacy_requests, cancela jobs, envia 1 confirmação e não dá falso positivo", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-p3-optout",
+      settings: { features: { optout_lgpd: true, bot_control_v2: true } },
+      existingContact: {
+        id: "c-opt-1",
+        workspace_id: "ws-p3-optout",
+        phone_number: "5511988881111",
+        name: "Ana Teste",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: { id: "conv-opt-1", workspace_id: "ws-p3-optout", contact_id: "c-opt-1", status: "bot" },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511988881111",
+      jid: "5511988881111@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-sair",
+      timestamp: Date.now(),
+      text: "SAIR",
+    });
+
+    expect(status).toBe("done");
+    expect(calls.contactsUpdate.some((u) => typeof u.opted_out_at === "string")).toBe(true);
+    expect(calls.conversationsUpdate).toContainEqual({ status: "human", bot_paused_until: null });
+    expect(calls.privacyRequestsInsert[0]).toMatchObject({
+      workspace_id: "ws-p3-optout",
+      contact_id: "c-opt-1",
+      type: "revoke_consent",
+      status: "done",
+    });
+    expect(calls.flowSessionsCancelled).toBe(true);
+    expect(calls.jobsCancelled).toBe(true);
+    expect(waSendText).toHaveBeenCalledTimes(1);
+    expect(recordOutbound).toHaveBeenCalledTimes(1);
+    expect(findActiveAgentForChannel).not.toHaveBeenCalled();
+
+    // Falso positivo não dispara opt-out
+    vi.clearAllMocks();
+    const callsFp = createSupabaseMock({
+      wsId: "ws-p3-optout-fp",
+      settings: { features: { optout_lgpd: true } },
+      existingContact: { id: "c-fp", workspace_id: "ws-p3-optout-fp", phone_number: "5511988882222", tags: [], fields: {} },
+      existingConversation: { id: "conv-fp", workspace_id: "ws-p3-optout-fp", contact_id: "c-fp", status: "bot" },
+    });
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511988882222",
+      jid: "5511988882222@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-fp",
+      timestamp: Date.now(),
+      text: "quero sair do aluguel atual",
+    });
+    expect(callsFp.privacyRequestsInsert).toHaveLength(0);
+    expect(findActiveAgentForChannel).toHaveBeenCalledTimes(1);
+  });
+
+  it("Opt-out LGPD: contato já descadastrado que escreve de novo (mesmo em conversa closed) fica human sem 2ª confirmação", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-p3-optout-again",
+      settings: { features: { optout_lgpd: true, bot_control_v2: true } },
+      existingContact: {
+        id: "c-opt-again",
+        workspace_id: "ws-p3-optout-again",
+        phone_number: "5511988883333",
+        opted_out_at: "2026-12-10T10:00:00.000Z",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-opt-again",
+        workspace_id: "ws-p3-optout-again",
+        contact_id: "c-opt-again",
+        status: "closed",
+      },
+    });
+
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511988883333",
+      jid: "5511988883333@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-opt-again",
+      timestamp: Date.now(),
+      text: "Oi, queria falar com um atendente",
+    });
+
+    expect(calls.conversationsUpdate.some((u) => u.status === "bot")).toBe(false);
+    expect(calls.conversationsUpdate).toContainEqual({ status: "human", bot_paused_until: null });
+    expect(waSendText).not.toHaveBeenCalled();
+    expect(calls.privacyRequestsInsert).toHaveLength(0);
+    expect(findActiveAgentForChannel).not.toHaveBeenCalled();
+  });
+
+  it("Resiliência pré-migration 0026 e isolamento multi-tenant (ws-a vs ws-b)", async () => {
+    const callsFallback = createSupabaseMock({
+      wsId: "ws-a-fallback",
+      settings: { features: { bot_control_v2: true } },
+      existingContact: { id: "c-fb", workspace_id: "ws-a-fallback", phone_number: "5511988884444", tags: [], fields: {} },
+      existingConversation: { id: "conv-fb", workspace_id: "ws-a-fallback", contact_id: "c-fb", status: "bot" },
+      simulateMissingP3Columns: true,
+    });
+
+    const resA = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511988884444",
+      jid: "5511988884444@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-fb",
+      timestamp: Date.now(),
+      text: "Oi",
+    });
+    expect(resA).toBe("done");
+    expect(callsFallback.conversationsUpdate).toContainEqual({ status: "human" });
+
+    // ws-b com flag desligada não pausa
+    const callsWsB = createSupabaseMock({
+      wsId: "ws-b-off",
+      settings: { features: { bot_control_v2: false } },
+      existingContact: { id: "c-b", workspace_id: "ws-b-off", phone_number: "5511988885555", tags: [], fields: {} },
+      existingConversation: { id: "conv-b", workspace_id: "ws-b-off", contact_id: "c-b", status: "bot" },
+    });
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511988885555",
+      jid: "5511988885555@s.whatsapp.net",
+      fromMe: true,
+      mid: "wa-mid-wsb",
+      timestamp: Date.now(),
+      text: "Oi ws-b",
+    });
+    expect(callsWsB.conversationsUpdate.some((u) => u.status === "human")).toBe(false);
   });
 });
 

@@ -41,6 +41,7 @@ export interface ContactRow {
   fields: Record<string, unknown>;
   window_expires_at: string | null;
   last_interaction_at: string | null;
+  opted_out_at?: string | null;
 }
 
 export interface ConversationRow {
@@ -52,6 +53,7 @@ export interface ConversationRow {
   wa_account_id?: string | null;
   empreendimento_id?: string | null;
   status: "bot" | "human" | "closed";
+  bot_paused_until?: string | null;
 }
 
 export interface FlowRow {

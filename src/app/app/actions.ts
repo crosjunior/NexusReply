@@ -16,6 +16,14 @@ import { EvolutionApiError } from "@/lib/whatsapp/evolution";
 import { waSendText } from "@/lib/runtime/wa-send";
 import { recordOutbound } from "@/lib/runtime/effects";
 import { checkDuplicateWhatsAppPhone } from "@/app/app/settings/evolution-actions";
+import { getFeatureConfig, isFeatureEnabled } from "@/lib/workspace/feature-keys";
+import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
+import {
+  computePauseUntilIso,
+  isContactOptedOut,
+  isMissingP3ColumnError,
+  parseControlCommand,
+} from "@/lib/runtime/bot-control";
 
 // ---------------------------------------------------------------------
 // Fluxos
@@ -191,6 +199,95 @@ export async function sendAgentMessage(conversationId: string, text: string) {
   const isWa = conv.channel === "whatsapp" || contact.channel === "whatsapp";
   const db = admin();
 
+  let wsSettings: Record<string, unknown> = {};
+  try {
+    wsSettings = await loadWorkspaceSettingsCached(conv.workspace_id);
+  } catch {
+    wsSettings = {};
+  }
+  const botControlEnabled = isFeatureEnabled(wsSettings, "bot_control_v2");
+  const optoutEnabled = isFeatureEnabled(wsSettings, "optout_lgpd");
+  const featureConfig = getFeatureConfig(wsSettings);
+
+  if (botControlEnabled) {
+    const cmd = parseControlCommand(body);
+    if (cmd === "off") {
+      try {
+        const { error: uErr } = await db
+          .from("conversations")
+          .update({ status: "human", bot_paused_until: null })
+          .eq("id", conv.id);
+        if (uErr && isMissingP3ColumnError(uErr)) {
+          await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
+        }
+        await db.from("messages").insert({
+          workspace_id: conv.workspace_id,
+          conversation_id: conv.id,
+          direction: "out",
+          source: "system",
+          kind: "system",
+          text: "Bot pausado manualmente (#off).",
+        });
+      } catch (err) {
+        console.warn("[sendAgentMessage] falha ao aplicar #off:", err);
+      }
+      return { ok: true, command: "off" as const };
+    }
+
+    if (cmd === "on") {
+      if (optoutEnabled) {
+        const { data: optRow, error: optErr } = await db
+          .from("contacts")
+          .select("opted_out_at")
+          .eq("id", contact.id)
+          .maybeSingle();
+        if (!optErr && isContactOptedOut(optRow as { opted_out_at?: string | null } | null)) {
+          return {
+            ok: false,
+            error: "Contato solicitou saída (LGPD). Não é possível reativar o bot.",
+          };
+        }
+      }
+      try {
+        const { error: uErr } = await db
+          .from("conversations")
+          .update({ status: "bot", bot_paused_until: null })
+          .eq("id", conv.id);
+        if (uErr && isMissingP3ColumnError(uErr)) {
+          await db.from("conversations").update({ status: "bot" }).eq("id", conv.id);
+        }
+        await db.from("messages").insert({
+          workspace_id: conv.workspace_id,
+          conversation_id: conv.id,
+          direction: "out",
+          source: "system",
+          kind: "system",
+          text: "Bot reativado manualmente (#on).",
+        });
+      } catch (err) {
+        console.warn("[sendAgentMessage] falha ao aplicar #on:", err);
+      }
+      return { ok: true, command: "on" as const };
+    }
+  }
+
+  const pauseConversation = async () => {
+    if (botControlEnabled) {
+      const pauseUntil = computePauseUntilIso(featureConfig.bot_pause_hours);
+      const { error: pErr } = await db
+        .from("conversations")
+        .update({ status: "human", bot_paused_until: pauseUntil })
+        .eq("id", conv.id);
+      if (pErr && isMissingP3ColumnError(pErr)) {
+        await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
+      }
+      return;
+    }
+    if (conv.status === "bot") {
+      await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
+    }
+  };
+
   if (isWa) {
     const waAccountId = conv.wa_account_id || contact.wa_account_id;
     const { data: waAccount } = await db
@@ -210,7 +307,7 @@ export async function sendAgentMessage(conversationId: string, text: string) {
       };
       const mid = await waSendText(ctx, body);
       await recordOutbound(ctx, { mid, text: body, kind: "text", source: "agent" });
-      if (conv.status === "bot") await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
+      await pauseConversation();
       return { ok: true };
     } catch (err) {
       const msg =
@@ -250,7 +347,7 @@ export async function sendAgentMessage(conversationId: string, text: string) {
       },
       { mid: sent.message_id, text: body, kind: "text", source: "agent" },
     );
-    if (conv.status === "bot") await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
+    await pauseConversation();
     return { ok: true };
   } catch (err) {
     const msg = err instanceof IgApiError ? err.message : "Falha ao enviar";
