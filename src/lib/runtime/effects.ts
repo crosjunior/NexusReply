@@ -11,6 +11,7 @@ import type { IgAccountRow, RunContext } from "./types";
 import { generateReply } from "./ai";
 import { enqueue } from "./jobs";
 import { waSendMessage, waSendText } from "./wa-send";
+import { recordAgentInteraction } from "./agent-metrics";
 
 export interface ExecResult {
   /** A janela fechou ou a conta caiu: sessão deve expirar */
@@ -105,6 +106,8 @@ export async function executeEffects(
 
       try {
         let text: string | undefined;
+        let aiAgentId: string | null = null;
+        const aiStartedAt = Date.now();
 
         if (e.type === "ai_reply") {
           const history = await loadHistory(ctx.conversation.id);
@@ -116,6 +119,7 @@ export async function executeEffects(
             const agent = await findActiveAgentForChannel(ctx.account.workspace_id, agentChannel);
 
             if (agent) {
+              aiAgentId = agent.id;
               prompt = await buildAgentPrompt(agent, e.userText || history.at(-1)?.content || "");
             } else {
               const res = await searchKnowledge(ctx.account.workspace_id, e.userText || history.at(-1)?.content || "", undefined, 3);
@@ -181,6 +185,19 @@ export async function executeEffects(
             kind: e.type === "send" && e.message.buttons?.length ? "buttons" : e.type === "send" && e.message.imageUrl && !e.message.text ? "image" : "text",
             payload: e.type === "send" ? e.message : null,
             source: "bot",
+          });
+        }
+
+        if (e.type === "ai_reply") {
+          await recordAgentInteraction({
+            workspaceId: ctx.account.workspace_id,
+            agentId: aiAgentId,
+            conversationId: ctx.conversation.id,
+            contactId: ctx.contact.id,
+            channel: ctx.channel,
+            question: e.userText ?? "",
+            answer: text ?? "",
+            startedAt: aiStartedAt,
           });
         }
       } catch (err) {

@@ -1,7 +1,7 @@
 import "server-only";
 import { admin } from "../supabase/admin";
 
-export type JobType = "process_event" | "resume_session" | "send_effects" | "refresh_tokens" | "ai_reply";
+export type JobType = "process_event" | "resume_session" | "send_effects" | "refresh_tokens" | "ai_reply" | "agent_survey";
 
 export async function enqueue(type: JobType, payload: Record<string, unknown>, runAt = new Date()) {
   const { error } = await admin().from("jobs").insert({ type, payload, run_at: runAt.toISOString() });

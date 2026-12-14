@@ -18,6 +18,9 @@ import { isFeatureEnabled } from "../workspace/feature-keys";
 import { generateReply } from "./ai";
 import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory, recordOutbound } from "./effects";
+import { recordAgentInteraction } from "./agent-metrics";
+import { transferConversationToHuman } from "./agent-handoff";
+import { extractHandoffTag } from "../agents/handoff";
 import type { ContactRow, ConversationRow, IgAccountRow, RunContext } from "./types";
 
 const MAX_IG_AUDIO_BYTES = 10 * 1024 * 1024;
@@ -156,6 +159,7 @@ export async function handleInstagramAiReply(opts: {
   historyOverride?: { role: "user" | "assistant"; content: string }[];
 }): Promise<InstagramAiReplyOutcome> {
   const { account, contact, conversation, ctx, token, wsSettings, igRouting, userMessage } = opts;
+  const startedAt = Date.now();
 
   // 1. Checa janela de 24h ANTES de chamar qualquer LLM (economia de tokens)
   if (!isInstagramWindowOpen(contact.window_expires_at)) {
@@ -213,6 +217,17 @@ export async function handleInstagramAiReply(opts: {
       await db.from("conversations").update({ status: "human", unread_count: 1 }).eq("id", conversation.id);
     }
     await recordOutbound(ctx, { kind: "system", text: "Conversa transferida para atendimento humano", source: "system" });
+    await recordAgentInteraction({
+      workspaceId: account.workspace_id,
+      agentId: agent.id,
+      conversationId: conversation.id,
+      contactId: contact.id,
+      channel: "instagram",
+      question: trimmedInput,
+      answer: handoffMsg,
+      handoff: true,
+      startedAt,
+    });
 
     try {
       await runAutomations(account.workspace_id, "conversation_handoff", {
@@ -332,6 +347,10 @@ export async function handleInstagramAiReply(opts: {
   // 5. Efeitos ocultos ([[ROUTE]], [[QUALIFY]], [[OPEN_TICKET]], [[SCHEDULE]], [[SEND_IMAGE]])
   const qualifyExtracted = extractQualifyTags(reply);
   reply = qualifyExtracted.cleanText;
+
+  // Pedido de transferência para humano [[HANDOFF]]: nunca vai para o cliente
+  const handoffTag = extractHandoffTag(reply);
+  reply = handoffTag.text;
 
   const routeMatch = reply.match(/\[\[ROUTE:(commercial|relationship|public)\]\]/i);
   if (routeMatch) {
@@ -467,6 +486,31 @@ export async function handleInstagramAiReply(opts: {
         }
         console.warn("[handleInstagramAiReply] Falha ao enviar imagem no Instagram:", img.url, imgErr);
       }
+    }
+
+    await recordAgentInteraction({
+      workspaceId: account.workspace_id,
+      agentId: (cmsResult.handled ? cmsResult.telemetry?.agente_id : null) ?? agent?.id,
+      conversationId: conversation.id,
+      contactId: contact.id,
+      channel: "instagram",
+      question: trimmedInput,
+      answer: cleanReply,
+      kbHits: cmsResult.handled ? cmsResult.telemetry?.kb_hits : null,
+      handoff: handoffTag.handoff,
+      startedAt,
+    });
+
+    if (handoffTag.handoff) {
+      await transferConversationToHuman(ctx, {
+        channel: "instagram",
+        area: igRouting.area,
+        contactLabel: customerIdentity.contactName || contact.name || (contact.username ? `@${contact.username}` : "Lead IG"),
+        userMessage: trimmedInput,
+        history,
+        wsSettings,
+      });
+      return "handoff";
     }
 
     if (qualificationEnabled) {

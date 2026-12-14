@@ -29,6 +29,7 @@ import {
 } from "./bot-control";
 import { scheduleAiReplyBatch } from "./message-batching";
 import { runWaAiAttendanceReply } from "./wa-ai-reply";
+import { findPendingSurvey, handleSurveyReply, readSurveyAnswer, recordAgentInteraction } from "./agent-metrics";
 import {
   handleInstagramAiReply,
   isInstagramWindowOpen,
@@ -386,6 +387,9 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
         ev.kind === "message"
           ? ev.attachments?.find((a) => a.type === "audio" && Boolean(a.payload?.url))
           : undefined;
+      // Resposta da pesquisa de satisfação não reabre a conversa nem segue para o agente
+      const igSurvey = ev.kind === "message" && ev.text ? await findPendingSurvey(conversation.id) : null;
+      const igSurveyAnswer = igSurvey && ev.kind === "message" ? readSurveyAnswer(igSurvey, ev.text) !== null : false;
       const inserted = await insertInbound(ctx, {
         mid: ev.mid,
         text: isPostback ? ev.title : ev.text || attachmentLabel(ev),
@@ -393,9 +397,10 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
         payload: isPostback ? { payload: ev.payload } : { attachments: ev.attachments, quick_reply: ev.quickReplyPayload, story: ev.storyReply },
         direction: "in",
         source: "user",
-        skipReopen: isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact),
+        skipReopen: (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact)) || igSurveyAnswer,
       });
       if (!inserted) return "ignored"; // duplicado
+      if (igSurvey && ev.kind === "message" && (await handleSurveyReply(ctx, igSurvey, ev.text))) return "done";
 
       let effectiveIgText = isPostback ? ev.title : ev.text;
       const igOptedOut = isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact);
@@ -971,6 +976,9 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     const isPostback = !!ev.isButtonReply;
     const isAudio = !isPostback && (ev.mediaType === "audio" || ev.text === "[áudio]");
+    // Resposta da pesquisa de satisfação não reabre a conversa nem segue para o agente
+    const waSurvey = !isPostback && !isAudio && ev.text ? await findPendingSurvey(conversation.id) : null;
+    const waSurveyAnswer = waSurvey ? readSurveyAnswer(waSurvey, ev.text) !== null : false;
     const inserted = await insertInbound(ctx, {
       mid: ev.mid,
       text: ev.text,
@@ -982,7 +990,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
           : null,
       direction: "in",
       source: "user",
-      skipReopen: isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact),
+      skipReopen: (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact)) || waSurveyAnswer,
     });
     if (!inserted) return "ignored";
 
@@ -999,6 +1007,8 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     } else {
       markWaRead(token, account.phone_number_id, ev.mid).catch(() => {});
     }
+
+    if (waSurvey && (await handleSurveyReply(ctx, waSurvey, ev.text))) return "done";
 
     let effectiveText = ev.text;
     const optedOutContact = isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact);
@@ -1120,8 +1130,20 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       if (agent && matchesHandoffKeyword(agent, effectiveText)) {
         const handoffMsg =
           "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";
+        const handoffStartedAt = Date.now();
         const mid = await waSendText(ctx, handoffMsg);
         await recordOutbound(ctx, { mid, text: handoffMsg, kind: "text", source: "bot" });
+        await recordAgentInteraction({
+          workspaceId: account.workspace_id,
+          agentId: agent.id,
+          conversationId: conversation.id,
+          contactId: contact.id,
+          channel: "whatsapp",
+          question: effectiveText,
+          answer: handoffMsg,
+          handoff: true,
+          startedAt: handoffStartedAt,
+        });
         const { error: hErr } = await db
           .from("conversations")
           .update({ status: "human", unread_count: 1, human_handoff: true })

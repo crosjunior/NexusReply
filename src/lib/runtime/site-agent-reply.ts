@@ -9,6 +9,7 @@ import { extractSiteBridgeCode } from "../webchat/public-leads";
 import { generateReply } from "./ai";
 import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory } from "./effects";
+import { recordAgentInteraction } from "./agent-metrics";
 
 export async function handleSiteAgentReply(opts: {
   workspaceId: string;
@@ -18,6 +19,7 @@ export async function handleSiteAgentReply(opts: {
   userMessage: string;
 }): Promise<{ reply: string | null; handoff: boolean }> {
   const db = admin();
+  const startedAt = Date.now();
   const wsSettings = await loadWorkspaceSettingsCached(opts.workspaceId);
 
   const [{ data: contact }, { data: conv }] = await Promise.all([
@@ -64,6 +66,16 @@ export async function handleSiteAgentReply(opts: {
       entityId: opts.conversationId,
       data: { channel: "site", contact_id: opts.contactId, message_text: opts.userMessage },
     });
+    await recordAgentInteraction({
+      workspaceId: opts.workspaceId,
+      agentId: agent.id,
+      conversationId: opts.conversationId,
+      channel: "site",
+      question: opts.userMessage,
+      answer: handoffMsg,
+      handoff: true,
+      startedAt,
+    });
     return { reply: handoffMsg, handoff: true };
   }
 
@@ -109,6 +121,15 @@ export async function handleSiteAgentReply(opts: {
       .update({ last_message_at: nowIso, last_message_preview: rawReply.slice(0, 140) })
       .eq("id", opts.conversationId)
       .eq("workspace_id", opts.workspaceId);
+    await recordAgentInteraction({
+      workspaceId: opts.workspaceId,
+      agentId: agent.id,
+      conversationId: opts.conversationId,
+      channel: "site",
+      question: opts.userMessage,
+      answer: rawReply,
+      startedAt,
+    });
   }
 
   return { reply: rawReply || null, handoff: false };

@@ -24,6 +24,7 @@ import {
 } from "./message-batching";
 import { runWaAiAttendanceReply } from "./wa-ai-reply";
 import { handleInstagramAiReply } from "./ig-agent-reply";
+import { maybeSendAgentSurvey } from "./agent-metrics";
 
 async function loadCtxByContact(contactId: string) {
   const db = admin();
@@ -122,6 +123,13 @@ export async function runJob(job: JobRow) {
 
     case "ai_reply": {
       await handleAiReplyJob(job.payload as unknown as AiReplyJobPayload);
+      return;
+    }
+
+    case "agent_survey": {
+      const ctx = await loadCtxByContact(String(job.payload.contactId));
+      if (!ctx || ctx.conversation.id !== job.payload.conversationId) return;
+      await maybeSendAgentSurvey(ctx, job.payload.trigger === "closed" ? "closed" : "idle");
       return;
     }
   }

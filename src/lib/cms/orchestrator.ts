@@ -83,6 +83,10 @@ export interface AttendanceTelemetry {
   empreendimento_id: string | null;
   empreendimento_nome: string | null;
   agente_executado: string;
+  /** Agente que respondeu (dashboard por agente). */
+  agente_id?: string | null;
+  /** Trechos da base usados na resposta (null quando nenhuma base foi consultada). */
+  kb_hits?: number | null;
   houve_delegacao: boolean;
   intencao: CmsIntent | "selecao_unidade";
   colecoes_consultadas: string[];
@@ -256,6 +260,7 @@ export async function runCmsUnifiedAttendance(opts: {
       empreendimento_id: null,
       empreendimento_nome: null,
       agente_executado: "orquestrador",
+      agente_id: opts.baseAgent?.id ?? null,
       houve_delegacao: false,
       intencao: "selecao_unidade",
       colecoes_consultadas: ["empreendimentos"],
@@ -309,6 +314,7 @@ export async function runCmsUnifiedAttendance(opts: {
   const db = admin();
   const colecoesConsultadas = new Set<string>(["empreendimentos"]);
   const basesConsultadas: string[] = [];
+  let kbHits: number | null = null;
   const linkHints = new Map<string, { origemTipo: LinkOrigemTipo; origemId?: string | null }>();
   let trackedGeneratedHere = 0;
 
@@ -356,6 +362,7 @@ export async function runCmsUnifiedAttendance(opts: {
       ragChunks = ragChunks.slice(0, 6);
     }
 
+    kbHits = (kbHits ?? 0) + ragChunks.length;
     return ragChunks;
   };
 
@@ -600,6 +607,8 @@ export async function runCmsUnifiedAttendance(opts: {
       empreendimento_id: activeUnit.id,
       empreendimento_nome: unit.nome,
       agente_executado: agentLabel,
+      agente_id: activeAgent?.id ?? null,
+      kb_hits: kbHits,
       houve_delegacao: delegated,
       intencao: intent,
       colecoes_consultadas: Array.from(colecoesConsultadas),
@@ -704,6 +713,8 @@ Regras obrigatórias:
     empreendimento_id: activeUnit.id,
     empreendimento_nome: unit.nome,
     agente_executado: agentLabel,
+    agente_id: activeAgent?.id ?? null,
+    kb_hits: kbHits,
     houve_delegacao: delegated,
     intencao: intent,
     colecoes_consultadas: Array.from(colecoesConsultadas),

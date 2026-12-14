@@ -7,6 +7,13 @@ import { admin } from "@/lib/supabase/admin";
 import { assertCan, getCrmContext } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import type { AgentVersion, AgentGuardrails } from "@/lib/agents/types";
+import {
+  computeAgentDashboard,
+  type AgentDashboard,
+  type InteractionRow,
+  type StatusEvent,
+  type SurveyRow,
+} from "@/lib/agents/metrics";
 
 export async function createAgentFromWizard(data: {
   name: string;
@@ -497,4 +504,72 @@ export async function deleteAgent(id: string) {
     severity: "warning",
   });
   revalidatePath("/app/agents");
+}
+
+/** Indicadores do agente nos últimos `days` dias (dashboard da página de agentes). */
+export async function getAgentDashboardAction(
+  agentId: string,
+  days: number,
+): Promise<{ ok: true; dashboard: AgentDashboard } | { ok: false; error: string }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("agents", "R")) {
+    return { ok: false, error: "Seu perfil de acesso não permite ver os indicadores dos agentes." };
+  }
+  const { workspaceId } = await requireSession();
+  const db = admin();
+  const period = [7, 30, 90].includes(days) ? days : 30;
+  const to = Date.now();
+  const from = to - period * 86_400_000;
+  const fromIso = new Date(from).toISOString();
+
+  const { data: agent } = await db
+    .from("ai_agents")
+    .select("id, status, created_at")
+    .eq("id", agentId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (!agent) return { ok: false, error: "Agente não encontrado." };
+
+  const [interactions, surveys, events] = await Promise.all([
+    db
+      .from("agent_interactions")
+      .select("conversation_id, channel, question, answer_words, unanswered, handoff, latency_ms, created_at")
+      .eq("agent_id", agentId)
+      .eq("workspace_id", workspaceId)
+      .gte("created_at", fromIso)
+      .order("created_at", { ascending: true })
+      .limit(20000),
+    db
+      .from("agent_surveys")
+      .select("status, rating, resolution")
+      .eq("agent_id", agentId)
+      .eq("workspace_id", workspaceId)
+      .gte("sent_at", fromIso)
+      .limit(20000),
+    db
+      .from("audit_logs")
+      .select("action, created_at")
+      .eq("workspace_id", workspaceId)
+      .eq("entity", "ai_agent")
+      .eq("entity_id", agentId)
+      .in("action", ["create", "activate", "pause"])
+      .order("created_at", { ascending: true })
+      .limit(1000),
+  ]);
+  if (interactions.error || surveys.error) {
+    return { ok: false, error: "Indicadores indisponíveis: aplique a migration 0041_agent_dashboard no banco." };
+  }
+
+  return {
+    ok: true,
+    dashboard: computeAgentDashboard({
+      interactions: (interactions.data ?? []) as InteractionRow[],
+      surveys: (surveys.data ?? []) as SurveyRow[],
+      statusEvents: (events.data ?? []) as StatusEvent[],
+      currentStatus: agent.status as string,
+      createdAt: agent.created_at as string,
+      from,
+      to,
+    }),
+  };
 }

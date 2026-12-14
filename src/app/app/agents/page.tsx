@@ -15,6 +15,7 @@ import {
 import { toggleAgentStatus, deleteAgent } from "./actions";
 import type { AgentGuardrails, AgentVersion } from "@/lib/agents/types";
 import { ProactiveRulesManager } from "@/components/agents/ProactiveRulesManager";
+import { AgentDashboardButton } from "@/components/agents/AgentDashboardButton";
 
 export default async function AgentsPage() {
   const { workspaceId } = await requireSession();
@@ -27,6 +28,112 @@ export default async function AgentsPage() {
     .order("created_at", { ascending: false });
 
   const list = agents ?? [];
+  const activeAgents = list.filter((a) => a.status === "active");
+  const pausedAgents = list.filter((a) => a.status !== "active");
+
+  const renderAgentCard = (agent: (typeof list)[number]) => {
+    const guardrails = (agent.guardrails || {}) as AgentGuardrails;
+    const versions = Array.isArray(guardrails.versions) ? guardrails.versions : [];
+    const activeVer = guardrails.active_version || (versions.length > 0 ? versions[versions.length - 1].version : 1);
+    const isActive = agent.status === "active";
+
+    return (
+      <div
+        key={agent.id}
+        className={`card p-5 flex flex-col justify-between space-y-4 transition ${
+          isActive ? "hover:border-zinc-300" : "bg-zinc-100 border-zinc-200"
+        }`}
+      >
+        <div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  isActive ? "bg-blue-600 text-white" : "bg-zinc-400 text-white"
+                }`}
+              >
+                ● {isActive ? "Ativo" : "Pausado"}
+              </span>
+              <span className="rounded-full bg-brand-50 border border-brand-200 px-2 py-0.2 text-[10px] font-bold text-brand-700">
+                v{activeVer}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs">
+              {(agent.channels ?? []).map((ch: string) => (
+                <span key={ch} className="rounded bg-zinc-100 px-1 py-0.5 text-[9px] font-bold uppercase text-zinc-600">
+                  {ch === "whatsapp" ? "WA" : ch === "instagram" ? "IG" : "CHAT"}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <Link href={`/app/agents/${agent.id}`} className="group block">
+            <h3 className="mt-3 text-base font-bold text-zinc-900 group-hover:text-brand-600 transition">
+              {agent.name}
+            </h3>
+          </Link>
+          {agent.role && <p className="text-xs text-zinc-500">{agent.role}</p>}
+
+          {agent.objective_description && (
+            <p className="mt-2 text-xs text-zinc-600 line-clamp-2">
+              {agent.objective_description}
+            </p>
+          )}
+
+          <div className="mt-4 pt-3 border-t border-zinc-100 space-y-1.5 text-xs text-zinc-500">
+            <div className="flex items-center gap-1.5">
+              <BookOpen className="h-3.5 w-3.5 text-brand-600" />
+              <span>{(agent.knowledge_base_ids ?? []).length} bases de conhecimento</span>
+            </div>
+            {agent.calendar_connection_id && (
+              <div className="flex items-center gap-1.5 text-emerald-600 font-medium">
+                <Calendar className="h-3.5 w-3.5" />
+                <span>Agendamento de reuniões ativo</span>
+              </div>
+            )}
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+              <History className="h-3 w-3" />
+              <span>{versions.length || 1} {versions.length === 1 ? "versão gravada" : "versões gravadas"}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`/app/agents/${agent.id}`}
+              className="btn-secondary text-[11px] py-1 px-2.5 flex items-center gap-1 font-semibold text-brand-700 bg-brand-50/70 hover:bg-brand-100 border-brand-200 transition"
+            >
+              <Edit3 className="h-3 w-3" />
+              Editar
+            </Link>
+
+            <AgentDashboardButton agentId={agent.id} agentName={agent.name} />
+
+            <form
+              action={toggleAgentStatus.bind(
+                null,
+                agent.id,
+                isActive ? "paused" : "active"
+              )}
+            >
+              <button className="btn-secondary text-[11px] py-1 px-2.5 flex items-center gap-1">
+                <Power className="h-3 w-3" />
+                {isActive ? "Pausar" : "Ativar"}
+              </button>
+            </form>
+          </div>
+
+          <form action={deleteAgent.bind(null, agent.id)}>
+            <button className="btn-ghost text-red-500 hover:text-red-700 text-xs p-1.5" title="Excluir agente">
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-4 sm:p-8">
@@ -59,104 +166,28 @@ export default async function AgentsPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {list.map((agent) => {
-            const guardrails = (agent.guardrails || {}) as AgentGuardrails;
-            const versions = Array.isArray(guardrails.versions) ? guardrails.versions : [];
-            const activeVer = guardrails.active_version || (versions.length > 0 ? versions[versions.length - 1].version : 1);
-
-            return (
-              <div key={agent.id} className="card p-5 flex flex-col justify-between space-y-4 hover:border-zinc-300 transition">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          agent.status === "active"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-zinc-100 text-zinc-500"
-                        }`}
-                      >
-                        ● {agent.status === "active" ? "Ativo" : "Pausado"}
-                      </span>
-                      <span className="rounded-full bg-brand-50 border border-brand-200 px-2 py-0.2 text-[10px] font-bold text-brand-700">
-                        v{activeVer}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs">
-                      {(agent.channels ?? []).map((ch: string) => (
-                        <span key={ch} className="rounded bg-zinc-100 px-1 py-0.5 text-[9px] font-bold uppercase text-zinc-600">
-                          {ch === "whatsapp" ? "WA" : ch === "instagram" ? "IG" : "CHAT"}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <Link href={`/app/agents/${agent.id}`} className="group block">
-                    <h3 className="mt-3 text-base font-bold text-zinc-900 group-hover:text-brand-600 transition">
-                      {agent.name}
-                    </h3>
-                  </Link>
-                  {agent.role && <p className="text-xs text-zinc-500">{agent.role}</p>}
-
-                  {agent.objective_description && (
-                    <p className="mt-2 text-xs text-zinc-600 line-clamp-2">
-                      {agent.objective_description}
-                    </p>
-                  )}
-
-                  <div className="mt-4 pt-3 border-t border-zinc-100 space-y-1.5 text-xs text-zinc-500">
-                    <div className="flex items-center gap-1.5">
-                      <BookOpen className="h-3.5 w-3.5 text-brand-600" />
-                      <span>{(agent.knowledge_base_ids ?? []).length} bases de conhecimento</span>
-                    </div>
-                    {agent.calendar_connection_id && (
-                      <div className="flex items-center gap-1.5 text-emerald-600 font-medium">
-                        <Calendar className="h-3.5 w-3.5" />
-                        <span>Agendamento de reuniões ativo</span>
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                      <History className="h-3 w-3" />
-                      <span>{versions.length || 1} {versions.length === 1 ? "versão gravada" : "versões gravadas"}</span>
-                    </div>
-                  </div>
+        <div className="space-y-8">
+          {[
+            { key: "active", title: "Agentes Ativos", items: activeAgents, empty: "Nenhum agente ativo no momento." },
+            { key: "paused", title: "Agentes Pausados", items: pausedAgents, empty: "Nenhum agente pausado." },
+          ].map((group) => (
+            <section key={group.key} className="space-y-3">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-900">
+                <span className={`h-2.5 w-2.5 rounded-full ${group.key === "active" ? "bg-blue-600" : "bg-zinc-400"}`} />
+                {group.title}
+                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-600">
+                  {group.items.length}
+                </span>
+              </h2>
+              {group.items.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-zinc-200 p-4 text-xs text-zinc-400">{group.empty}</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                  {group.items.map(renderAgentCard)}
                 </div>
-
-                <div className="pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Link
-                      href={`/app/agents/${agent.id}`}
-                      className="btn-secondary text-[11px] py-1 px-2.5 flex items-center gap-1 font-semibold text-brand-700 bg-brand-50/70 hover:bg-brand-100 border-brand-200 transition"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      Editar
-                    </Link>
-
-                    <form
-                      action={toggleAgentStatus.bind(
-                        null,
-                        agent.id,
-                        agent.status === "active" ? "paused" : "active"
-                      )}
-                    >
-                      <button className="btn-secondary text-[11px] py-1 px-2.5 flex items-center gap-1">
-                        <Power className="h-3 w-3" />
-                        {agent.status === "active" ? "Pausar" : "Ativar"}
-                      </button>
-                    </form>
-                  </div>
-
-                  <form action={deleteAgent.bind(null, agent.id)}>
-                    <button className="btn-ghost text-red-500 hover:text-red-700 text-xs p-1.5" title="Excluir agente">
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </form>
-                </div>
-              </div>
-            );
-          })}
+              )}
+            </section>
+          ))}
         </div>
       )}
 

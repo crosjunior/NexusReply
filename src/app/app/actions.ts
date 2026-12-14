@@ -15,6 +15,7 @@ import { getWaPhoneNumberDetails, sendWaText, WaApiError } from "@/lib/whatsapp/
 import { EvolutionApiError } from "@/lib/whatsapp/evolution";
 import { waSendText } from "@/lib/runtime/wa-send";
 import { recordOutbound } from "@/lib/runtime/effects";
+import { enqueue } from "@/lib/runtime/jobs";
 import { checkDuplicateWhatsAppPhone } from "@/app/app/settings/evolution-actions";
 import { getFeatureConfig, isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
@@ -157,6 +158,17 @@ export async function setConversationStatus(id: string, status: "bot" | "human" 
   const { error } = await supabase.from("conversations").update({ status, ...metricsPatch }).eq("id", id);
   if (error) {
     await supabase.from("conversations").update({ status }).eq("id", id);
+  }
+  if (status === "closed") {
+    // Pesquisa de satisfação do agente: o worker só envia se houve atendimento de agente
+    try {
+      const { data: conv } = await supabase.from("conversations").select("contact_id").eq("id", id).maybeSingle();
+      if (conv?.contact_id) {
+        await enqueue("agent_survey", { conversationId: id, contactId: conv.contact_id, trigger: "closed" });
+      }
+    } catch (err) {
+      console.warn("[setConversationStatus] falha ao agendar pesquisa do agente:", err);
+    }
   }
   revalidatePath("/app/inbox");
 }

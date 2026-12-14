@@ -15,6 +15,9 @@ import { runCmsUnifiedAttendance } from "../cms/orchestrator";
 import { env } from "../env";
 import { generateReply } from "./ai";
 import { recordOutbound } from "./effects";
+import { recordAgentInteraction } from "./agent-metrics";
+import { transferConversationToHuman } from "./agent-handoff";
+import { extractHandoffTag } from "../agents/handoff";
 import type { ContactRow, ConversationRow, RunContext, WaAccountRow } from "./types";
 import { waSendImage, waSendText } from "./wa-send";
 
@@ -35,6 +38,7 @@ export async function runWaAiAttendanceReply(opts: {
   history: { role: "user" | "assistant"; content: string }[];
 }): Promise<"handled" | "no_agent"> {
   const { account, contact, conversation, ctx, waRouting, agent, userMessage, history } = opts;
+  const startedAt = Date.now();
   const db = admin();
   const hasHistory = history.length > 1;
   const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
@@ -128,6 +132,10 @@ export async function runWaAiAttendanceReply(opts: {
   // 0.2. Extrai e SEMPRE remove marcações ocultas [[QUALIFY:...]] antes de enviar ao cliente (P7)
   const qualifyExtracted = extractQualifyTags(reply);
   reply = qualifyExtracted.cleanText;
+
+  // 0.3. Pedido de transferência para humano [[HANDOFF]]: nunca vai para o cliente
+  const handoffTag = extractHandoffTag(reply);
+  reply = handoffTag.text;
 
   // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]]
   const openTicketCmd = parseOpenTicketTag(reply);
@@ -237,6 +245,31 @@ export async function runWaAiAttendanceReply(opts: {
     } catch (err) {
       console.error("[runWaAiAttendanceReply] Falha ao enviar imagem da base:", imageUrl, err);
     }
+  }
+
+  await recordAgentInteraction({
+    workspaceId: account.workspace_id,
+    agentId: (cmsResult.handled ? cmsResult.telemetry?.agente_id : null) ?? agent?.id,
+    conversationId: conversation.id,
+    contactId: contact.id,
+    channel: "whatsapp",
+    question: userMessage,
+    answer: cleanReply,
+    kbHits: cmsResult.handled ? cmsResult.telemetry?.kb_hits : null,
+    handoff: handoffTag.handoff,
+    startedAt,
+  });
+
+  if (handoffTag.handoff) {
+    await transferConversationToHuman(ctx, {
+      channel: "whatsapp",
+      area: waRouting.area,
+      contactLabel: customerIdentity.contactName || contact.name || contact.phone_number || "Lead",
+      userMessage,
+      history,
+      wsSettings,
+    });
+    return "handled";
   }
 
   if (qualificationEnabled) {
