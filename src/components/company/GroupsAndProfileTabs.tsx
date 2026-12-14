@@ -20,6 +20,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { MfaSetupCard } from "@/components/company/MfaSetupCard";
 import {
   createCompanyWorkspaceAction,
   createWorkspaceGroupAction,
@@ -155,9 +156,11 @@ export function CompanySwitcherBanner({
 export function UserProfileTab({
   profile,
   onFeedback,
+  autoHighlightMfa = false,
 }: {
   profile: UserProfileRecord;
   onFeedback: (msg: { ok: boolean; text: string } | null) => void;
+  autoHighlightMfa?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -277,6 +280,8 @@ export function UserProfileTab({
       <button type="button" disabled={pending} onClick={handleSave} className="btn-primary text-xs">
         <Save className="h-3.5 w-3.5" /> Salvar Perfil do Usuário
       </button>
+
+      <MfaSetupCard autoHighlight={autoHighlightMfa} />
     </div>
   );
 }

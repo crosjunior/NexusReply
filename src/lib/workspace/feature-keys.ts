@@ -92,7 +92,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Exigir MFA (TOTP) no acesso à empresa",
     description: "Exige verificação em duas etapas por aplicativo autenticador para os usuários deste workspace.",
     package: "P6",
-    available: false,
+    available: true,
     adminOnly: true,
   },
 ];

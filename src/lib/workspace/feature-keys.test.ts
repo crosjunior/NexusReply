@@ -8,10 +8,10 @@ import {
 } from "./feature-keys";
 
 describe("workspace feature-keys", () => {
-  it("nasce com todas as chaves disponíveis=false e desligadas por padrão", () => {
+  it("nasce com todas as chaves desligadas por padrão e apenas mfa_required_roles disponível em P6", () => {
     expect(WORKSPACE_FEATURES.length).toBe(7);
     for (const f of WORKSPACE_FEATURES) {
-      expect(f.available).toBe(false);
+      expect(f.available).toBe(f.key === "mfa_required_roles");
       expect(isFeatureEnabled(undefined, f.key)).toBe(false);
       expect(isFeatureEnabled(null, f.key)).toBe(false);
       expect(isFeatureEnabled({}, f.key)).toBe(false);

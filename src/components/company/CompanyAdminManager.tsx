@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   Building,
   CheckCircle2,
@@ -53,6 +53,9 @@ import {
 } from "@/app/app/company/actions";
 import { LogoCropModal, type LogoFormat } from "@/components/company/LogoCropModal";
 import { WorkspaceFeaturesTab } from "@/components/company/WorkspaceFeaturesTab";
+import { MfaAdminCard } from "@/components/company/MfaAdminCard";
+import { AuditLogsPanel } from "@/components/company/AuditLogsPanel";
+import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import {
   ACTIONS,
   PROFILES,
@@ -183,6 +186,27 @@ type AdminTab =
   | "governance"
   | "features";
 
+const VALID_ADMIN_TABS: readonly AdminTab[] = [
+  "overview",
+  "groups",
+  "user_profile",
+  "profile",
+  "brand",
+  "teams",
+  "rbac",
+  "sla",
+  "fields",
+  "governance",
+  "features",
+];
+
+function resolveInitialTab(raw?: string): AdminTab {
+  if (raw && (VALID_ADMIN_TABS as readonly string[]).includes(raw)) {
+    return raw as AdminTab;
+  }
+  return "overview";
+}
+
 const WEEK_DAYS = [
   { n: 1, label: "Seg" },
   { n: 2, label: "Ter" },
@@ -210,6 +234,10 @@ export function CompanyAdminManager({
   isCompanyAdmin = true,
   userProfile,
   groupsData,
+  initialTab,
+  autoHighlightMfa = false,
+  currentUserId = "",
+  canViewAudit = true,
 }: {
   workspace: CompanyWorkspace;
   teams: TeamRow[];
@@ -227,8 +255,17 @@ export function CompanyAdminManager({
   isCompanyAdmin?: boolean;
   userProfile: UserProfileRecord;
   groupsData: CompanyGroupsData;
+  initialTab?: string;
+  autoHighlightMfa?: boolean;
+  currentUserId?: string;
+  canViewAudit?: boolean;
 }) {
-  const [tab, setTab] = useState<AdminTab>("overview");
+  const [tab, setTab] = useState<AdminTab>(() => resolveInitialTab(initialTab));
+  useEffect(() => {
+    if (initialTab && (VALID_ADMIN_TABS as readonly string[]).includes(initialTab)) {
+      setTab(initialTab as AdminTab);
+    }
+  }, [initialTab]);
   const [pending, start] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -318,13 +355,6 @@ export function CompanyAdminManager({
     notes: "",
   });
 
-  const [auditSearch, setAuditSearch] = useState("");
-  const filteredAudit = auditLogs.filter((a) => {
-    if (!auditSearch.trim()) return true;
-    const q = auditSearch.toLowerCase();
-    return [a.actor_email, a.action, a.entity, a.summary].some((v) => (v ?? "").toLowerCase().includes(q));
-  });
-
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, okText: string) {
     setFeedback(null);
     start(async () => {
@@ -401,7 +431,11 @@ export function CompanyAdminManager({
       )}
 
       {tab === "user_profile" && (
-        <UserProfileTab profile={userProfile} onFeedback={setFeedback} />
+        <UserProfileTab
+          profile={userProfile}
+          onFeedback={setFeedback}
+          autoHighlightMfa={autoHighlightMfa}
+        />
       )}
 
       {tab === "features" && (
@@ -1160,8 +1194,17 @@ export function CompanyAdminManager({
       )}
 
       {tab === "governance" && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="card space-y-4 p-5">
+        <div className="space-y-6">
+          <MfaAdminCard
+            initialEnabled={isFeatureEnabled(workspace.settings, "mfa_required_roles")}
+            isCompanyAdmin={isCompanyAdmin}
+            currentUserId={currentUserId}
+            members={members}
+            onFeedback={setFeedback}
+          />
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="card space-y-4 p-5">
             <h2 className="text-sm font-bold text-zinc-900">Solicitações de Titulares (LGPD)</h2>
             <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
               <div className="grid gap-2 sm:grid-cols-2">
@@ -1219,27 +1262,7 @@ export function CompanyAdminManager({
             </div>
           </div>
 
-          <div className="card space-y-3 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-zinc-900">Trilha de Auditoria</h2>
-              <input className="input max-w-48 text-xs" placeholder="Filtrar log..." value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} />
-            </div>
-            <div className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
-              {filteredAudit.map((a) => (
-                <div key={a.id} className="rounded-xl border border-zinc-200 p-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-zinc-900">{a.summary || `${a.action} ${a.entity}`}</span>
-                    <Badge className={a.severity === "warning" ? "bg-amber-50 text-amber-700" : "bg-zinc-100 text-zinc-600"}>
-                      {a.action}
-                    </Badge>
-                  </div>
-                  <div className="mt-1 text-[11px] text-zinc-400">
-                    {a.actor_email || "sistema"} · {a.entity} · {fmtDateTime(a.created_at)}
-                  </div>
-                </div>
-              ))}
-              {filteredAudit.length === 0 && <EmptyState title="Sem registros de auditoria para exibir" />}
-            </div>
+            <AuditLogsPanel initialLogs={auditLogs} canViewAudit={canViewAudit} />
           </div>
         </div>
       )}
