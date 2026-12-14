@@ -1009,7 +1009,14 @@ describe("process-event com P3 LIGADO (bot_control_v2 e optout_lgpd)", () => {
     });
 
     expect(status).toBe("done");
-    expect(calls.contactsUpdate.some((u) => typeof u.opted_out_at === "string")).toBe(true);
+    expect(
+      calls.contactsUpdate.some(
+        (u) =>
+          typeof u.opted_out_at === "string" &&
+          u.consent_whatsapp === false &&
+          u.consent_marketing === false,
+      ),
+    ).toBe(true);
     expect(calls.conversationsUpdate).toContainEqual({ status: "human", bot_paused_until: null });
     expect(calls.privacyRequestsInsert[0]).toMatchObject({
       workspace_id: "ws-p3-optout",

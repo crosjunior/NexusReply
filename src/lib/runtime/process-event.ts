@@ -203,10 +203,26 @@ async function handleInboundBotControlAndOptOut(
         const nowIso = new Date().toISOString();
         const { error: cErr } = await db
           .from("contacts")
-          .update({ opted_out_at: nowIso })
+          .update({
+            opted_out_at: nowIso,
+            consent_whatsapp: false,
+            consent_marketing: false,
+            consent_updated_at: nowIso,
+          })
           .eq("id", ctx.contact.id);
-        if (cErr && !isMissingP3ColumnError(cErr)) {
-          console.warn("[optout_lgpd] falha ao marcar opted_out_at:", cErr.message);
+        if (cErr) {
+          if (isMissingP3ColumnError(cErr)) {
+            await db
+              .from("contacts")
+              .update({
+                consent_whatsapp: false,
+                consent_marketing: false,
+                consent_updated_at: nowIso,
+              })
+              .eq("id", ctx.contact.id);
+          } else {
+            console.warn("[optout_lgpd] falha ao marcar opted_out_at:", cErr.message);
+          }
         }
         ctx.contact.opted_out_at = nowIso;
 
