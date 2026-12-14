@@ -41,6 +41,10 @@ export function WorkspaceFeaturesTab({
     );
     return valid.length > 0 ? valid : ["commercial"];
   });
+  const [botPauseHours, setBotPauseHours] = useState<number>(initialCfg.bot_pause_hours);
+  const [optoutKeywordsText, setOptoutKeywordsText] = useState<string>(
+    initialCfg.optout_keywords.join(", "),
+  );
   const [pipelines, setPipelines] = useState<FeaturePipelineOption[]>([]);
   const [pipelinesLoaded, setPipelinesLoaded] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -89,12 +93,24 @@ export function WorkspaceFeaturesTab({
       ]),
     ) as Partial<Record<WorkspaceFeatureKey, boolean>>;
 
+    const parsedKeywords = optoutKeywordsText
+      .split(/[,\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2)
+      .slice(0, 30);
+
+    const safePauseHours = Number.isFinite(botPauseHours)
+      ? Math.min(720, Math.max(1, Math.round(botPauseHours)))
+      : 12;
+
     startTransition(async () => {
       const res = await saveWorkspaceFeaturesAction({
         features: availablePayload,
         feature_config: {
           auto_deal_pipeline_id: autoDealPipelineId || null,
           auto_deal_areas: autoDealAreas,
+          bot_pause_hours: safePauseHours,
+          ...(parsedKeywords.length > 0 ? { optout_keywords: parsedKeywords } : {}),
         },
       });
       if (!res.ok) {
@@ -250,6 +266,62 @@ export function WorkspaceFeaturesTab({
                         Padrão: somente área Comercial.
                       </p>
                     </div>
+                  </div>
+                )}
+
+                {f.key === "bot_control_v2" && f.available && enabled && (
+                  <div className="grid gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="bot-pause-hours"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Horas de pausa automática ao atender pelo humano
+                      </label>
+                      <input
+                        id="bot-pause-hours"
+                        type="number"
+                        min={1}
+                        max={720}
+                        className="input mt-1 bg-white text-xs"
+                        disabled={!canEdit || pending}
+                        value={botPauseHours}
+                        onChange={(e) => setBotPauseHours(Number(e.target.value) || 12)}
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Após esse prazo sem resposta humana, o bot retoma o atendimento automaticamente (1 a 720 horas).
+                      </p>
+                    </div>
+                    <div className="flex flex-col justify-center text-[11px] text-zinc-600">
+                      <span className="font-semibold text-zinc-700">Comandos internos da equipe</span>
+                      <p className="mt-1">
+                        Envie <code>#off</code> no WhatsApp/Instagram ou na Inbox para pausar indefinidamente, ou{" "}
+                        <code>#on</code> para reativar o bot na hora. Os comandos nunca são encaminhados como texto no painel.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {f.key === "optout_lgpd" && f.available && enabled && (
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
+                    <label
+                      htmlFor="optout-keywords"
+                      className="block text-xs font-semibold text-zinc-700"
+                    >
+                      Palavras-chave de descadastro LGPD (separadas por vírgula)
+                    </label>
+                    <input
+                      id="optout-keywords"
+                      type="text"
+                      className="input mt-1 bg-white text-xs"
+                      disabled={!canEdit || pending}
+                      value={optoutKeywordsText}
+                      onChange={(e) => setOptoutKeywordsText(e.target.value)}
+                      placeholder="SAIR, PARAR, CANCELAR, NÃO QUERO MAIS RECEBER"
+                    />
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      Quando o contato enviar um comando correspondente, o sistema registra a revogação de consentimento, envia uma única confirmação e bloqueia disparos automáticos futuros.
+                    </p>
                   </div>
                 )}
               </div>

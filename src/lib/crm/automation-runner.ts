@@ -10,6 +10,8 @@ import {
   type TriggerType,
 } from "./automation";
 import { notify } from "./audit";
+import { isWorkspaceFeatureEnabled } from "../workspace/features";
+import { isContactOptedOut, isMissingP3ColumnError } from "../runtime/bot-control";
 
 interface RunOpts {
   entityType?: string;
@@ -31,6 +33,24 @@ export async function runAutomations(
   if (depth >= MAX_AUTOMATION_DEPTH) return; // prevenção de loop
   const db = admin();
   try {
+    const contactId =
+      contactIdFrom(payload, opts) ??
+      ((payload.data as { contact_id?: string } | undefined)?.contact_id ?? null);
+    if (contactId && (await isWorkspaceFeatureEnabled(workspaceId, "optout_lgpd"))) {
+      const { data: optRow, error: optErr } = await db
+        .from("contacts")
+        .select("opted_out_at")
+        .eq("id", contactId)
+        .eq("workspace_id", workspaceId)
+        .maybeSingle();
+      if (!optErr && isContactOptedOut(optRow as { opted_out_at?: string | null } | null)) {
+        return;
+      }
+      if (optErr && !isMissingP3ColumnError(optErr)) {
+        console.warn("[automations] falha ao checar optout_lgpd:", optErr.message);
+      }
+    }
+
     const { data: automations } = await db
       .from("automations")
       .select("id, name, trigger_type, conditions, actions, status, run_count")

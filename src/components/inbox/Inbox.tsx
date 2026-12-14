@@ -27,6 +27,7 @@ export interface InboxQueue {
 interface Conv {
   id: string;
   status: "bot" | "human" | "closed";
+  bot_paused_until?: string | null;
   channel?: "instagram" | "whatsapp";
   area?: string | null;
   queue_id?: string | null;
@@ -45,6 +46,7 @@ interface Conv {
     profile_pic: string | null;
     tags: string[];
     last_interaction_at: string | null;
+    opted_out_at?: string | null;
   } | null;
 }
 
@@ -114,6 +116,17 @@ function isWaConversation(c: Conv) {
   return c.channel === "whatsapp" || c.contacts?.channel === "whatsapp";
 }
 
+function formatBotPauseRemaining(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const diffMs = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+  const totalMin = Math.ceil(diffMs / 60_000);
+  if (totalMin < 60) return `${totalMin}min`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+}
+
 export function Inbox({
   workspaceId,
   initialArea = "all",
@@ -152,6 +165,7 @@ export function Inbox({
   const end = useRef<HTMLDivElement>(null);
   const activeRef = useRef<string | null>(null);
   const hasAreaColRef = useRef(true);
+  const hasP3ColsRef = useRef(true);
   activeRef.current = activeId;
 
   useEffect(() => {
@@ -164,10 +178,35 @@ export function Inbox({
   }, [initialArea, initialQueueId, initialConversationId]);
 
   const loadConvs = useCallback(async () => {
-    const buildQuery = (withArea: boolean) => {
-      const cols = withArea
-        ? "id, status, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)"
-        : "id, status, channel, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)";
+    const buildCols = (withArea: boolean, withP3: boolean) => {
+      const convParts = [
+        "id",
+        "status",
+        ...(withP3 ? ["bot_paused_until"] : []),
+        "channel",
+        ...(withArea ? ["area"] : []),
+        "queue_id",
+        "conv_tags",
+        "last_message_at",
+        "last_message_preview",
+        "unread_count",
+      ];
+      const contactParts = [
+        "id",
+        "username",
+        "name",
+        "phone_number",
+        "channel",
+        "profile_pic",
+        "tags",
+        "last_interaction_at",
+        ...(withP3 ? ["opted_out_at"] : []),
+      ];
+      return `${convParts.join(", ")}, contacts(${contactParts.join(", ")})`;
+    };
+
+    const buildQuery = (withArea: boolean, withP3: boolean) => {
+      const cols = buildCols(withArea, withP3);
       let q = supabase
         .from("conversations")
         .select(cols)
@@ -183,21 +222,29 @@ export function Inbox({
       return q;
     };
 
-    const res = await buildQuery(hasAreaColRef.current);
-    let list: Conv[];
-    if (res.error && hasAreaColRef.current) {
-      hasAreaColRef.current = false;
-      const fallback = await buildQuery(false);
-      list = (fallback.data as unknown as Conv[]) ?? [];
-    } else {
-      list = (res.data as unknown as Conv[]) ?? [];
+    let res = await buildQuery(hasAreaColRef.current, hasP3ColsRef.current);
+    if (res.error && (hasAreaColRef.current || hasP3ColsRef.current)) {
+      const errMsg = res.error.message ?? "";
+      if (hasP3ColsRef.current && /(bot_paused_until|opted_out_at)/i.test(errMsg)) {
+        hasP3ColsRef.current = false;
+      } else if (hasAreaColRef.current && /\barea\b/i.test(errMsg)) {
+        hasAreaColRef.current = false;
+      } else {
+        hasP3ColsRef.current = false;
+        hasAreaColRef.current = false;
+      }
+      res = await buildQuery(hasAreaColRef.current, hasP3ColsRef.current);
+      if (res.error && (hasAreaColRef.current || hasP3ColsRef.current)) {
+        hasAreaColRef.current = false;
+        hasP3ColsRef.current = false;
+        res = await buildQuery(false, false);
+      }
     }
+    let list = (res.data as unknown as Conv[]) ?? [];
 
     const targetId = activeRef.current;
     if (targetId && !list.some((c) => c.id === targetId)) {
-      const cols = hasAreaColRef.current
-        ? "id, status, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)"
-        : "id, status, channel, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)";
+      const cols = buildCols(hasAreaColRef.current, hasP3ColsRef.current);
       const { data: targeted } = await supabase
         .from("conversations")
         .select(cols)
@@ -329,6 +376,8 @@ export function Inbox({
       if (!r.ok) {
         setError(r.error ?? "Erro ao enviar mensagem");
         setDraft(text);
+      } else {
+        loadConvs();
       }
       loadMsgs(activeId);
     });
@@ -516,7 +565,18 @@ export function Inbox({
                           {convQueue.name}
                         </span>
                       )}
-                      {c.status === "human" && <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800">humano</span>}
+                      {c.contacts?.opted_out_at && (
+                        <span className="shrink-0 rounded bg-red-100 px-1 text-[10px] font-semibold text-red-700">
+                          Saiu (LGPD)
+                        </span>
+                      )}
+                      {c.status === "human" && !c.contacts?.opted_out_at && (
+                        <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800">
+                          {formatBotPauseRemaining(c.bot_paused_until)
+                            ? `Pausado · ${formatBotPauseRemaining(c.bot_paused_until)}`
+                            : "humano"}
+                        </span>
+                      )}
                       {c.unread_count > 0 && (
                         <span className="ml-auto shrink-0 rounded-full bg-brand-600 px-1.5 text-[10px] text-white">{c.unread_count}</span>
                       )}
@@ -597,6 +657,18 @@ export function Inbox({
                       <InstagramIcon className="h-3 w-3" /> Instagram
                     </span>
                   )}
+                  {active.contacts?.opted_out_at && (
+                    <span className="inline-flex items-center rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                      Saiu (LGPD)
+                    </span>
+                  )}
+                  {active.status === "human" && !active.contacts?.opted_out_at && (
+                    <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                      {formatBotPauseRemaining(active.bot_paused_until)
+                        ? `Bot pausado · ${formatBotPauseRemaining(active.bot_paused_until)}`
+                        : "Bot pausado (humano)"}
+                    </span>
+                  )}
                 </div>
                 <div className="truncate text-[11px] text-zinc-500">
                   {isWa && active.contacts?.phone_number && `${active.contacts.phone_number} · `}
@@ -674,7 +746,13 @@ export function Inbox({
                         ))}
                       </div>
                       <div className={`mt-0.5 text-[10px] text-zinc-400 ${m.direction === "out" ? "text-right" : ""}`}>
-                        {m.direction === "out" ? (m.source === "agent" ? "equipe · " : "bot · ") : ""}
+                        {m.direction === "out"
+                          ? m.source === "system"
+                            ? "sistema · "
+                            : m.source === "agent"
+                              ? "equipe · "
+                              : "bot · "
+                          : ""}
                         {new Date(m.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
                       </div>
                     </div>

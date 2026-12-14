@@ -4,7 +4,7 @@ import { decrypt } from "../crypto";
 import { decodePayload } from "../engine/core";
 import { pickTrigger, type TriggerRow } from "../engine/matching";
 import type { EngineEvent, EntryContext } from "../engine/types";
-import { getUserProfile } from "../instagram/api";
+import { getUserProfile, sendMessage } from "../instagram/api";
 import type { NormalizedEvent } from "../instagram/webhook";
 import { markWaRead } from "../whatsapp/api";
 import { markEvolutionRead } from "../whatsapp/evolution";
@@ -19,7 +19,15 @@ import { enqueue } from "./jobs";
 import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
 import { runAutomations } from "../crm/automation-runner";
 import { ensureAutoDealForContact } from "../crm/auto-deal";
-import { isFeatureEnabled } from "../workspace/feature-keys";
+import { getFeatureConfig, isFeatureEnabled } from "../workspace/feature-keys";
+import {
+  classifyOutgoingEcho,
+  computePauseUntilIso,
+  isBotPaused,
+  isContactOptedOut,
+  isMissingP3ColumnError,
+  matchesOptOutPhrase,
+} from "./bot-control";
 import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
 import { loadCustomerIdentityContext } from "../crm/customer-identity";
 import { classifyTicketQueue, parseOpenTicketTag } from "../crm/ticket-routing";
@@ -40,6 +48,294 @@ async function loadWorkspaceSettings(workspaceId: string): Promise<Record<string
 }
 
 export class LockBusy extends Error {}
+
+const OPTOUT_CONFIRMATION_TEXT =
+  "Você foi descadastrado e não receberá mais mensagens automáticas por aqui. Se precisar falar com nossa equipe no futuro, basta enviar uma mensagem.";
+
+async function updateConversationBotState(
+  conversationId: string,
+  patch: { status: "bot" | "human"; bot_paused_until: string | null },
+) {
+  const db = admin();
+  const { error } = await db.from("conversations").update(patch).eq("id", conversationId);
+  if (error && isMissingP3ColumnError(error)) {
+    await db.from("conversations").update({ status: patch.status }).eq("id", conversationId);
+  }
+}
+
+async function handleOutgoingEcho(
+  ctx: RunContext,
+  wsSettings: Record<string, unknown> | null,
+  opts: { mid: string; text?: string },
+): Promise<"done"> {
+  if (!isFeatureEnabled(wsSettings, "bot_control_v2")) {
+    await insertInbound(ctx, {
+      mid: opts.mid,
+      text: opts.text,
+      kind: "text",
+      direction: "out",
+      source: "agent",
+    });
+    return "done";
+  }
+
+  try {
+    let existingSource: string | null = null;
+    if (opts.mid) {
+      const { data: existingMsg } = await admin()
+        .from("messages")
+        .select("source")
+        .eq("mid", opts.mid)
+        .maybeSingle();
+      existingSource = (existingMsg as { source?: string } | null)?.source ?? null;
+    }
+
+    const cls = classifyOutgoingEcho({
+      existingMessageSource: existingSource,
+      text: opts.text,
+      botControlEnabled: true,
+    });
+
+    if (!cls.shouldRecord) {
+      return "done";
+    }
+
+    if (cls.kind === "command_off") {
+      await insertInbound(ctx, {
+        mid: opts.mid,
+        text: "Bot pausado manualmente (#off).",
+        kind: "system",
+        direction: "out",
+        source: "system",
+      });
+      await updateConversationBotState(ctx.conversation.id, {
+        status: "human",
+        bot_paused_until: null,
+      });
+      ctx.conversation.status = "human";
+      ctx.conversation.bot_paused_until = null;
+      return "done";
+    }
+
+    if (cls.kind === "command_on") {
+      if (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(ctx.contact)) {
+        await insertInbound(ctx, {
+          mid: opts.mid,
+          text: "Contato possui opt-out LGPD ativo: bot mantido pausado.",
+          kind: "system",
+          direction: "out",
+          source: "system",
+        });
+        return "done";
+      }
+      await insertInbound(ctx, {
+        mid: opts.mid,
+        text: "Bot reativado manualmente (#on).",
+        kind: "system",
+        direction: "out",
+        source: "system",
+      });
+      await updateConversationBotState(ctx.conversation.id, {
+        status: "bot",
+        bot_paused_until: null,
+      });
+      ctx.conversation.status = "bot";
+      ctx.conversation.bot_paused_until = null;
+      return "done";
+    }
+
+    await insertInbound(ctx, {
+      mid: opts.mid,
+      text: opts.text,
+      kind: "text",
+      direction: "out",
+      source: "agent",
+    });
+    const cfg = getFeatureConfig(wsSettings);
+    const pauseUntil = computePauseUntilIso(cfg.bot_pause_hours);
+    await updateConversationBotState(ctx.conversation.id, {
+      status: "human",
+      bot_paused_until: pauseUntil,
+    });
+    ctx.conversation.status = "human";
+    ctx.conversation.bot_paused_until = pauseUntil;
+    return "done";
+  } catch (err) {
+    console.warn("[bot-control] erro isolado ao classificar eco/fromMe:", err);
+    await insertInbound(ctx, {
+      mid: opts.mid,
+      text: opts.text,
+      kind: "text",
+      direction: "out",
+      source: "agent",
+    });
+    return "done";
+  }
+}
+
+async function handleInboundBotControlAndOptOut(
+  ctx: RunContext,
+  wsSettings: Record<string, unknown> | null,
+  text: string | undefined,
+): Promise<boolean> {
+  const db = admin();
+
+  if (isFeatureEnabled(wsSettings, "optout_lgpd")) {
+    if (isContactOptedOut(ctx.contact)) {
+      try {
+        if (ctx.conversation.status !== "human") {
+          await updateConversationBotState(ctx.conversation.id, {
+            status: "human",
+            bot_paused_until: null,
+          });
+          ctx.conversation.status = "human";
+          ctx.conversation.bot_paused_until = null;
+        }
+      } catch (err) {
+        console.warn("[optout_lgpd] falha ao manter status human em reabertura:", err);
+      }
+      return true;
+    }
+
+    const cfg = getFeatureConfig(wsSettings);
+    if (matchesOptOutPhrase(text, cfg.optout_keywords)) {
+      try {
+        const nowIso = new Date().toISOString();
+        const { error: cErr } = await db
+          .from("contacts")
+          .update({
+            opted_out_at: nowIso,
+            consent_whatsapp: false,
+            consent_marketing: false,
+            consent_updated_at: nowIso,
+          })
+          .eq("id", ctx.contact.id);
+        if (cErr) {
+          if (isMissingP3ColumnError(cErr)) {
+            await db
+              .from("contacts")
+              .update({
+                consent_whatsapp: false,
+                consent_marketing: false,
+                consent_updated_at: nowIso,
+              })
+              .eq("id", ctx.contact.id);
+          } else {
+            console.warn("[optout_lgpd] falha ao marcar opted_out_at:", cErr.message);
+          }
+        }
+        ctx.contact.opted_out_at = nowIso;
+
+        await updateConversationBotState(ctx.conversation.id, {
+          status: "human",
+          bot_paused_until: null,
+        });
+        ctx.conversation.status = "human";
+        ctx.conversation.bot_paused_until = null;
+
+        await db.from("privacy_requests").insert({
+          workspace_id: ctx.account.workspace_id,
+          contact_id: ctx.contact.id,
+          requester_name:
+            ctx.contact.name ||
+            ctx.contact.username ||
+            ctx.contact.phone_number ||
+            ctx.contact.igsid ||
+            "Contato",
+          type: "revoke_consent",
+          status: "done",
+          resolved_at: nowIso,
+          notes: `Opt-out automático via ${ctx.channel}: "${(text ?? "").slice(0, 120)}"`,
+        });
+
+        try {
+          const { data: cancelledSessions } = await db
+            .from("flow_sessions")
+            .update({ status: "cancelled" })
+            .eq("contact_id", ctx.contact.id)
+            .in("status", ["waiting_input", "waiting_any", "waiting_click", "scheduled"])
+            .select("id");
+          await db
+            .from("jobs")
+            .update({ status: "done", last_error: "cancelled_optout" })
+            .eq("status", "queued")
+            .eq("type", "send_effects")
+            .contains("payload", { contactId: ctx.contact.id });
+          for (const s of (cancelledSessions ?? []) as Array<{ id: string }>) {
+            await db
+              .from("jobs")
+              .update({ status: "done", last_error: "cancelled_optout" })
+              .eq("status", "queued")
+              .eq("type", "resume_session")
+              .contains("payload", { sessionId: s.id });
+          }
+        } catch (cancelErr) {
+          console.warn("[optout_lgpd] falha ao cancelar sessões/jobs pendentes:", cancelErr);
+        }
+
+        let confirmMid: string | undefined;
+        try {
+          if (ctx.channel === "whatsapp") {
+            confirmMid = await waSendText(ctx, OPTOUT_CONFIRMATION_TEXT);
+          } else if (ctx.contact.igsid) {
+            const sent = await sendMessage(
+              ctx.token,
+              { id: ctx.contact.igsid },
+              { text: OPTOUT_CONFIRMATION_TEXT },
+              { igUserId: (ctx.account as IgAccountRow).ig_user_id },
+            );
+            confirmMid = sent.message_id;
+          }
+        } catch (sendErr) {
+          console.warn("[optout_lgpd] falha ao enviar confirmação de saída:", sendErr);
+        }
+
+        try {
+          await recordOutbound(ctx, {
+            mid: confirmMid,
+            text: OPTOUT_CONFIRMATION_TEXT,
+            kind: "text",
+            source: "bot",
+          });
+        } catch {
+          // não impede conclusão do opt-out
+        }
+      } catch (err) {
+        console.error("[optout_lgpd] erro isolado ao processar saída LGPD:", err);
+      }
+      return true;
+    }
+  }
+
+  if (isFeatureEnabled(wsSettings, "bot_control_v2")) {
+    try {
+      if (ctx.conversation.status === "human") {
+        if (isBotPaused(ctx.conversation)) {
+          return true;
+        }
+        await updateConversationBotState(ctx.conversation.id, {
+          status: "bot",
+          bot_paused_until: null,
+        });
+        ctx.conversation.status = "bot";
+        ctx.conversation.bot_paused_until = null;
+        try {
+          await recordOutbound(ctx, {
+            kind: "system",
+            text: "Pausa automática expirada: bot reativado.",
+            source: "system",
+          });
+        } catch {
+          // ignora falha de log
+        }
+      }
+    } catch (err) {
+      console.warn("[bot-control] falha ao verificar pausa automática:", err);
+    }
+  }
+
+  return ctx.conversation.status !== "bot";
+}
 
 /** Processa um evento normalizado de webhook (idempotente por dedupe_key). */
 export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignored"> {
@@ -79,9 +375,8 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
 
     const outcome = await (async (): Promise<"done" | "ignored"> => {
       if (ev.kind === "message" && ev.isEcho) {
-        // mensagem enviada pela equipe direto no app do Instagram
-        await insertInbound(ctx, { mid: ev.mid, text: ev.text, kind: "text", direction: "out", source: "agent" });
-        return "done";
+        // mensagem enviada pela equipe direto no app do Instagram (ou eco do próprio bot)
+        return await handleOutgoingEcho(ctx, wsSettings, { mid: ev.mid, text: ev.text });
       }
 
       if (ev.kind === "comment") return await handleComment(ctx, ev);
@@ -94,10 +389,12 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
         payload: isPostback ? { payload: ev.payload } : { attachments: ev.attachments, quick_reply: ev.quickReplyPayload, story: ev.storyReply },
         direction: "in",
         source: "user",
+        skipReopen: isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact),
       });
       if (!inserted) return "ignored"; // duplicado
 
-      if (conversation.status !== "bot") return "done"; // humano assumiu: bot pausado
+      const inboundText = isPostback ? ev.title : ev.text;
+      if (await handleInboundBotControlAndOptOut(ctx, wsSettings, inboundText)) return "done";
 
       // ---- clique em botão / quick reply --------------------------------
       const rawPayload = isPostback ? ev.payload : ev.quickReplyPayload;
@@ -307,7 +604,7 @@ async function upsertConversation(
   const db = admin();
   const { data: existing, error: exErr } = await db
     .from("conversations")
-    .select("id, workspace_id, contact_id, status, empreendimento_id")
+    .select("id, workspace_id, contact_id, status, empreendimento_id, bot_paused_until")
     .eq("contact_id", contact.id)
     .maybeSingle<ConversationRow>();
   if (existing) return existing;
@@ -348,7 +645,15 @@ async function upsertConversation(
 
 async function insertInbound(
   ctx: RunContext,
-  m: { mid: string; text?: string; kind: string; payload?: unknown; direction: "in" | "out"; source: "user" | "agent" },
+  m: {
+    mid: string;
+    text?: string;
+    kind: string;
+    payload?: unknown;
+    direction: "in" | "out";
+    source: "user" | "agent" | "system";
+    skipReopen?: boolean;
+  },
 ): Promise<boolean> {
   const db = admin();
   const { data } = await db
@@ -371,14 +676,15 @@ async function insertInbound(
   if (inserted) {
     const nowIso = new Date().toISOString();
     const { data: conv } = await db.from("conversations").select("unread_count, topic, first_inbound_at, reopen_count").eq("id", ctx.conversation.id).maybeSingle();
+    const shouldReopen = m.direction === "in" && ctx.conversation.status === "closed" && !m.skipReopen;
     const baseUpdate = {
       last_message_at: nowIso,
       last_message_preview: (m.text ?? `[${m.kind}]`).slice(0, 120),
       unread_count: m.direction === "in" ? (conv?.unread_count ?? 0) + 1 : conv?.unread_count ?? 0,
-      ...(m.direction === "in" && ctx.conversation.status === "closed" ? { status: "bot" } : {}),
+      ...(shouldReopen ? { status: "bot" } : {}),
     };
     const detectedTopic = m.direction === "in" ? classifyConversationTopic(m.text) : null;
-    const isReopen = m.direction === "in" && ctx.conversation.status === "closed";
+    const isReopen = shouldReopen;
     const metricsUpdate = {
       ...baseUpdate,
       ...(m.direction === "in" && !conv?.first_inbound_at ? { first_inbound_at: nowIso } : {}),
@@ -389,7 +695,7 @@ async function insertInbound(
     if (mErr) {
       await db.from("conversations").update(baseUpdate).eq("id", ctx.conversation.id);
     }
-    if (m.direction === "in" && ctx.conversation.status === "closed") ctx.conversation.status = "bot";
+    if (shouldReopen) ctx.conversation.status = "bot";
   }
   return inserted;
 }
@@ -502,7 +808,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     let { data: existingConv, error: exConvErr } = await db
       .from("conversations")
-      .select("id, workspace_id, contact_id, status, empreendimento_id")
+      .select("id, workspace_id, contact_id, status, empreendimento_id, bot_paused_until")
       .eq("contact_id", contact.id)
       .maybeSingle<ConversationRow>();
     if (exConvErr) {
@@ -548,14 +854,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     const outcome = await (async (): Promise<"done" | "ignored"> => {
     // Mensagem enviada pelo próprio aparelho / WhatsApp Web (eco do bot é ignorado pelo mid único)
     if (ev.fromMe) {
-      await insertInbound(ctx, {
-        mid: ev.mid,
-        text: ev.text,
-        kind: "text",
-        direction: "out",
-        source: "agent",
-      });
-      return "done";
+      return await handleOutgoingEcho(ctx, wsSettings, { mid: ev.mid, text: ev.text });
     }
 
     const isPostback = !!ev.isButtonReply;
@@ -566,6 +865,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       payload: isPostback ? { payload: ev.buttonPayload, title: ev.buttonTitle } : null,
       direction: "in",
       source: "user",
+      skipReopen: isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact),
     });
     if (!inserted) return "ignored";
 
@@ -583,7 +883,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       markWaRead(token, account.phone_number_id, ev.mid).catch(() => {});
     }
 
-    if (conversation.status !== "bot") return "done";
+    if (await handleInboundBotControlAndOptOut(ctx, wsSettings, ev.text)) return "done";
 
     if (isPostback && ev.buttonPayload) {
       const pb = decodePayload(ev.buttonPayload);

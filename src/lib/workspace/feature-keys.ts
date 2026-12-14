@@ -52,7 +52,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Pausa automática e comandos #off/#on",
     description: "Pausa o agente automaticamente quando a equipe responde pelo celular conectado e habilita comandos #off e #on.",
     package: "P3",
-    available: false,
+    available: true,
     adminOnly: false,
   },
   {
@@ -60,7 +60,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Opt-out LGPD automático",
     description: "Reconhece solicitações de saída do contato, registra a revogação de consentimento e interrompe disparos automáticos.",
     package: "P3",
-    available: false,
+    available: true,
     adminOnly: false,
   },
   {

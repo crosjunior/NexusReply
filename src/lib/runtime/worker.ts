@@ -10,17 +10,28 @@ import { contextFor, loadFlow, runSession } from "./sessions";
 import { executeEffects } from "./effects";
 import type { Effect } from "../engine/types";
 import type { ContactRow, ConversationRow, IgAccountRow, SessionRow, WaAccountRow } from "./types";
+import { isBotPaused, isContactOptedOut, isMissingP3ColumnError } from "./bot-control";
+import { isFeatureEnabled } from "../workspace/feature-keys";
+import { isWorkspaceFeatureEnabled, loadWorkspaceSettingsCached } from "../workspace/features";
 
 async function loadCtxByContact(contactId: string) {
   const db = admin();
   const { data: contact } = await db.from("contacts").select("*").eq("id", contactId).single<ContactRow>();
   if (!contact) return null;
 
-  const { data: conversation } = await db
+  let { data: conversation, error: convErr } = await db
     .from("conversations")
-    .select("id, workspace_id, contact_id, status")
+    .select("id, workspace_id, contact_id, status, bot_paused_until")
     .eq("contact_id", contact.id)
     .single<ConversationRow>();
+  if (convErr && isMissingP3ColumnError(convErr)) {
+    const legacy = await db
+      .from("conversations")
+      .select("id, workspace_id, contact_id, status")
+      .eq("contact_id", contact.id)
+      .single<ConversationRow>();
+    conversation = legacy.data;
+  }
   if (!conversation) return null;
 
   if (contact.channel === "whatsapp" && contact.wa_account_id) {
@@ -60,7 +71,19 @@ export async function runJob(job: JobRow) {
       if (!session || session.status !== "scheduled") return;
       const ctx = await loadCtxByContact(session.contact_id);
       const flow = await loadFlow(session.flow_id);
-      if (!ctx || !flow || ctx.conversation.status !== "bot") return;
+      if (!ctx || !flow) return;
+      try {
+        const wsSettings = await loadWorkspaceSettingsCached(ctx.account.workspace_id);
+        if (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(ctx.contact)) return;
+        if (isFeatureEnabled(wsSettings, "bot_control_v2")) {
+          if (isBotPaused(ctx.conversation)) return;
+        } else if (ctx.conversation.status !== "bot") {
+          return;
+        }
+      } catch {
+        if (ctx.conversation.status !== "bot") return;
+      }
+      if (ctx.conversation.status !== "bot") return;
       await runSession(ctx, flow, { type: "resume" }, { session });
       return;
     }
@@ -68,6 +91,13 @@ export async function runJob(job: JobRow) {
     case "send_effects": {
       const ctx = await loadCtxByContact(String(job.payload.contactId));
       if (!ctx) return;
+      try {
+        const wsSettings = await loadWorkspaceSettingsCached(ctx.account.workspace_id);
+        if (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(ctx.contact)) return;
+        if (isFeatureEnabled(wsSettings, "bot_control_v2") && isBotPaused(ctx.conversation)) return;
+      } catch {
+        // segue execução padrão se leitura de settings falhar
+      }
       await executeEffects(ctx, job.payload.effects as Effect[], {
         flowId: String(job.payload.flowId),
         sessionId: job.payload.sessionId ? String(job.payload.sessionId) : undefined,
@@ -189,6 +219,12 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
     console.error("[tick] limpeza de bases arquivadas falhou", err);
   }
 
+  try {
+    await resumeExpiredBotPauses();
+  } catch (err) {
+    console.error("[tick] reativação automática do bot falhou", err);
+  }
+
   const ms = Date.now() - started;
 
   // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick
@@ -210,4 +246,83 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
   }
 
   return { processed, ms };
+}
+
+/**
+ * Reativa conversas cuja pausa automática (`bot_paused_until`) expirou.
+ * Protegida por lock distribuído, verifica `bot_control_v2` por workspace e
+ * nunca reativa contatos com opt-out LGPD.
+ */
+export async function resumeExpiredBotPauses(): Promise<number> {
+  const db = admin();
+  const lockKey = "job:resume_bot_pauses";
+  const { data: locked } = await db.rpc("acquire_lock", { lock_key: lockKey, ttl_seconds: 55 });
+  if (!locked) return 0;
+
+  try {
+    const nowIso = new Date().toISOString();
+    const { data: expired, error } = await db
+      .from("conversations")
+      .select("id, workspace_id, contact_id")
+      .eq("status", "human")
+      .not("bot_paused_until", "is", null)
+      .lte("bot_paused_until", nowIso)
+      .limit(100);
+
+    if (error) {
+      if (isMissingP3ColumnError(error)) return 0;
+      console.warn("[resumeExpiredBotPauses] consulta falhou:", error.message);
+      return 0;
+    }
+    const rows = (expired ?? []) as Array<{ id: string; workspace_id: string; contact_id: string }>;
+    if (!rows.length) return 0;
+
+    const wsFlagCache = new Map<string, { botControl: boolean; optout: boolean }>();
+    let resumed = 0;
+
+    for (const conv of rows) {
+      let flags = wsFlagCache.get(conv.workspace_id);
+      if (!flags) {
+        flags = {
+          botControl: await isWorkspaceFeatureEnabled(conv.workspace_id, "bot_control_v2"),
+          optout: await isWorkspaceFeatureEnabled(conv.workspace_id, "optout_lgpd"),
+        };
+        wsFlagCache.set(conv.workspace_id, flags);
+      }
+      if (!flags.botControl) continue;
+
+      if (flags.optout) {
+        const { data: contactRow, error: cErr } = await db
+          .from("contacts")
+          .select("opted_out_at")
+          .eq("id", conv.contact_id)
+          .maybeSingle();
+        if (!cErr && isContactOptedOut(contactRow as { opted_out_at?: string | null } | null)) {
+          await db.from("conversations").update({ bot_paused_until: null }).eq("id", conv.id);
+          continue;
+        }
+      }
+
+      const { error: uErr } = await db
+        .from("conversations")
+        .update({ status: "bot", bot_paused_until: null })
+        .eq("id", conv.id)
+        .eq("status", "human");
+      if (!uErr) {
+        resumed++;
+        await db.from("messages").insert({
+          workspace_id: conv.workspace_id,
+          conversation_id: conv.id,
+          direction: "out",
+          source: "system",
+          kind: "system",
+          text: "Pausa automática expirada: bot reativado.",
+        });
+      }
+    }
+
+    return resumed;
+  } finally {
+    await db.rpc("release_lock", { lock_key: lockKey });
+  }
 }
