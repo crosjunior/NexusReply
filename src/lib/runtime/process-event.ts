@@ -1102,6 +1102,21 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       area: waRouting.area,
     });
     if (effectiveText) {
+      // Ponte Site -> WhatsApp (P12): só age se houver código [REF:XXXXXX] válido, isolada em try/catch
+      if (/\[REF:[A-Z0-9]{6,12}\]/i.test(effectiveText)) {
+        try {
+          const { tryConsumeSiteWhatsappBridge } = await import("./site-agent-reply");
+          await tryConsumeSiteWhatsappBridge({
+            workspaceId: account.workspace_id,
+            waContactId: contact.id,
+            waConversationId: conversation.id,
+            inboundText: effectiveText,
+          });
+        } catch (bridgeErr) {
+          console.warn("[processWaEvent] erro isolado na ponte site->whatsapp:", bridgeErr);
+        }
+      }
+
       if (agent && matchesHandoffKeyword(agent, effectiveText)) {
         const handoffMsg =
           "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";

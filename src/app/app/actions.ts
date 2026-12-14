@@ -197,6 +197,7 @@ export async function sendAgentMessage(conversationId: string, text: string) {
   };
 
   const isWa = conv.channel === "whatsapp" || contact.channel === "whatsapp";
+  const isSite = conv.channel === "site" || contact.channel === "site";
   const db = admin();
 
   let wsSettings: Record<string, unknown> = {};
@@ -287,6 +288,29 @@ export async function sendAgentMessage(conversationId: string, text: string) {
       await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
     }
   };
+
+  if (isSite) {
+    try {
+      const nowIso = new Date().toISOString();
+      await db.from("messages").insert({
+        workspace_id: conv.workspace_id,
+        conversation_id: conv.id,
+        direction: "out",
+        source: "agent",
+        kind: "text",
+        text: body,
+      });
+      await db
+        .from("conversations")
+        .update({ last_message_at: nowIso, last_message_preview: body.slice(0, 140), unread_count: 0 })
+        .eq("id", conv.id)
+        .eq("workspace_id", conv.workspace_id);
+      await pauseConversation();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Falha ao gravar mensagem no chat do site" };
+    }
+  }
 
   if (isWa) {
     const waAccountId = conv.wa_account_id || contact.wa_account_id;
