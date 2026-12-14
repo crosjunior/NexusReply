@@ -8,15 +8,10 @@ import {
 } from "./feature-keys";
 
 describe("workspace feature-keys", () => {
-  it("nasce com todas as chaves desligadas por padrão e apenas P2, P3 e P6 disponíveis nesta etapa", () => {
+  it("nasce com todas as chaves desligadas por padrão e apenas P2, P3, P4 e P6 disponíveis nesta etapa", () => {
     expect(WORKSPACE_FEATURES.length).toBe(7);
     for (const f of WORKSPACE_FEATURES) {
-      expect(f.available).toBe(
-        f.key === "auto_deal_from_conversation" ||
-          f.key === "bot_control_v2" ||
-          f.key === "optout_lgpd" ||
-          f.key === "mfa_required_roles",
-      );
+      expect(f.available).toBe(f.key !== "instagram_ai_agent");
       expect(isFeatureEnabled(undefined, f.key)).toBe(false);
       expect(isFeatureEnabled(null, f.key)).toBe(false);
       expect(isFeatureEnabled({}, f.key)).toBe(false);
