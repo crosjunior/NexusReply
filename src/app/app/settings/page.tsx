@@ -23,7 +23,7 @@ export default async function SettingsPage({
   const { supabase, workspaceId } = await requireSession();
   const db = admin();
 
-  const [igRes, evoConnections, cloudWaRes, allWaRes, igContactsRes, calRes, queuesRes, agentsRes, wsRes] =
+  const [igRes, evoConnections, cloudWaRes, allWaRes, igContactsRes, calRes, queuesRes, agentsRes, wsRes, empRes] =
     await Promise.all([
       supabase
         .from("ig_accounts")
@@ -61,6 +61,13 @@ export default async function SettingsPage({
       db.from("queues").select("id, name").eq("workspace_id", workspaceId).order("name"),
       db.from("ai_agents").select("id, name, status").eq("workspace_id", workspaceId).order("name"),
       db.from("workspaces").select("settings").eq("id", workspaceId).maybeSingle(),
+      db
+        .from("empreendimentos")
+        .select("id, nome")
+        .eq("workspace_id", workspaceId)
+        .eq("ativo", true)
+        .order("ordem", { ascending: true })
+        .order("nome", { ascending: true }),
     ]);
 
   const accounts = igRes.data ?? [];
@@ -82,6 +89,7 @@ export default async function SettingsPage({
         areas: rule.areas,
         queueId: rule.queue_id ?? null,
         agentId: rule.agent_id ?? null,
+        empreendimentoId: rule.empreendimento_id ?? null,
       };
     }),
     ...accounts
@@ -96,6 +104,7 @@ export default async function SettingsPage({
           areas: rule.areas,
           queueId: rule.queue_id ?? null,
           agentId: rule.agent_id ?? null,
+          empreendimentoId: rule.empreendimento_id ?? null,
         };
       }),
   ];
@@ -132,6 +141,7 @@ export default async function SettingsPage({
         channels={routingChannels}
         queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
         agents={(agentsRes.data ?? []) as { id: string; name: string; status: string }[]}
+        empreendimentos={(empRes.error ? [] : (empRes.data ?? [])) as { id: string; nome: string }[]}
       />
 
       {/* 3. Instagram Direct */}

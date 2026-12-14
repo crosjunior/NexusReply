@@ -12,6 +12,7 @@ export async function saveChannelRoutingAction(input: {
   areas: ServiceArea[];
   queueId: string | null;
   agentId: string | null;
+  empreendimentoId?: string | null;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
@@ -21,6 +22,7 @@ export async function saveChannelRoutingAction(input: {
     const primaryArea = areas[0];
     const queueId = input.queueId || null;
     const agentId = input.agentId || null;
+    const empreendimentoId = input.empreendimentoId || null;
 
     // 1. Sempre persiste em workspaces.settings.channel_routing (compatibilidade progressiva)
     const { data: ws } = await db
@@ -37,7 +39,13 @@ export async function saveChannelRoutingAction(input: {
       ...currentSettings,
       channel_routing: {
         ...currentRouting,
-        [input.accountId]: { area: primaryArea, areas, queue_id: queueId, agent_id: agentId },
+        [input.accountId]: {
+          area: primaryArea,
+          areas,
+          queue_id: queueId,
+          agent_id: agentId,
+          empreendimento_id: empreendimentoId,
+        },
       },
     };
 
