@@ -151,11 +151,27 @@ export async function executeImport(input: ExecuteImportInput): Promise<
             await db.from("contacts").update(payload).eq("id", existingId).eq("workspace_id", ctx.workspaceId);
             updated++;
           } else {
-            const { data: ins, error } = await db
+            const insertRow = {
+              ...payload,
+              workspace_id: ctx.workspaceId,
+              channel: "manual",
+              origin: "import",
+              owner_user_id: ctx.userId,
+            };
+            let { data: ins, error } = await db
               .from("contacts")
-              .insert({ ...payload, workspace_id: ctx.workspaceId, channel: "manual", owner_user_id: ctx.userId })
+              .insert(insertRow)
               .select("id")
               .single();
+            if (error && /origin/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
+              const { origin: _omit, ...legacyRow } = insertRow;
+              void _omit;
+              ({ data: ins, error } = await db
+                .from("contacts")
+                .insert(legacyRow)
+                .select("id")
+                .single());
+            }
             if (error) throw error;
             if (ins) {
               createdIds.push(ins.id as string);
