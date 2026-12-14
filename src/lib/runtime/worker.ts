@@ -1,4 +1,5 @@
 import "server-only";
+import os from "node:os";
 import { admin } from "../supabase/admin";
 import { knowledgeArchiveCutoff } from "../knowledge/limits";
 import { encrypt, decrypt } from "../crypto";
@@ -131,8 +132,14 @@ async function purgeArchivedKnowledgeBases() {
   }
 }
 
+function resolveWorkerId(explicitId?: string): string {
+  const clean = explicitId?.trim() || process.env.WORKER_ID?.trim();
+  if (clean) return clean;
+  return `${os.hostname()}-${process.pid}`;
+}
+
 /** Uma "batida": processa jobs e reprocessa webhooks presos. Seguro para rodar em paralelo. */
-export async function tick(budgetMs = 45_000) {
+export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
   const started = Date.now();
   const db = admin();
   let processed = 0;
@@ -182,5 +189,25 @@ export async function tick(budgetMs = 45_000) {
     console.error("[tick] limpeza de bases arquivadas falhou", err);
   }
 
-  return { processed, ms: Date.now() - started };
+  const ms = Date.now() - started;
+
+  // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick
+  try {
+    const nowIso = new Date().toISOString();
+    await db.from("worker_heartbeats").upsert(
+      {
+        worker_id: resolveWorkerId(opts?.workerId),
+        last_tick_at: nowIso,
+        last_processed: processed,
+        last_ms: ms,
+        last_error: null,
+        updated_at: nowIso,
+      },
+      { onConflict: "worker_id" },
+    );
+  } catch (err) {
+    console.warn("[tick] falha ao registrar heartbeat do worker:", err);
+  }
+
+  return { processed, ms };
 }
