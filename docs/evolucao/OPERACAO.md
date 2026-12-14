@@ -258,3 +258,11 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABA
 
 Após remover os fatores, o usuário volta a autenticar em AAL1 e pode cadastrar um novo autenticador em `/app/company?aba=user_profile`.
 
+
+---
+
+## 9. OAuth de Agenda Real (Google Calendar e Microsoft Outlook — P8)
+
+1. **Google Cloud Console:** crie/selecione um projeto → **APIs & Services → Enable APIs** (ative **Google Calendar API**) → **OAuth consent screen** (External ou Internal) → **Credentials → Create OAuth client ID (Web application)** → adicione Authorized redirect URI: `https://<SEU_DOMINIO>/api/calendar/google/callback` → copie `GOOGLE_CALENDAR_CLIENT_ID` e `GOOGLE_CALENDAR_CLIENT_SECRET` no `.env` da VPS.
+2. **Microsoft Azure (Entra ID):** **App registrations → New registration** → Redirect URI (Web): `https://<SEU_DOMINIO>/api/calendar/microsoft/callback` → **Certificates & secrets** (gere Client Secret) → **API permissions → Microsoft Graph (Delegated)**: `offline_access`, `User.Read`, `Calendars.ReadWrite`, `OnlineMeetings.ReadWrite` → copie `MICROSOFT_CALENDAR_CLIENT_ID`, `MICROSOFT_CALENDAR_CLIENT_SECRET` e `MICROSOFT_CALENDAR_TENANT_ID` (`common` para multi-tenant).
+3. Após reiniciar o app com as variáveis, cada executivo conecta sua agenda em **Administração da Empresa → Meu Perfil → Conectar Agenda** e ativa a chave `calendar_integration` em **Recursos e IA**.

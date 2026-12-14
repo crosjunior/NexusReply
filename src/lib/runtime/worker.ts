@@ -381,6 +381,14 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
     console.error("[tick] radar de sem resposta falhou", err);
   }
 
+  // Lembretes de agendamento 24h/1h (P8) — isolado por lock e try/catch
+  try {
+    const { runAppointmentReminders } = await import("../calendar/reminders");
+    await runAppointmentReminders();
+  } catch (err) {
+    console.error("[tick] lembretes de agenda falharam", err);
+  }
+
   const ms = Date.now() - started;
 
   // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick

@@ -411,6 +411,7 @@ export async function handleInstagramAiReply(opts: {
       const appt = await createAppointment({
         workspaceId: account.workspace_id,
         contactId: contact.id,
+        attendeeEmail: customerIdentity.email ?? null,
         title,
         startTime: isoStart,
       });

@@ -21,6 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { MfaSetupCard } from "@/components/company/MfaSetupCard";
+import { UserCalendarConnectCard } from "@/components/company/UserCalendarConnectCard";
 import {
   createCompanyWorkspaceAction,
   createWorkspaceGroupAction,
@@ -283,6 +284,7 @@ export function UserProfileTab({
       </button>
 
       <MfaSetupCard autoHighlight={autoHighlightMfa} />
+      <UserCalendarConnectCard />
     </div>
   );
 }
