@@ -713,6 +713,37 @@ describe("process-event (caracterização com auto_deal_from_conversation DESLIG
     expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
+  it("P4 OFF: message_batching e audio_transcription desligadas respondem imediato sem enfileirar ai_reply e preservam '[áudio]'", async () => {
+    vi.mocked(findActiveAgentForChannel).mockResolvedValueOnce({
+      id: "agent-p4-char",
+      workspace_id: "ws-char-p4-off",
+      name: "Atendente",
+    } as never);
+    const calls = createSupabaseMock({
+      wsId: "ws-char-p4-off",
+      settings: { features: { message_batching: false, audio_transcription: false } },
+      existingContact: { id: "c-p4-char", workspace_id: "ws-char-p4-off", phone_number: "5511977771111", tags: [], fields: {} },
+      existingConversation: { id: "conv-p4-char", workspace_id: "ws-char-p4-off", contact_id: "c-p4-char", status: "bot" },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511977771111",
+      jid: "5511977771111@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p4-char-audio",
+      timestamp: Date.now(),
+      text: "[áudio]",
+    });
+
+    expect(status).toBe("done");
+    expect(calls.messagesUpsert[0]).toMatchObject({ text: "[áudio]", direction: "in", source: "user" });
+    expect(waSendText).toHaveBeenCalledTimes(1);
+    expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
   it("P3 ON: webhook Evolution com fromMe=true agenda process_event com delay de ~6s sem after()", async () => {
     workspaceSettingsCache.clear();
     vi.mocked(ensureEvolutionAccount).mockResolvedValueOnce({
