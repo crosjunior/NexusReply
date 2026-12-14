@@ -23,6 +23,7 @@ import {
   Wand2,
   ShieldCheck,
   Globe,
+  LayoutTemplate,
   Map,
   FolderKanban,
   type LucideIcon,
@@ -77,6 +78,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/app/cms", label: "CMS & Landing Pages", icon: Globe, resource: "cms" },
       { href: "/app/maps", label: "Mapa e Plantas", icon: Map, resource: "cms" },
+      { href: "/app/site-builder", label: "Landing Institucional", icon: LayoutTemplate, resource: "cms" },
       { href: "/app/agents", label: "Agentes IA", icon: Bot, resource: "agents" },
       { href: "/app/flows", label: "Fluxos (chatbot)", icon: Workflow, resource: "flows" },
       { href: "/app/knowledge", label: "Conhecimento", icon: BookOpen, resource: "knowledge" },
