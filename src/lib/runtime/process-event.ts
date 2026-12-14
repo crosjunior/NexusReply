@@ -18,6 +18,8 @@ import type { ContactRow, ConversationRow, FlowRow, IgAccountRow, RunContext, Wa
 import { enqueue } from "./jobs";
 import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
 import { runAutomations } from "../crm/automation-runner";
+import { ensureAutoDealForContact } from "../crm/auto-deal";
+import { isFeatureEnabled } from "../workspace/feature-keys";
 import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
 import { loadCustomerIdentityContext } from "../crm/customer-identity";
 import { classifyTicketQueue, parseOpenTicketTag } from "../crm/ticket-routing";
@@ -63,82 +65,116 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
   try {
     const token = decrypt(account.access_token_enc);
     const opensWindow = ev.kind !== "comment" && !(ev.kind === "message" && ev.isEcho);
-    const contact = await upsertContact(account, token, userId, {
+    const { contact, isNew: isNewContact } = await upsertContact(account, token, userId, {
       username: ev.kind === "comment" ? ev.fromUsername : undefined,
       opensWindow,
     });
     if (opensWindow) {
       contact.window_expires_at = new Date(Date.now() + 24 * 3600_000).toISOString();
     }
-    const conversation = await upsertConversation(account, contact);
+    const wsSettings = await loadWorkspaceSettings(account.workspace_id);
+    const igRouting = resolveChannelRouting(account as unknown as Record<string, unknown>, wsSettings, account.id);
+    const conversation = await upsertConversation(account, contact, wsSettings);
     const ctx = contextFor(account, contact, conversation);
 
-    if (ev.kind === "message" && ev.isEcho) {
-      // mensagem enviada pela equipe direto no app do Instagram
-      await insertInbound(ctx, { mid: ev.mid, text: ev.text, kind: "text", direction: "out", source: "agent" });
+    const outcome = await (async (): Promise<"done" | "ignored"> => {
+      if (ev.kind === "message" && ev.isEcho) {
+        // mensagem enviada pela equipe direto no app do Instagram
+        await insertInbound(ctx, { mid: ev.mid, text: ev.text, kind: "text", direction: "out", source: "agent" });
+        return "done";
+      }
+
+      if (ev.kind === "comment") return await handleComment(ctx, ev);
+
+      const isPostback = ev.kind === "postback";
+      const inserted = await insertInbound(ctx, {
+        mid: ev.mid,
+        text: isPostback ? ev.title : ev.text || attachmentLabel(ev),
+        kind: isPostback ? "postback" : ev.storyReply ? "story_reply" : isStoryMention(ev) ? "story_mention" : "text",
+        payload: isPostback ? { payload: ev.payload } : { attachments: ev.attachments, quick_reply: ev.quickReplyPayload, story: ev.storyReply },
+        direction: "in",
+        source: "user",
+      });
+      if (!inserted) return "ignored"; // duplicado
+
+      if (conversation.status !== "bot") return "done"; // humano assumiu: bot pausado
+
+      // ---- clique em botão / quick reply --------------------------------
+      const rawPayload = isPostback ? ev.payload : ev.quickReplyPayload;
+      console.log("[processEvent] Inbound text/payload:", { isPostback, rawPayload, text: ev.kind === "message" ? ev.text : undefined });
+      const pb = decodePayload(rawPayload);
+      if (pb) {
+        console.log("[processEvent] Decoded payload:", pb);
+        const flow = await loadFlow(pb.flowId);
+        if (flow && flow.workspace_id === account.workspace_id) {
+          const session = await latestSessionForFlow(contact.id, flow.id);
+          const event: EngineEvent = { type: "postback", nodeId: pb.nodeId, handleId: pb.handleId };
+          if (await runSession(ctx, flow, event, { session })) return "done";
+        }
+      }
+
+      const text = isPostback ? ev.title : ev.text;
+
+      // ---- sessão aguardando resposta -----------------------------------
+      const waiting = await latestWaitingSession(contact.id);
+      const triggers = await loadTriggers(account.workspace_id);
+
+      // palavra-chave de DM tem prioridade sobre um "aguardando clique"
+      const kw = text ? pickTrigger(triggers, "dm_keyword", text) : null;
+      const waitingNeedsText = waiting && ["waiting_input", "waiting_ai", "waiting_any"].includes(waiting.status);
+
+      if (waiting && (waitingNeedsText || !kw)) {
+        const flow = await loadFlow(waiting.flow_id);
+        if (flow && (await runSession(ctx, flow, { type: "text", text: text ?? "" }, { session: waiting }))) return "done";
+      }
+
+      // ---- gatilhos --------------------------------------------------------
+      if (!isPostback && isStoryMention(ev)) {
+        const t = pickTrigger(triggers, "story_mention", "");
+        if (t && (await startFlow(ctx, t, { type: "story_mention", text }))) return "done";
+      }
+      if (!isPostback && ev.storyReply) {
+        const t = pickTrigger(triggers, "story_reply", text ?? "");
+        if (t && (await startFlow(ctx, t, { type: "story_reply", text }))) return "done";
+      }
+      if (kw && (await startFlow(ctx, kw, { type: "dm", text }))) return "done";
+
+      const def = pickTrigger(triggers, "default_reply", "");
+      if (def && (await cooldownOk(contact.id, def))) {
+        await startFlow(ctx, def, { type: "dm", text });
+      }
       return "done";
-    }
+    })();
 
-    if (ev.kind === "comment") return await handleComment(ctx, ev);
-
-    const isPostback = ev.kind === "postback";
-    const inserted = await insertInbound(ctx, {
-      mid: ev.mid,
-      text: isPostback ? ev.title : ev.text || attachmentLabel(ev),
-      kind: isPostback ? "postback" : ev.storyReply ? "story_reply" : isStoryMention(ev) ? "story_mention" : "text",
-      payload: isPostback ? { payload: ev.payload } : { attachments: ev.attachments, quick_reply: ev.quickReplyPayload, story: ev.storyReply },
-      direction: "in",
-      source: "user",
-    });
-    if (!inserted) return "ignored"; // duplicado
-
-    if (conversation.status !== "bot") return "done"; // humano assumiu: bot pausado
-
-    // ---- clique em botão / quick reply --------------------------------
-    const rawPayload = isPostback ? ev.payload : ev.quickReplyPayload;
-    console.log("[processEvent] Inbound text/payload:", { isPostback, rawPayload, text: ev.kind === "message" ? ev.text : undefined });
-    const pb = decodePayload(rawPayload);
-    if (pb) {
-      console.log("[processEvent] Decoded payload:", pb);
-      const flow = await loadFlow(pb.flowId);
-      if (flow && flow.workspace_id === account.workspace_id) {
-        const session = await latestSessionForFlow(contact.id, flow.id);
-        const event: EngineEvent = { type: "postback", nodeId: pb.nodeId, handleId: pb.handleId };
-        if (await runSession(ctx, flow, event, { session })) return "done";
+    if (
+      outcome === "done" &&
+      isNewContact &&
+      ev.kind !== "comment" &&
+      !(ev.kind === "message" && ev.isEcho) &&
+      isFeatureEnabled(wsSettings, "auto_deal_from_conversation")
+    ) {
+      try {
+        await runAutomations(
+          account.workspace_id,
+          "contact_created",
+          contact as unknown as Record<string, unknown>,
+          { entityType: "contact", entityId: contact.id },
+        );
+        await ensureAutoDealForContact({
+          workspaceId: account.workspace_id,
+          contactId: contact.id,
+          conversationId: conversation.id,
+          channel: "instagram",
+          area: (conversation as { area?: string | null }).area ?? igRouting.area,
+          contactName: contact.name || contact.username,
+          settings: wsSettings,
+        });
+      } catch (err) {
+        console.error("[processEvent] Falha isolada em auto-deal/contact_created:", err);
       }
     }
 
-    const text = isPostback ? ev.title : ev.text;
-
-    // ---- sessão aguardando resposta -----------------------------------
-    const waiting = await latestWaitingSession(contact.id);
-    const triggers = await loadTriggers(account.workspace_id);
-
-    // palavra-chave de DM tem prioridade sobre um "aguardando clique"
-    const kw = text ? pickTrigger(triggers, "dm_keyword", text) : null;
-    const waitingNeedsText = waiting && ["waiting_input", "waiting_ai", "waiting_any"].includes(waiting.status);
-
-    if (waiting && (waitingNeedsText || !kw)) {
-      const flow = await loadFlow(waiting.flow_id);
-      if (flow && (await runSession(ctx, flow, { type: "text", text: text ?? "" }, { session: waiting }))) return "done";
-    }
-
-    // ---- gatilhos --------------------------------------------------------
-    if (!isPostback && isStoryMention(ev)) {
-      const t = pickTrigger(triggers, "story_mention", "");
-      if (t && (await startFlow(ctx, t, { type: "story_mention", text }))) return "done";
-    }
-    if (!isPostback && ev.storyReply) {
-      const t = pickTrigger(triggers, "story_reply", text ?? "");
-      if (t && (await startFlow(ctx, t, { type: "story_reply", text }))) return "done";
-    }
-    if (kw && (await startFlow(ctx, kw, { type: "dm", text }))) return "done";
-
-    const def = pickTrigger(triggers, "default_reply", "");
-    if (def && (await cooldownOk(contact.id, def))) {
-      await startFlow(ctx, def, { type: "dm", text });
-    }
-    return "done";
+    return outcome;
   } finally {
     await db.rpc("release_lock", { lock_key: lockKey });
   }
@@ -210,7 +246,7 @@ async function upsertContact(
   token: string,
   igsid: string,
   opts: { username?: string; opensWindow: boolean },
-): Promise<ContactRow> {
+): Promise<{ contact: ContactRow; isNew: boolean }> {
   const db = admin();
   const now = new Date();
   const { data: existing } = await db
@@ -231,31 +267,43 @@ async function upsertContact(
       await db.from("contacts").update(patch).eq("id", existing.id);
       Object.assign(existing, patch);
     }
-    return existing;
+    return { contact: existing, isNew: false };
   }
 
   const profile = await getUserProfile(token, igsid);
-  const { data, error } = await db
+  const upsertPayload: Record<string, unknown> = {
+    workspace_id: account.workspace_id,
+    ig_account_id: account.id,
+    igsid,
+    origin: "instagram",
+    username: profile?.username ?? opts.username ?? null,
+    name: profile?.name ?? null,
+    profile_pic: profile?.profile_pic ?? null,
+    ...windowPatch,
+  };
+  let { data, error } = await db
     .from("contacts")
-    .upsert(
-      {
-        workspace_id: account.workspace_id,
-        ig_account_id: account.id,
-        igsid,
-        username: profile?.username ?? opts.username ?? null,
-        name: profile?.name ?? null,
-        profile_pic: profile?.profile_pic ?? null,
-        ...windowPatch,
-      },
-      { onConflict: "ig_account_id,igsid" },
-    )
+    .upsert(upsertPayload, { onConflict: "ig_account_id,igsid" })
     .select("*")
     .single<ContactRow>();
+  if (error && /origin/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
+    const legacyPayload: Record<string, unknown> = { ...upsertPayload };
+    delete legacyPayload.origin;
+    ({ data, error } = await db
+      .from("contacts")
+      .upsert(legacyPayload, { onConflict: "ig_account_id,igsid" })
+      .select("*")
+      .single<ContactRow>());
+  }
   if (error) throw error;
-  return data;
+  return { contact: data!, isNew: true };
 }
 
-async function upsertConversation(account: IgAccountRow, contact: ContactRow): Promise<ConversationRow> {
+async function upsertConversation(
+  account: IgAccountRow,
+  contact: ContactRow,
+  preloadedSettings?: Record<string, unknown> | null,
+): Promise<ConversationRow> {
   const db = admin();
   const { data: existing, error: exErr } = await db
     .from("conversations")
@@ -272,7 +320,7 @@ async function upsertConversation(account: IgAccountRow, contact: ContactRow): P
     if (legacy) return legacy;
   }
 
-  const wsSettings = await loadWorkspaceSettings(account.workspace_id);
+  const wsSettings = preloadedSettings !== undefined ? preloadedSettings : await loadWorkspaceSettings(account.workspace_id);
   const routing = resolveChannelRouting(account as unknown as Record<string, unknown>, wsSettings, account.id);
   const basePayload = {
     workspace_id: account.workspace_id,
@@ -408,6 +456,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     }
 
     let contact: ContactRow;
+    let isNewContact = false;
     if (existingContact) {
       const patch: Record<string, unknown> = { ...windowPatch };
       if (!ev.fromMe && ev.name && !existingContact.name) patch.name = ev.name;
@@ -417,23 +466,35 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       }
       contact = { ...existingContact, ...patch };
     } else {
-      const { data, error } = await db
+      const insertPayload: Record<string, unknown> = {
+        workspace_id: account.workspace_id,
+        wa_account_id: account.id,
+        channel: "whatsapp",
+        origin: "whatsapp",
+        phone_number: ev.from,
+        wa_jid: ev.jid ?? null,
+        name: ev.name ?? null,
+        tags: [],
+        fields: {},
+        ...windowPatch,
+      };
+      let { data, error } = await db
         .from("contacts")
-        .insert({
-          workspace_id: account.workspace_id,
-          wa_account_id: account.id,
-          channel: "whatsapp",
-          phone_number: ev.from,
-          wa_jid: ev.jid ?? null,
-          name: ev.name ?? null,
-          tags: [],
-          fields: {},
-          ...windowPatch,
-        })
+        .insert(insertPayload)
         .select("*")
         .single<ContactRow>();
+      if (error && /origin/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
+        const legacyPayload: Record<string, unknown> = { ...insertPayload };
+        delete legacyPayload.origin;
+        ({ data, error } = await db
+          .from("contacts")
+          .insert(legacyPayload)
+          .select("*")
+          .single<ContactRow>());
+      }
       if (error) throw error;
-      contact = data;
+      contact = data!;
+      isNewContact = true;
     }
 
     const wsSettings = await loadWorkspaceSettings(account.workspace_id);
@@ -484,6 +545,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     const ctx = contextFor(account, contact, conversation, "whatsapp");
 
+    const outcome = await (async (): Promise<"done" | "ignored"> => {
     // Mensagem enviada pelo próprio aparelho / WhatsApp Web (eco do bot é ignorado pelo mid único)
     if (ev.fromMe) {
       await insertInbound(ctx, {
@@ -772,6 +834,36 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     }
 
     return "done";
+    })();
+
+    if (
+      outcome === "done" &&
+      isNewContact &&
+      !ev.fromMe &&
+      isFeatureEnabled(wsSettings, "auto_deal_from_conversation")
+    ) {
+      try {
+        await runAutomations(
+          account.workspace_id,
+          "contact_created",
+          contact as unknown as Record<string, unknown>,
+          { entityType: "contact", entityId: contact.id },
+        );
+        await ensureAutoDealForContact({
+          workspaceId: account.workspace_id,
+          contactId: contact.id,
+          conversationId: conversation.id,
+          channel: "whatsapp",
+          area: (conversation as { area?: string | null }).area ?? waRouting.area,
+          contactName: contact.name || contact.phone_number,
+          settings: wsSettings,
+        });
+      } catch (err) {
+        console.error("[processWaEvent] Falha isolada em auto-deal/contact_created:", err);
+      }
+    }
+
+    return outcome;
   } finally {
     await db.rpc("release_lock", { lock_key: lockKey });
   }

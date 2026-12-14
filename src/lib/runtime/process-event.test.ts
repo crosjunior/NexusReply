@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 const mockFrom = vi.fn();
 const mockRpc = vi.fn();
 const mockRunAutomations = vi.fn();
+const mockEnsureAutoDeal = vi.fn();
 const mockAfter = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -83,6 +84,10 @@ vi.mock("@/lib/runtime/wa-send", () => ({
 
 vi.mock("@/lib/crm/automation-runner", () => ({
   runAutomations: (...args: unknown[]) => mockRunAutomations(...args),
+}));
+
+vi.mock("@/lib/crm/auto-deal", () => ({
+  ensureAutoDealForContact: (...args: unknown[]) => mockEnsureAutoDeal(...args),
 }));
 
 vi.mock("@/lib/crm/customer-identity", () => ({
@@ -454,5 +459,142 @@ describe("process-event (caracterização com auto_deal_from_conversation DESLIG
     expect(await igRes.json()).toEqual({ ok: true });
     expect(mockAfter).toHaveBeenCalledTimes(2);
     expect(calls.dealsTouched).toBe(false);
+  });
+});
+
+describe("process-event com auto_deal_from_conversation LIGADA (P2)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockEnsureAutoDeal.mockResolvedValue({ created: true, dealId: "deal-1" });
+    mockRunAutomations.mockResolvedValue(undefined);
+  });
+
+  it("WhatsApp contato novo: grava origin='whatsapp' e dispara contact_created + ensureAutoDealForContact", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-p2-wa-on",
+      settings: { features: { auto_deal_from_conversation: true } },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511966665555",
+      jid: "5511966665555@s.whatsapp.net",
+      fromMe: false,
+      name: "Carlos Lead",
+      mid: "wa-mid-p2-1",
+      timestamp: Date.now(),
+      text: "Tenho interesse",
+    });
+
+    expect(status).toBe("done");
+    expect(calls.contactsInsert[0]).toMatchObject({ origin: "whatsapp", channel: "whatsapp" });
+    expect(mockRunAutomations).toHaveBeenCalledTimes(1);
+    expect(mockRunAutomations).toHaveBeenCalledWith(
+      "ws-p2-wa-on",
+      "contact_created",
+      expect.objectContaining({ id: "contact-new-1" }),
+      { entityType: "contact", entityId: "contact-new-1" },
+    );
+    expect(mockEnsureAutoDeal).toHaveBeenCalledTimes(1);
+    expect(mockEnsureAutoDeal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "ws-p2-wa-on",
+        contactId: "contact-new-1",
+        conversationId: "conv-new-1",
+        channel: "whatsapp",
+        area: "commercial",
+        contactName: "Carlos Lead",
+      }),
+    );
+  });
+
+  it("WhatsApp contato já existente: NÃO dispara contact_created nem ensureAutoDealForContact", async () => {
+    createSupabaseMock({
+      wsId: "ws-p2-wa-existing",
+      settings: { features: { auto_deal_from_conversation: true } },
+      existingContact: {
+        id: "contact-old-1",
+        workspace_id: "ws-p2-wa-existing",
+        phone_number: "5511966665555",
+        name: "Contato Antigo",
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-old-1",
+        workspace_id: "ws-p2-wa-existing",
+        contact_id: "contact-old-1",
+        status: "bot",
+      },
+    });
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511966665555",
+      jid: "5511966665555@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p2-2",
+      timestamp: Date.now(),
+      text: "Segunda mensagem",
+    });
+
+    expect(status).toBe("done");
+    expect(mockRunAutomations).not.toHaveBeenCalled();
+    expect(mockEnsureAutoDeal).not.toHaveBeenCalled();
+  });
+
+  it("Instagram contato novo (DM): grava origin='instagram' e dispara contact_created + ensureAutoDealForContact", async () => {
+    const calls = createSupabaseMock({
+      wsId: "ws-p2-ig-on",
+      settings: { features: { auto_deal_from_conversation: true } },
+    });
+
+    const status = await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "igsid-p2-1",
+      mid: "ig-mid-p2-1",
+      text: "Olá Instagram",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+
+    expect(status).toBe("done");
+    expect(calls.contactsUpsert[0]).toMatchObject({ origin: "instagram" });
+    expect(mockRunAutomations).toHaveBeenCalledTimes(1);
+    expect(mockEnsureAutoDeal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "ws-p2-ig-on",
+        contactId: "contact-ig-1",
+        conversationId: "conv-ig-1",
+        channel: "instagram",
+      }),
+    );
+  });
+
+  it("falha em ensureAutoDealForContact é isolada e não derruba processWaEvent", async () => {
+    createSupabaseMock({
+      wsId: "ws-p2-err",
+      settings: { features: { auto_deal_from_conversation: true } },
+    });
+    mockEnsureAutoDeal.mockRejectedValueOnce(new Error("boom"));
+
+    const status = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511955554444",
+      jid: "5511955554444@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p2-err",
+      timestamp: Date.now(),
+      text: "Oi",
+    });
+
+    expect(status).toBe("done");
   });
 });
