@@ -9,7 +9,8 @@ export type WorkspaceFeatureKey =
   | "qualification_v2"
   | "round_robin"
   | "no_reply_radar"
-  | "proposals";
+  | "proposals"
+  | "calendar_integration";
 
 export interface WorkspaceFeatureMeta {
   key: WorkspaceFeatureKey;
@@ -132,6 +133,14 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Propostas comerciais em PDF",
     description: "Gera propostas comerciais numeradas e versionadas em PDF a partir do catálogo e permite envio direto pelo WhatsApp.",
     package: "P11",
+    available: true,
+    adminOnly: false,
+  },
+  {
+    key: "calendar_integration",
+    label: "Agenda real Google e Microsoft com sala e lembretes",
+    description: "Conecta Google Calendar e Microsoft Outlook por executivo para horários livres reais, links Meet/Teams e lembretes 24h/1h no WhatsApp.",
+    package: "P8",
     available: true,
     adminOnly: false,
   },
