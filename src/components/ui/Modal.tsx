@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 export function Modal({
@@ -20,6 +21,9 @@ export function Modal({
   footer?: React.ReactNode;
   size?: "sm" | "md" | "lg" | "xl" | "2xl";
 }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -27,7 +31,7 @@ export function Modal({
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
   const widths = {
     sm: "max-w-lg",
     md: "max-w-3xl",
@@ -35,8 +39,8 @@ export function Modal({
     xl: "max-w-5xl",
     "2xl": "max-w-6xl",
   };
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/55 p-0 backdrop-blur-xs sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-zinc-950/55 p-4 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0" onClick={onClose} />
       <div className={`relative flex max-h-[94vh] w-full ${widths[size]} flex-col overflow-hidden rounded-t-2xl border border-zinc-200/80 bg-white shadow-2xl ring-1 ring-black/5 sm:rounded-2xl`}>
         <div className="flex items-center justify-between gap-3 border-b border-zinc-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-6 py-3.5">
@@ -51,7 +55,8 @@ export function Modal({
         <div className="flex-1 overflow-y-auto px-6 py-4">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-zinc-100 bg-zinc-50/80 px-6 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

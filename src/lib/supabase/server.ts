@@ -1,11 +1,13 @@
 import { cache } from "react";
 import { createHash } from "crypto";
 import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { User } from "@supabase/supabase-js";
 import { env } from "../env";
 import { userTokenCache, workspaceMemberCache, type CachedWorkspaceMember } from "../cache/server-ttl";
 import { listAccessibleCompaniesForUser } from "../company/multi-company";
+import { normalizeCompanySlug } from "../company/slug";
+import { resolveTenantBySlug } from "../company/tenant";
 import {
   ACTIVE_COMPANY_COOKIE,
   type AccessibleCompany,
@@ -74,9 +76,9 @@ export const getSessionContext = cache(async () => {
   if (!user) return null;
 
   const isSuperAdmin = user.email?.toLowerCase() === "carlos@conexaoagil.com.br";
-  const cookieStore = await cookies();
+  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
+  const requestedSlug = normalizeCompanySlug(headerStore.get("x-tenant-slug"));
   const requestedWorkspaceId = cookieStore.get(ACTIVE_COMPANY_COOKIE)?.value?.trim() || "";
-  const memberCacheKey = `${user.id}:${requestedWorkspaceId || "default"}`;
 
   let accessibleCompanies: AccessibleCompany[] = [];
   try {
@@ -85,12 +87,30 @@ export const getSessionContext = cache(async () => {
     accessibleCompanies = [];
   }
 
+  let slugWorkspaceId = "";
+  if (requestedSlug) {
+    const directSlugMatch = accessibleCompanies.find(
+      (c) => normalizeCompanySlug(c.slug || c.tradeName || c.name) === requestedSlug,
+    );
+    if (directSlugMatch) {
+      slugWorkspaceId = directSlugMatch.workspaceId;
+    } else {
+      const tenant = await resolveTenantBySlug(requestedSlug);
+      if (tenant?.workspaceId && accessibleCompanies.some((c) => c.workspaceId === tenant.workspaceId)) {
+        slugWorkspaceId = tenant.workspaceId;
+      }
+    }
+  }
+
+  const effectiveRequestedId = slugWorkspaceId || requestedWorkspaceId;
+  const memberCacheKey = `${user.id}:${effectiveRequestedId || "default"}`;
+
   let member: CachedWorkspaceMember | null = workspaceMemberCache.get(memberCacheKey) ?? null;
 
   if (!member) {
     let resolvedWorkspaceId =
-      requestedWorkspaceId && accessibleCompanies.some((c) => c.workspaceId === requestedWorkspaceId)
-        ? requestedWorkspaceId
+      effectiveRequestedId && accessibleCompanies.some((c) => c.workspaceId === effectiveRequestedId)
+        ? effectiveRequestedId
         : accessibleCompanies[0]?.workspaceId || "";
 
     if (resolvedWorkspaceId) {
@@ -240,12 +260,18 @@ export const getSessionContext = cache(async () => {
   const activeEntry = accessibleCompanies.find((c) => c.workspaceId === member!.workspace_id);
   const companyAccessLevel: CompanyAccessLevel = activeEntry?.accessLevel ?? "admin";
   const isReadOnlyGroupViewer = companyAccessLevel === "group_readonly";
+  const activeSlug =
+    activeEntry?.slug ||
+    (ws.slug as string | null) ||
+    normalizeCompanySlug((ws.trade_name as string | null) || wsName) ||
+    null;
 
   return {
     supabase,
     user,
     workspaceId: member.workspace_id,
     workspaceName: wsName,
+    activeSlug,
     role: member.role,
     accessProfile: (member.access_profile as string | null) ?? null,
     memberEmail: (member.email as string | null) ?? null,

@@ -5,23 +5,30 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChevronDown, PanelLeftClose, PanelLeft } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
+import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
 
 export function Sidebar({
   allowed,
   workspaceName,
+  platformAppName = "NexusReply",
+  platformLogoUrl,
+  activeSlug,
   isSuperAdmin,
   profileLabel,
   brandColor,
-  logoUrl,
 }: {
   allowed: string[];
   workspaceName: string;
+  platformAppName?: string;
+  platformLogoUrl?: string | null;
+  activeSlug?: string | null;
   isSuperAdmin: boolean;
   profileLabel: string;
   brandColor?: string | null;
   logoUrl?: string | null;
 }) {
-  const path = usePathname();
+  const rawPath = usePathname();
+  const path = stripTenantPrefix(rawPath, activeSlug);
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? "";
   const [collapsed, setCollapsed] = useState(false);
@@ -63,18 +70,22 @@ export function Sidebar({
       <div className="flex h-14 items-center gap-2 border-b border-zinc-100 px-3">
         {!collapsed && (
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            {logoUrl && (
+            {platformLogoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={logoUrl} alt="" className="h-7 w-7 shrink-0 rounded-lg border border-zinc-200 object-cover" />
+              <img src={platformLogoUrl} alt={platformAppName} className="h-7 w-7 shrink-0 rounded-lg border border-zinc-200 object-contain" />
+            ) : (
+              <div
+                style={brandColor ? { backgroundColor: brandColor } : undefined}
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-black text-white ${brandColor ? "" : "bg-brand-600"}`}
+              >
+                {platformAppName.slice(0, 1).toUpperCase()}
+              </div>
             )}
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-base font-semibold">
-                <span style={brandColor ? { color: brandColor } : undefined} className={brandColor ? "" : "text-brand-600"}>
-                  Nexus
-                </span>
-                <span className="-ml-2">Reply</span>
+              <div className="flex items-center gap-1.5 text-base font-semibold truncate">
+                <span className="truncate text-zinc-900">{platformAppName}</span>
                 {isSuperAdmin && (
-                  <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">ADMIN</span>
+                  <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">ADMIN</span>
                 )}
               </div>
               <div className="truncate text-[11px] text-zinc-500">
@@ -123,7 +134,7 @@ export function Sidebar({
                     return (
                       <li key={i.href}>
                         <Link
-                          href={i.href}
+                          href={toTenantHref(i.href, activeSlug)}
                           title={collapsed ? i.label : undefined}
                           aria-current={active ? "page" : undefined}
                           className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${

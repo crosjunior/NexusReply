@@ -17,10 +17,14 @@ import {
   type WorkspaceGroupType,
 } from "@/lib/company/rules";
 import { listAccessibleCompaniesForUser } from "@/lib/company/multi-company";
+import { ACTIVE_SLUG_COOKIE } from "@/lib/company/slug";
+import { generateUniqueCompanySlug } from "@/lib/company/tenant";
 
 const GROUP_INVITE_TTL_DAYS = 7;
 
-export async function switchActiveCompanyAction(targetWorkspaceId: string): Promise<ActionResult> {
+export async function switchActiveCompanyAction(
+  targetWorkspaceId: string,
+): Promise<ActionResult<{ slug: string | null }>> {
   try {
     const session = await requireSession();
     const cleanId = targetWorkspaceId.trim();
@@ -31,8 +35,8 @@ export async function switchActiveCompanyAction(targetWorkspaceId: string): Prom
       session.user.email,
       session.workspace.isSuperAdmin,
     );
-    const allowed = companies.some((c) => c.workspaceId === cleanId);
-    if (!allowed) {
+    const targetCompany = companies.find((c) => c.workspaceId === cleanId);
+    if (!targetCompany) {
       return { ok: false, error: "Você não possui permissão para acessar esta empresa." };
     }
 
@@ -43,11 +47,21 @@ export async function switchActiveCompanyAction(targetWorkspaceId: string): Prom
       path: "/",
       maxAge: 60 * 60 * 24 * 30,
     });
+    if (targetCompany.slug) {
+      cookieStore.set(ACTIVE_SLUG_COOKIE, targetCompany.slug, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    } else {
+      cookieStore.delete(ACTIVE_SLUG_COOKIE);
+    }
 
     invalidateUserCompanyCache(session.user.id);
     revalidatePath("/app", "layout");
     revalidatePath("/app/company");
-    return { ok: true };
+    return { ok: true, data: { slug: targetCompany.slug ?? null } };
   } catch (err) {
     return fail(err);
   }
@@ -62,6 +76,7 @@ export async function saveUserProfileAction(input: {
   avatar_url?: string;
   bio?: string;
   phone?: string;
+  manager_user_id?: string | null;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
@@ -72,7 +87,7 @@ export async function saveUserProfileAction(input: {
     }
 
     const db = admin();
-    const { error } = await db.from("user_profiles").upsert({
+    const basePayload = {
       user_id: ctx.userId,
       full_name: fullName,
       email,
@@ -83,8 +98,17 @@ export async function saveUserProfileAction(input: {
       bio: input.bio?.trim() || null,
       phone: input.phone?.trim() || null,
       updated_at: new Date().toISOString(),
+    };
+
+    const withManager = await db.from("user_profiles").upsert({
+      ...basePayload,
+      manager_user_id: input.manager_user_id?.trim() || null,
     });
-    if (error) throw error;
+    if (withManager.error) {
+      // Fallback caso a migration 0029 ainda não tenha sido aplicada
+      const fallback = await db.from("user_profiles").upsert(basePayload);
+      if (fallback.error) throw fallback.error;
+    }
 
     // Atualiza também display_name e job_title nos vínculos ativos de workspace_members
     await db
@@ -148,10 +172,13 @@ export async function createCompanyWorkspaceAction(input: {
       }
     }
 
+    const autoSlug = await generateUniqueCompanySlug(cleanName);
+
     const { data: created, error: createErr } = await db
       .from("workspaces")
       .insert({
         name: input.name.trim() || cleanName,
+        slug: autoSlug,
         legal_name: input.legal_name?.trim() || null,
         trade_name: input.trade_name?.trim() || cleanName,
         cnpj: cleanCnpj,
@@ -212,6 +239,12 @@ export async function createCompanyWorkspaceAction(input: {
 
     const cookieStore = await cookies();
     cookieStore.set(ACTIVE_COMPANY_COOKIE, newWsId, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 30,
+    });
+    cookieStore.set(ACTIVE_SLUG_COOKIE, autoSlug, {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
@@ -784,6 +817,72 @@ export async function respondGroupLinkAction(input: {
     invalidateUserCompanyCache(ctx.userId);
     invalidateWorkspaceCache(link.workspace_id as string);
     revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function updateWorkspaceCompanySummaryAction(input: {
+  workspaceId: string;
+  trade_name: string;
+  legal_name?: string;
+  cnpj?: string;
+  segment?: string;
+  website?: string;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    const targetId = input.workspaceId.trim();
+    if (!targetId) return { ok: false, error: "Empresa inválida." };
+
+    const companies = await listAccessibleCompaniesForUser(ctx.userId, ctx.userEmail, ctx.isSuperAdmin);
+    const target = companies.find((c) => c.workspaceId === targetId);
+    const canEdit =
+      ctx.isSuperAdmin ||
+      target?.accessLevel === "admin" ||
+      target?.accessLevel === "group_admin";
+    if (!canEdit) {
+      return { ok: false, error: "Você precisa ser administrador desta empresa para editar seus dados." };
+    }
+
+    const tradeName = input.trade_name.trim();
+    if (!tradeName) return { ok: false, error: "Informe o nome fantasia da empresa." };
+
+    const cleanCnpj = input.cnpj?.trim() ? normalizeCnpjDigits(input.cnpj) : null;
+    if (input.cnpj?.trim() && !cleanCnpj) {
+      return { ok: false, error: "CNPJ inválido. Informe os 14 dígitos." };
+    }
+
+    const db = admin();
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        name: tradeName,
+        trade_name: tradeName,
+        legal_name: input.legal_name?.trim() || null,
+        cnpj: cleanCnpj,
+        segment: input.segment?.trim() || null,
+        website: input.website?.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", targetId);
+    if (error) throw error;
+
+    await logAudit(targetId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_company",
+      entityId: targetId,
+      summary: `Dados da empresa "${tradeName}" atualizados via gestão do Workspace`,
+    });
+
+    invalidateUserCompanyCache(ctx.userId);
+    invalidateWorkspaceCache(targetId);
+    revalidatePath("/app/company");
+    revalidatePath("/app/workspaces");
     revalidatePath("/app", "layout");
     return { ok: true };
   } catch (err) {

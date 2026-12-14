@@ -6,8 +6,10 @@ import { ShieldCheck, Users, Workflow, MessageSquare, Sparkles, Clock, AlertTria
 import { AdminUsersManager, type AdminUserRow } from "@/components/admin/AdminUsersManager";
 import { AdminAiProviders } from "@/components/admin/AdminAiProviders";
 import { AdminGlobalTokensCard } from "@/components/admin/AdminGlobalTokensCard";
+import { PlatformBrandCard } from "@/components/admin/PlatformBrandCard";
 import type { ActiveModelFilterOption } from "@/components/admin/AiTokenUsageModal";
 import { getGlobalAiUsageSummary } from "@/lib/ai/usage";
+import { getPlatformBrandConfig } from "@/lib/platform/brand";
 import { listAiProviderConfigs } from "./ai-actions";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +25,7 @@ export default async function AdminPage() {
   const db = admin();
 
   // Carrega workspaces, provedores de IA, resumo leve de tokens e estatísticas globais
-  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes, aiConfig, tokenSummary] = await Promise.all([
+  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes, aiConfig, tokenSummary, platformBrand] = await Promise.all([
     db.from("workspaces").select("*").order("created_at", { ascending: false }),
     db.auth.admin.listUsers({ perPage: 1000 }),
     db.from("flows").select("workspace_id, id"),
@@ -32,6 +34,7 @@ export default async function AdminPage() {
     db.from("messages").select("workspace_id, id"),
     listAiProviderConfigs(),
     getGlobalAiUsageSummary(),
+    getPlatformBrandConfig(),
   ]);
 
   const workspaces = wsRes.data ?? [];
@@ -138,6 +141,12 @@ export default async function AdminPage() {
           <ClipboardList className="h-4 w-4 text-brand-600" /> Respostas Kickoff Villamar
         </Link>
       </div>
+
+      {/* Identidade Global da Aplicação */}
+      <PlatformBrandCard
+        initialAppName={platformBrand.appName}
+        initialLogoUrl={platformBrand.logoUrl}
+      />
 
       {/* Cards de Métricas Globais */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">

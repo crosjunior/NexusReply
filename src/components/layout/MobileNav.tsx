@@ -5,10 +5,20 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Home, Inbox, Users, Ticket, Menu, X } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
+import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
 
 /** Navegação inferior mobile (PRD §16.4): Início, Inbox, CRM, Chamados e Mais. */
-export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSuperAdmin: boolean }) {
-  const path = usePathname();
+export function MobileNav({
+  allowed,
+  isSuperAdmin,
+  activeSlug,
+}: {
+  allowed: string[];
+  isSuperAdmin: boolean;
+  activeSlug?: string | null;
+}) {
+  const rawPath = usePathname();
+  const path = stripTenantPrefix(rawPath, activeSlug);
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? "";
   const [open, setOpen] = useState(false);
@@ -36,7 +46,7 @@ export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSupe
         {quick.map((i) => (
           <Link
             key={i.href}
-            href={i.href}
+            href={toTenantHref(i.href, activeSlug)}
             className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] ${
               isActive(path, i.href, i.exact, search) ? "font-medium text-brand-600" : "text-zinc-500"
             }`}
@@ -76,7 +86,7 @@ export function MobileNav({ allowed, isSuperAdmin }: { allowed: string[]; isSupe
                     {items.map((i) => (
                       <Link
                         key={i.href}
-                        href={i.href}
+                        href={toTenantHref(i.href, activeSlug)}
                         className={`flex min-h-[44px] items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
                           isActive(path, i.href, i.exact, search) ? "border-brand-200 bg-brand-50 text-brand-700" : "border-zinc-200 text-zinc-700"
                         }`}

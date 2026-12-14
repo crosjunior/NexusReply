@@ -29,13 +29,21 @@ export default async function CompanyAdminPage({
   const db = admin();
   const isCompanyAdmin = !ctx.isReadOnlyGroupViewer && (ctx.profile === "administrador" || ctx.isSuperAdmin);
 
-  const [wsRes, teamsRes, queuesRes, membersRes, slasRes, cfRes, privRes, auditRes, userProfile, groupsData] =
-    await Promise.all([
-      db
+  const wsSelectWithSlug = await db
+    .from("workspaces")
+    .select("id, name, slug, legal_name, trade_name, cnpj, segment, company_size, service_nature, website, phone, contact_email, dpo_name, dpo_email, privacy_policy_url, terms_url, timezone, brand, settings")
+    .eq("id", ctx.workspaceId)
+    .single();
+  const wsRes = !wsSelectWithSlug.error
+    ? wsSelectWithSlug
+    : await db
         .from("workspaces")
         .select("id, name, legal_name, trade_name, cnpj, segment, company_size, service_nature, website, phone, contact_email, dpo_name, dpo_email, privacy_policy_url, terms_url, timezone, brand, settings")
         .eq("id", ctx.workspaceId)
-        .single(),
+        .single();
+
+  const [teamsRes, queuesRes, membersRes, slasRes, cfRes, privRes, auditRes, userProfile, groupsData] =
+    await Promise.all([
       db.from("teams").select("id, name, kind, description, capacity").eq("workspace_id", ctx.workspaceId).order("name"),
       db.from("queues").select("id, name, description, channels, is_default").eq("workspace_id", ctx.workspaceId).order("name"),
       db

@@ -1,9 +1,33 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { shouldChallengeMfa } from "@/lib/crm/mfa";
+import {
+  ACTIVE_SLUG_COOKIE,
+  extractTenantSlugFromPath,
+  isValidCompanySlug,
+} from "@/lib/company/slug";
+import { resolveTenantBySlug } from "@/lib/company/tenant";
 
-/** Renova a sessão do Supabase apenas quando próxima de expirar, protege /app e aplica desafio AAL2 quando houver MFA ativo. */
+function isBypassedPrefix(path: string): boolean {
+  return (
+    path.startsWith("/api/") ||
+    path.startsWith("/auth/") ||
+    path.startsWith("/lp/") ||
+    path.startsWith("/portal/") ||
+    path.startsWith("/kickoff") ||
+    path.startsWith("/r/") ||
+    path === "/admin" ||
+    path.startsWith("/admin/")
+  );
+}
+
+/** Renova a sessão do Supabase, protege /app e rotas /<slug>, e direciona / para login ou app. */
 export async function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (isBypassedPrefix(path)) {
+    return NextResponse.next({ request });
+  }
+
   let response = NextResponse.next({ request });
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -46,29 +70,98 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  const path = request.nextUrl.pathname;
-  if (!hasUser && path.startsWith("/app")) {
+  const search = request.nextUrl.search;
+  const cookieSlug = request.cookies.get(ACTIVE_SLUG_COOKIE)?.value?.trim() || "";
+  const validCookieSlug = isValidCompanySlug(cookieSlug) ? cookieSlug : "";
+
+  // 1. Raiz "/": sempre redireciona para login (ou direto para a aplicação se já logado)
+  if (path === "/") {
     const url = request.nextUrl.clone();
+    if (hasUser && !needsMfaChallenge) {
+      url.pathname = validCookieSlug ? `/${validCookieSlug}` : "/app";
+      return NextResponse.redirect(url);
+    }
     url.pathname = "/login";
-    url.searchParams.set("next", path);
+    if (hasUser && needsMfaChallenge) url.searchParams.set("mfa", "1");
     return NextResponse.redirect(url);
   }
-  if (hasUser && needsMfaChallenge && path.startsWith("/app")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("mfa", "1");
-    url.searchParams.set("next", path);
-    return NextResponse.redirect(url);
+
+  // 2. Tela de login padrão "/login"
+  if (path === "/login") {
+    if (hasUser && !needsMfaChallenge) {
+      const url = request.nextUrl.clone();
+      url.pathname = validCookieSlug ? `/${validCookieSlug}` : "/app";
+      return NextResponse.redirect(url);
+    }
+    return response;
   }
-  if (hasUser && !needsMfaChallenge && path === "/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/app";
-    return NextResponse.redirect(url);
+
+  // 3. Rotas internas "/app" e "/app/..."
+  if (path === "/app" || path.startsWith("/app/")) {
+    if (!hasUser) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("next", `${path}${search}`);
+      return NextResponse.redirect(url);
+    }
+    if (needsMfaChallenge) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("mfa", "1");
+      url.searchParams.set("next", `${path}${search}`);
+      return NextResponse.redirect(url);
+    }
+    return response;
   }
+
+  // 4. Rotas personalizadas por slug de empresa/grupo: "/<slug>" e "/<slug>/..."
+  const slug = extractTenantSlugFromPath(path);
+  if (slug) {
+    const tenant = await resolveTenantBySlug(slug);
+    if (!tenant) {
+      return response;
+    }
+
+    const prefix = `/${slug}`;
+    const rest = path.slice(prefix.length); // "" ou "/inbox", "/company", etc.
+
+    if (!hasUser) {
+      if (rest && rest !== "/") {
+        const url = request.nextUrl.clone();
+        url.pathname = prefix;
+        url.searchParams.set("next", `${path}${search}`);
+        return NextResponse.redirect(url);
+      }
+      return response;
+    }
+
+    if (needsMfaChallenge) {
+      const url = request.nextUrl.clone();
+      url.pathname = prefix;
+      url.searchParams.set("mfa", "1");
+      url.searchParams.set("next", `${path}${search}`);
+      return NextResponse.redirect(url);
+    }
+
+    // Usuário autenticado acessando /<slug> ou /<slug>/<subrota> -> reescreve para /app ou /app/<subrota>
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = rest && rest !== "/" ? `/app${rest}` : "/app";
+
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-tenant-slug", slug);
+
+    const rewritten = NextResponse.rewrite(rewriteUrl, {
+      request: { headers: requestHeaders },
+    });
+    for (const c of response.cookies.getAll()) {
+      rewritten.cookies.set(c);
+    }
+    return rewritten;
+  }
+
   return response;
 }
 
 export const config = {
-  // Webhooks e cron ficam de fora (não precisam de sessão e devem ser rápidos)
-  matcher: ["/app/:path*", "/login"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map)$).*)"],
 };

@@ -12,6 +12,9 @@ export interface AccessibleCompany {
   workspaceId: string;
   name: string;
   tradeName: string | null;
+  legalName?: string | null;
+  slogan?: string | null;
+  slug?: string | null;
   cnpj: string | null;
   accessLevel: CompanyAccessLevel;
   accessProfile: string;
@@ -33,6 +36,7 @@ export interface UserProfileRecord {
   avatar_url: string | null;
   bio: string | null;
   phone: string | null;
+  manager_user_id?: string | null;
 }
 
 export interface WorkspaceGroupOverview {

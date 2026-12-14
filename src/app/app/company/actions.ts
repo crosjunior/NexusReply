@@ -1,16 +1,21 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { admin } from "@/lib/supabase/admin";
 import { assertAdminForDelete, assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import { wouldRemoveLastAdmin, type AccessProfile } from "@/lib/crm/rbac";
 import { normalizeCnpj } from "@/lib/crm/import";
-import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
+import { invalidateUserCompanyCache, invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 import { OPERATIONAL_QUEUE_PRESETS } from "@/lib/crm/areas";
+import { ACTIVE_SLUG_COOKIE, isReservedSlug, isValidCompanySlug, normalizeCompanySlug } from "@/lib/company/slug";
+import { invalidateTenantSlugCache } from "@/lib/company/tenant";
 
 export async function updateCompanyProfile(input: {
   name: string;
+  slug?: string;
+  slogan?: string;
   legal_name?: string;
   trade_name?: string;
   cnpj?: string;
@@ -30,24 +35,118 @@ export async function updateCompanyProfile(input: {
     const ctx = await getCrmContext();
     assertCan(ctx, "company_profile", "U");
     const db = admin();
+
+    let cleanSlug: string | undefined;
+    if (input.slug !== undefined) {
+      cleanSlug = normalizeCompanySlug(input.slug);
+      if (isReservedSlug(cleanSlug)) {
+        return { ok: false, error: `O endereço "/${cleanSlug}" é reservado pelo sistema. Escolha outro.` };
+      }
+      if (!isValidCompanySlug(cleanSlug)) {
+        return {
+          ok: false,
+          error: "O endereço personalizado (slug) deve ter entre 2 e 25 caracteres (apenas letras minúsculas e números).",
+        };
+      }
+
+      const [dupWs, dupGrp] = await Promise.all([
+        db.from("workspaces").select("id").ilike("slug", cleanSlug).neq("id", ctx.workspaceId).limit(1).maybeSingle(),
+        db.from("workspace_groups").select("id").ilike("slug", cleanSlug).limit(1).maybeSingle(),
+      ]);
+      if (dupWs.data || dupGrp.data) {
+        return { ok: false, error: `O endereço "/${cleanSlug}" já está em uso por outra empresa ou grupo.` };
+      }
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      name: input.name.trim() || "Minha Empresa",
+      legal_name: input.legal_name?.trim() || null,
+      trade_name: input.trade_name?.trim() || null,
+      cnpj: normalizeCnpj(input.cnpj) ?? (input.cnpj?.trim() || null),
+      segment: input.segment?.trim() || null,
+      company_size: input.company_size?.trim() || null,
+      service_nature: input.service_nature?.trim() || null,
+      website: input.website?.trim() || null,
+      phone: input.phone?.trim() || null,
+      contact_email: input.contact_email?.trim() || null,
+      dpo_name: input.dpo_name?.trim() || null,
+      dpo_email: input.dpo_email?.trim() || null,
+      privacy_policy_url: input.privacy_policy_url?.trim() || null,
+      terms_url: input.terms_url?.trim() || null,
+      timezone: input.timezone?.trim() || "America/Sao_Paulo",
+      updated_at: new Date().toISOString(),
+    };
+    if (cleanSlug) {
+      updatePayload.slug = cleanSlug;
+    }
+
+    if (input.slogan !== undefined) {
+      const { data: wsBrandRow } = await db
+        .from("workspaces")
+        .select("brand")
+        .eq("id", ctx.workspaceId)
+        .maybeSingle();
+      const currentBrand = ((wsBrandRow?.brand as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+      updatePayload.brand = {
+        ...currentBrand,
+        slogan: input.slogan.trim() || null,
+      };
+    }
+
+    const { error } = await db
+      .from("workspaces")
+      .update(updatePayload)
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+
+    if (cleanSlug) {
+      const cookieStore = await cookies();
+      cookieStore.set(ACTIVE_SLUG_COOKIE, cleanSlug, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+      invalidateTenantSlugCache();
+      invalidateUserCompanyCache(ctx.userId);
+    }
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_profile",
+      entityId: ctx.workspaceId,
+      summary: `Dados institucionais atualizados (${input.trade_name || input.name}${cleanSlug ? ` · /${cleanSlug}` : ""})`,
+    });
+    invalidateWorkspaceCache(ctx.workspaceId);
+    invalidateTenantSlugCache();
+    revalidatePath("/app/company");
+    revalidatePath("/app/wizard");
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function saveCompanyLgpdAction(input: {
+  dpo_name?: string;
+  dpo_email?: string;
+  privacy_policy_url?: string;
+  terms_url?: string;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "company_profile", "U");
+    const db = admin();
     const { error } = await db
       .from("workspaces")
       .update({
-        name: input.name.trim() || "Minha Empresa",
-        legal_name: input.legal_name?.trim() || null,
-        trade_name: input.trade_name?.trim() || null,
-        cnpj: normalizeCnpj(input.cnpj) ?? (input.cnpj?.trim() || null),
-        segment: input.segment?.trim() || null,
-        company_size: input.company_size?.trim() || null,
-        service_nature: input.service_nature?.trim() || null,
-        website: input.website?.trim() || null,
-        phone: input.phone?.trim() || null,
-        contact_email: input.contact_email?.trim() || null,
         dpo_name: input.dpo_name?.trim() || null,
         dpo_email: input.dpo_email?.trim() || null,
         privacy_policy_url: input.privacy_policy_url?.trim() || null,
         terms_url: input.terms_url?.trim() || null,
-        timezone: input.timezone?.trim() || "America/Sao_Paulo",
         updated_at: new Date().toISOString(),
       })
       .eq("id", ctx.workspaceId);
@@ -56,13 +155,12 @@ export async function updateCompanyProfile(input: {
       actorUserId: ctx.userId,
       actorEmail: ctx.userEmail,
       action: "update",
-      entity: "workspace_profile",
+      entity: "workspace_lgpd",
       entityId: ctx.workspaceId,
-      summary: `Dados institucionais atualizados (${input.trade_name || input.name})`,
+      summary: "Dados de DPO e governança LGPD atualizados",
     });
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
-    revalidatePath("/app/wizard");
     return { ok: true };
   } catch (err) {
     return fail(err);
@@ -97,6 +195,7 @@ export async function updateCompanyBrand(brand: {
       summary: "Identidade visual e portal white-label atualizados",
     });
     invalidateWorkspaceCache(ctx.workspaceId);
+    invalidateTenantSlugCache();
     revalidatePath("/app/company");
     revalidatePath("/app", "layout");
     return { ok: true };
@@ -134,6 +233,7 @@ export async function updateBusinessHours(bh: {
       summary: `Expediente atualizado (${bh.start}–${bh.end}, ${bh.holidays.length} feriado(s))`,
     });
     invalidateWorkspaceCache(ctx.workspaceId);
+    invalidateTenantSlugCache();
     revalidatePath("/app/company");
     revalidatePath("/app", "layout");
     return { ok: true };
@@ -498,6 +598,7 @@ export async function updateMemberAccess(input: {
       severity: "warning",
     });
     invalidateWorkspaceCache(ctx.workspaceId);
+    invalidateTenantSlugCache();
     revalidatePath("/app/company");
     revalidatePath("/app", "layout");
     return { ok: true };

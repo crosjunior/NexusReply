@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FolderKanban,
   Globe,
+  HelpCircle,
   Mail,
   MailPlus,
   MapPin,
@@ -43,6 +44,7 @@ import type {
   WorkspaceGroupType,
 } from "@/lib/company/rules";
 import { Field } from "@/components/ui/Modal";
+import { CenteredModalPortal } from "@/components/layout/UserMenuModals";
 
 interface GroupFormState {
   name: string;
@@ -203,6 +205,7 @@ export function WorkspaceHubClient({
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  const [helpOpen, setHelpOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [selectedGroupId, setSelectedGroupId] = useState<string>(groups[0]?.id || "");
@@ -349,8 +352,55 @@ export function WorkspaceHubClient({
           <Link href="/app/company" className="btn-secondary text-xs">
             Configurações da Empresa Ativa
           </Link>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-brand-600" />
+            Ajuda
+          </button>
         </div>
       </div>
+
+      <CenteredModalPortal open={helpOpen} onClose={() => setHelpOpen(false)} maxWidthClass="max-w-lg">
+        <div className="p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-3">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+                <HelpCircle className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">Workspace & Grupo — Guia Rápido</h3>
+                <p className="text-[11px] text-zinc-500">Visão consolidada multiempresa</p>
+              </div>
+            </div>
+            <button type="button" onClick={() => setHelpOpen(false)} className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100" aria-label="Fechar ajuda">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-3 text-xs text-zinc-700">
+            <div>
+              <p className="font-semibold text-zinc-900 mb-1">O que esta página faz:</p>
+              <p className="leading-relaxed text-zinc-600">
+                Consolida todas as empresas vinculadas ao seu Workspace (Grupo), exibe indicadores agregados (contatos, chamados, agentes e bases), permite alternar entre empresas, ativar/desativar empresas e criar novos Workspaces ou empresas.
+              </p>
+            </div>
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
+              <p className="font-semibold text-zinc-900 mb-1.5">Informações necessárias:</p>
+              <ul className="list-disc pl-4 space-y-1 text-zinc-600">
+                <li>Para criar um Workspace: Nome do Grupo e perfil (Holding ou Integrador).</li>
+                <li>Para vincular empresa existente: CNPJ da empresa e e-mail do administrador dela.</li>
+              </ul>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button type="button" onClick={() => setHelpOpen(false)} className="btn-primary text-xs">
+              Entendi
+            </button>
+          </div>
+        </div>
+      </CenteredModalPortal>
 
       {/* Formulário: Criar Novo Workspace */}
       {showCreateGroup && isCompanyAdmin && (

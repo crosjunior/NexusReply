@@ -20,9 +20,11 @@ import {
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { fmtMoney } from "@/lib/crm/format";
+import { toTenantHref } from "@/lib/company/slug";
 
 export default async function Dashboard() {
-  const { supabase, workspaceId } = await requireSession();
+  const { supabase, workspaceId, activeSlug } = await requireSession();
+  const tHref = (href: string) => toTenantHref(href, activeSlug);
   const db = admin();
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
 
@@ -104,9 +106,9 @@ export default async function Dashboard() {
   const slaBreached = openTickets.filter((t) => !!t.sla_breached).length;
 
   const steps = [
-    { done: (flows.count ?? 0) > 0, label: "Criar o primeiro fluxo", href: "/app/flows" },
-    { done: (published.count ?? 0) > 0, label: "Publicar um fluxo", href: "/app/flows" },
-    { done: (contacts.count ?? 0) > 0, label: "Receber o primeiro contato", href: "/app/contacts" },
+    { done: (flows.count ?? 0) > 0, label: "Criar o primeiro fluxo", href: tHref("/app/flows") },
+    { done: (published.count ?? 0) > 0, label: "Publicar um fluxo", href: tHref("/app/flows") },
+    { done: (contacts.count ?? 0) > 0, label: "Receber o primeiro contato", href: tHref("/app/contacts") },
   ];
 
   return (
@@ -121,7 +123,7 @@ export default async function Dashboard() {
         </div>
 
         <Link
-          href="/app/flows/new"
+          href={tHref("/app/flows/new")}
           className="btn-primary self-start sm:self-auto flex items-center gap-1.5 shadow-sm"
         >
           <Sparkles className="h-4 w-4" />
@@ -223,7 +225,7 @@ export default async function Dashboard() {
               </div>
             </div>
             <Link
-              href="/app/flows"
+              href={tHref("/app/flows")}
               className="text-xs font-semibold text-brand-600 hover:text-brand-700"
             >
               Ver fluxos →
@@ -243,7 +245,7 @@ export default async function Dashboard() {
               </div>
             </div>
             <Link
-              href="/app/inbox"
+              href={tHref("/app/inbox")}
               className="text-xs font-semibold text-brand-600 hover:text-brand-700"
             >
               Abrir inbox →
@@ -259,16 +261,16 @@ export default async function Dashboard() {
             CRM, Funis e Suporte Omnichannel
           </h2>
           <div className="flex flex-wrap gap-2">
-            <Link href="/app/wizard" className="btn-secondary text-xs">
+            <Link href={tHref("/app/wizard")} className="btn-secondary text-xs">
               <Wand2 className="h-3.5 w-3.5 text-brand-600" /> Wizard de Implantação (12 etapas)
             </Link>
-            <Link href="/app/reports" className="btn-secondary text-xs">
+            <Link href={tHref("/app/reports")} className="btn-secondary text-xs">
               Ver Relatórios →
             </Link>
           </div>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/app/deals" className="card p-4 transition hover:border-brand-300">
+          <Link href={tHref("/app/deals")} className="card p-4 transition hover:border-brand-300">
             <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
               <span>Pipeline Comercial</span>
               <Kanban className="h-4 w-4 text-brand-600" />
@@ -277,7 +279,7 @@ export default async function Dashboard() {
             <div className="mt-1 text-xs text-zinc-500">{openDeals.length} negócio(s) aberto(s)</div>
           </Link>
 
-          <Link href="/app/tickets" className="card p-4 transition hover:border-brand-300">
+          <Link href={tHref("/app/tickets")} className="card p-4 transition hover:border-brand-300">
             <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
               <span>Chamados & SLA</span>
               <Ticket className="h-4 w-4 text-sky-600" />
@@ -288,7 +290,7 @@ export default async function Dashboard() {
             </div>
           </Link>
 
-          <Link href="/app/crm/activities" className="card p-4 transition hover:border-brand-300">
+          <Link href={tHref("/app/crm/activities")} className="card p-4 transition hover:border-brand-300">
             <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
               <span>Atividades Pendentes</span>
               <CalendarCheck className="h-4 w-4 text-emerald-600" />
@@ -297,7 +299,7 @@ export default async function Dashboard() {
             <div className="mt-1 text-xs text-zinc-500">Tarefas, follow-ups e reuniões</div>
           </Link>
 
-          <Link href="/app/crm/companies" className="card p-4 transition hover:border-brand-300">
+          <Link href={tHref("/app/crm/companies")} className="card p-4 transition hover:border-brand-300">
             <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
               <span>Clientes B2B</span>
               <Users className="h-4 w-4 text-purple-600" />

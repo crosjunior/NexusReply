@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { invalidatePlatformBrandCache } from "@/lib/platform/brand";
 
 function ensureSuperAdmin(email?: string | null) {
   if (email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
@@ -93,5 +94,30 @@ export async function getWorkspaceAuditDetailsAction(workspaceId: string) {
     contacts: contactsRes.data ?? [],
     recentMessages: messagesRes.data ?? [],
   };
+}
+
+export async function savePlatformBrandAction(input: { appName: string; logoUrl?: string }) {
+  const { user } = await requireSession();
+  ensureSuperAdmin(user.email);
+
+  const appName = input.appName.trim() || "NexusReply";
+  const logoUrl = input.logoUrl?.trim() || null;
+
+  const { error } = await admin()
+    .from("platform_settings")
+    .upsert({
+      key: "branding",
+      value: { app_name: appName, logo_url: logoUrl },
+      updated_at: new Date().toISOString(),
+    });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  invalidatePlatformBrandCache();
+  revalidatePath("/app", "layout");
+  revalidatePath("/app/admin");
+  return { ok: true };
 }
 

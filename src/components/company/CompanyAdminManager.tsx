@@ -9,6 +9,8 @@ import {
   Crop,
   ExternalLink,
   Globe,
+  HelpCircle,
+  KeyRound,
   Lock,
   Palette,
   Pencil,
@@ -19,14 +21,13 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  UserCircle,
   Users,
   FolderKanban,
+  X,
 } from "lucide-react";
 import {
   CompanyGroupsTab,
   CompanySwitcherBanner,
-  UserProfileTab,
   type CompanyGroupsData,
 } from "@/components/company/GroupsAndProfileTabs";
 import type {
@@ -41,6 +42,7 @@ import {
   deleteTeam,
   extractBrandFromWebsiteAction,
   saveCustomField,
+  saveCompanyLgpdAction,
   saveQueue,
   saveSlaPolicy,
   saveTeam,
@@ -56,6 +58,7 @@ import { WorkspaceFeaturesTab } from "@/components/company/WorkspaceFeaturesTab"
 import { MfaAdminCard } from "@/components/company/MfaAdminCard";
 import { AuditLogsPanel } from "@/components/company/AuditLogsPanel";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
+import { MAX_COMPANY_SLUG_LENGTH, normalizeCompanySlug } from "@/lib/company/slug";
 import {
   ACTIONS,
   PROFILES,
@@ -68,10 +71,12 @@ import {
 import { fmtDateTime } from "@/lib/crm/format";
 import { Badge, EmptyState, StatCard } from "@/components/ui/page";
 import { Feedback, Field } from "@/components/ui/Modal";
+import { CenteredModalPortal } from "@/components/layout/UserMenuModals";
 
 export interface CompanyWorkspace {
   id: string;
   name: string;
+  slug?: string | null;
   legal_name: string | null;
   trade_name: string | null;
   cnpj: string | null;
@@ -95,6 +100,7 @@ export interface CompanyWorkspace {
     portal_title?: string;
     portal_greeting?: string;
     support_email?: string;
+    slogan?: string;
   } | null;
   settings: ({
     business_hours?: {
@@ -176,36 +182,139 @@ export interface AuditRow {
 type AdminTab =
   | "overview"
   | "groups"
-  | "user_profile"
   | "profile"
   | "brand"
   | "teams"
   | "rbac"
   | "sla"
   | "fields"
+  | "security"
   | "governance"
   | "features";
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   "overview",
   "groups",
-  "user_profile",
   "profile",
   "brand",
   "teams",
   "rbac",
   "sla",
   "fields",
+  "security",
   "governance",
   "features",
 ];
 
 function resolveInitialTab(raw?: string): AdminTab {
+  if (raw === "workspace") return "groups";
   if (raw && (VALID_ADMIN_TABS as readonly string[]).includes(raw)) {
     return raw as AdminTab;
   }
   return "overview";
 }
+
+const ADMIN_TAB_HELP: Record<
+  AdminTab,
+  { title: string; whatItDoes: string; requiredInfo: string[] }
+> = {
+  overview: {
+    title: "Visão Geral da Empresa",
+    whatItDoes:
+      "Mostra o resumo de governança, status das configurações obrigatórias, link do Portal Público de Chamados e atalhos para o Wizard de implantação e Funis Comerciais.",
+    requiredInfo: [
+      "Confira o checklist de governança (CNPJ, DPO, Equipes/Filas e SLA) para garantir que a operação esteja pronta.",
+    ],
+  },
+  profile: {
+    title: "Informações da Empresa",
+    whatItDoes:
+      "Armazena o cadastro institucional completo da empresa, o endereço personalizado de acesso (/slug), subtítulo/slogan exibido no cabeçalho e fuso horário.",
+    requiredInfo: [
+      "Nome da conta no Nexus e endereço personalizado (slug até 25 caracteres minúsculos, sem espaços ou símbolos).",
+      "Recomendado: Razão Social, Nome Fantasia, Subtítulo/Slogan, CNPJ, Site, Telefone e E-mail institucional.",
+    ],
+  },
+  brand: {
+    title: "Marca & Portal White-Label",
+    whatItDoes:
+      "Personaliza as cores primária e secundária, logotipo e textos do portal do cliente e da tela de login personalizada (/slug).",
+    requiredInfo: [
+      "Cor primária e secundária (hexadecimal ou escolha de paleta).",
+      "Logotipo (upload com recorte ou URL pública) e título do portal.",
+    ],
+  },
+  teams: {
+    title: "Equipes & Filas",
+    whatItDoes:
+      "Define as equipes internas de atendimento/comercial e as filas de roteamento por canal (WhatsApp, Instagram, Portal).",
+    requiredInfo: [
+      "Nome da equipe, área/tipo e capacidade simultânea por atendente.",
+      "Nome da fila e canais vinculados (ou use o botão de presets iniciais).",
+    ],
+  },
+  rbac: {
+    title: "Pessoas & RBAC",
+    whatItDoes:
+      "Controla os usuários da empresa, seus perfis de acesso (Administrador, Diretor, Gerente, Atendente, Visualizador), equipe vinculada e status.",
+    requiredInfo: [
+      "Selecione o perfil de acesso adequado e a equipe de cada colaborador.",
+      "Mantenha pelo menos 1 Administrador ativo na empresa.",
+    ],
+  },
+  sla: {
+    title: "Expediente & SLA",
+    whatItDoes:
+      "Configura os dias úteis, horário de funcionamento, feriados e metas de tempo de primeira resposta e resolução por prioridade.",
+    requiredInfo: [
+      "Dias da semana, horário de início/fim e lista de feriados (AAAA-MM-DD).",
+      "Políticas de SLA com minutos para primeira resposta e resolução.",
+    ],
+  },
+  fields: {
+    title: "Campos Customizados",
+    whatItDoes:
+      "Permite criar campos extras no CRM (Contatos, Clientes B2B, Negócios ou Chamados) adaptados à operação da empresa.",
+    requiredInfo: [
+      "Objeto de destino, chave técnica (sem espaços), rótulo visível e tipo do campo.",
+      "Para listas/seleção, informe as opções separadas por vírgula.",
+    ],
+  },
+  security: {
+    title: "Segurança & Acesso",
+    whatItDoes:
+      "Define a política de autenticação (MFA obrigatório e reset de fatores) especificamente para a empresa atualmente selecionada e administrada por você.",
+    requiredInfo: [
+      "Para exigir MFA de todos os colaboradores, ative primeiro o seu próprio autenticador no menu do usuário (canto superior direito → Segurança).",
+    ],
+  },
+  governance: {
+    title: "LGPD & Auditoria",
+    whatItDoes:
+      "Centraliza o Encarregado de Dados (DPO), links legais (Privacidade e Termos), solicitações de titulares de dados e trilha de auditoria da empresa.",
+    requiredInfo: [
+      "Informe nome e e-mail do DPO e as URLs de Política de Privacidade e Termos de Uso.",
+      "Para registrar pedidos LGPD: nome, e-mail do solicitante e tipo de pedido.",
+    ],
+  },
+  features: {
+    title: "Recursos e IA",
+    whatItDoes:
+      "Habilita ou desabilita funcionalidades avançadas de IA, automação, roteamento e políticas de recursos para esta empresa.",
+    requiredInfo: [
+      "Ative apenas os recursos contratados/desejados e salve as preferências.",
+    ],
+  },
+  groups: {
+    title: "Workspace & Empresas",
+    whatItDoes:
+      "Centraliza a gestão dos Workspaces (Grupos), exibe e permite editar todas as empresas vinculadas, além de cadastrar novas empresas ou novos workspaces.",
+    requiredInfo: [
+      "Para editar: clique em Editar no Workspace ou em qualquer empresa listada.",
+      "Para cadastrar: use os botões 'Nova Empresa' ou 'Novo Workspace' no topo da aba.",
+    ],
+  },
+};
 
 const WEEK_DAYS = [
   { n: 1, label: "Seg" },
@@ -261,17 +370,22 @@ export function CompanyAdminManager({
   canViewAudit?: boolean;
 }) {
   const [tab, setTab] = useState<AdminTab>(() => resolveInitialTab(initialTab));
+  const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => {
-    if (initialTab && (VALID_ADMIN_TABS as readonly string[]).includes(initialTab)) {
+    if (initialTab === "workspace") {
+      setTab("groups");
+    } else if (initialTab && (VALID_ADMIN_TABS as readonly string[]).includes(initialTab)) {
       setTab(initialTab as AdminTab);
     }
   }, [initialTab]);
   const [pending, start] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Cadastro institucional
+  // Cadastro institucional (aba Informações)
   const [prof, setProf] = useState({
     name: workspace.name || "",
+    slug: workspace.slug || normalizeCompanySlug(workspace.trade_name || workspace.name),
+    slogan: workspace.brand?.slogan || "",
     legal_name: workspace.legal_name || "",
     trade_name: workspace.trade_name || "",
     cnpj: workspace.cnpj || "",
@@ -281,11 +395,15 @@ export function CompanyAdminManager({
     website: workspace.website || "",
     phone: workspace.phone || "",
     contact_email: workspace.contact_email || "",
+    timezone: workspace.timezone || "America/Sao_Paulo",
+  });
+
+  // Dados LGPD & DPO (aba LGPD & Auditoria)
+  const [lgpdLegal, setLgpdLegal] = useState({
     dpo_name: workspace.dpo_name || "",
     dpo_email: workspace.dpo_email || "",
     privacy_policy_url: workspace.privacy_policy_url || "",
     terms_url: workspace.terms_url || "",
-    timezone: workspace.timezone || "America/Sao_Paulo",
   });
 
   // Marca / White-label
@@ -393,16 +511,16 @@ export function CompanyAdminManager({
       <div className="flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-white p-1">
         {[
           { id: "overview" as const, label: "Visão Geral", icon: Building },
-          { id: "groups" as const, label: "Empresas & Grupos", icon: FolderKanban },
-          { id: "user_profile" as const, label: "Meu Perfil", icon: UserCircle },
-          { id: "profile" as const, label: "Dados & LGPD DPO", icon: Globe },
+          { id: "profile" as const, label: "Informações", icon: Globe },
           { id: "brand" as const, label: "Marca & Portal", icon: Palette },
           { id: "teams" as const, label: "Equipes & Filas", icon: Users },
           { id: "rbac" as const, label: "Pessoas & RBAC", icon: Lock },
           { id: "sla" as const, label: "Expediente & SLA", icon: Clock },
           { id: "fields" as const, label: "Campos Customizados", icon: Sliders },
+          { id: "security" as const, label: "Segurança & Acesso", icon: KeyRound },
           { id: "governance" as const, label: "LGPD & Auditoria", icon: ShieldCheck },
           { id: "features" as const, label: "Recursos e IA", icon: Sparkles },
+          { id: "groups" as const, label: "Workspace", icon: FolderKanban },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -420,6 +538,65 @@ export function CompanyAdminManager({
         })}
       </div>
 
+      {/* Barra contextual da seção selecionada com botão de Ajuda */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="text-xs text-zinc-500">
+          Seção selecionada: <strong className="text-zinc-800">{ADMIN_TAB_HELP[tab].title}</strong>
+        </div>
+        <button
+          type="button"
+          onClick={() => setHelpOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 shadow-2xs hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+          title="Ajuda sobre esta seção"
+        >
+          <HelpCircle className="h-3.5 w-3.5 text-brand-600" />
+          Ajuda desta seção
+        </button>
+      </div>
+
+      <CenteredModalPortal open={helpOpen} onClose={() => setHelpOpen(false)} maxWidthClass="max-w-lg">
+        <div className="p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-3">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+                <HelpCircle className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">{ADMIN_TAB_HELP[tab].title}</h3>
+                <p className="text-[11px] text-zinc-500">Guia rápido da administração</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(false)}
+              className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+              aria-label="Fechar ajuda"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-3 text-xs text-zinc-700">
+            <div>
+              <p className="font-semibold text-zinc-900 mb-1">O que esta página faz:</p>
+              <p className="leading-relaxed text-zinc-600">{ADMIN_TAB_HELP[tab].whatItDoes}</p>
+            </div>
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
+              <p className="font-semibold text-zinc-900 mb-1.5">Informações necessárias / recomendadas:</p>
+              <ul className="list-disc pl-4 space-y-1 text-zinc-600">
+                {ADMIN_TAB_HELP[tab].requiredInfo.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <div className="flex justify-end pt-1">
+            <button type="button" onClick={() => setHelpOpen(false)} className="btn-primary text-xs">
+              Entendi
+            </button>
+          </div>
+        </div>
+      </CenteredModalPortal>
+
       {tab === "groups" && (
         <CompanyGroupsTab
           activeWorkspaceId={workspace.id}
@@ -427,14 +604,6 @@ export function CompanyAdminManager({
           isCompanyAdmin={isCompanyAdmin}
           groupsData={groupsData}
           onFeedback={setFeedback}
-        />
-      )}
-
-      {tab === "user_profile" && (
-        <UserProfileTab
-          profile={userProfile}
-          onFeedback={setFeedback}
-          autoHighlightMfa={autoHighlightMfa}
         />
       )}
 
@@ -490,10 +659,42 @@ export function CompanyAdminManager({
 
       {tab === "profile" && (
         <div className="card space-y-4 p-5">
-          <h2 className="text-base font-bold text-zinc-900">Cadastro Institucional e Encarregado (DPO / LGPD)</h2>
+          <h2 className="text-base font-bold text-zinc-900">Informações Institucionais da Empresa</h2>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Nome da conta no Nexus" required>
               <input className="input text-sm" value={prof.name} onChange={(e) => setProf({ ...prof, name: e.target.value })} disabled={!canManageCompany} />
+            </Field>
+            <Field label="Endereço personalizado (slug)" required>
+              <div className="space-y-1">
+                <div className="flex items-center overflow-hidden rounded-lg border border-zinc-300/90 bg-white focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-100">
+                  <span className="shrink-0 border-r border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-500">
+                    /
+                  </span>
+                  <input
+                    className="w-full px-2.5 py-1.5 text-sm font-mono outline-none disabled:bg-zinc-50"
+                    value={prof.slug}
+                    maxLength={MAX_COMPANY_SLUG_LENGTH}
+                    onChange={(e) => setProf({ ...prof, slug: normalizeCompanySlug(e.target.value) })}
+                    disabled={!canManageCompany}
+                    placeholder="minhaempresa"
+                  />
+                  {prof.slug && (
+                    <a
+                      href={`/${prof.slug}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0 px-2.5 text-xs font-medium text-brand-600 hover:text-brand-700"
+                      title="Abrir endereço personalizado"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  Apenas letras minúsculas e números, até {MAX_COMPANY_SLUG_LENGTH} caracteres. Ex.:{" "}
+                  <span className="font-mono text-zinc-700">/{prof.slug || "villamar"}</span>
+                </p>
+              </div>
             </Field>
             <Field label="Razão Social">
               <input className="input text-sm" value={prof.legal_name} onChange={(e) => setProf({ ...prof, legal_name: e.target.value })} disabled={!canManageCompany} />
@@ -528,25 +729,16 @@ export function CompanyAdminManager({
             <Field label="E-mail de contato">
               <input className="input text-sm" value={prof.contact_email} onChange={(e) => setProf({ ...prof, contact_email: e.target.value })} disabled={!canManageCompany} />
             </Field>
-            <Field label="Nome do DPO (Encarregado LGPD)">
-              <input className="input text-sm" value={prof.dpo_name} onChange={(e) => setProf({ ...prof, dpo_name: e.target.value })} disabled={!canManageCompany} />
-            </Field>
-            <Field label="E-mail do DPO">
-              <input className="input text-sm" value={prof.dpo_email} onChange={(e) => setProf({ ...prof, dpo_email: e.target.value })} disabled={!canManageCompany} />
-            </Field>
-            <Field label="URL Política de Privacidade">
-              <input className="input text-sm" value={prof.privacy_policy_url} onChange={(e) => setProf({ ...prof, privacy_policy_url: e.target.value })} disabled={!canManageCompany} />
-            </Field>
-            <Field label="URL Termos de Uso">
-              <input className="input text-sm" value={prof.terms_url} onChange={(e) => setProf({ ...prof, terms_url: e.target.value })} disabled={!canManageCompany} />
+            <Field label="Subtítulo / Slogan (exibido no cabeçalho)">
+              <input className="input text-sm" value={prof.slogan} onChange={(e) => setProf({ ...prof, slogan: e.target.value })} disabled={!canManageCompany} placeholder="Ex.: O maior shopping de Praia Grande" />
             </Field>
             <Field label="Fuso horário">
               <input className="input text-sm" value={prof.timezone} onChange={(e) => setProf({ ...prof, timezone: e.target.value })} disabled={!canManageCompany} />
             </Field>
           </div>
           {canManageCompany && (
-            <button onClick={() => run(() => updateCompanyProfile(prof), "Cadastro institucional atualizado.")} disabled={pending} className="btn-primary text-xs">
-              <Save className="h-4 w-4" /> Salvar cadastro institucional
+            <button onClick={() => run(() => updateCompanyProfile(prof), "Informações da empresa atualizadas.")} disabled={pending} className="btn-primary text-xs">
+              <Save className="h-4 w-4" /> Salvar informações
             </button>
           )}
         </div>
@@ -1193,8 +1385,12 @@ export function CompanyAdminManager({
         </div>
       )}
 
-      {tab === "governance" && (
+      {tab === "security" && (
         <div className="space-y-6">
+          <div className="rounded-xl border border-brand-200/80 bg-brand-50/40 px-4 py-3 text-xs text-zinc-700">
+            As configurações abaixo aplicam-se exclusivamente à forma de autenticação e acesso da empresa logada:{" "}
+            <strong className="text-zinc-900">{workspace.trade_name || workspace.name}</strong>.
+          </div>
           <MfaAdminCard
             initialEnabled={isFeatureEnabled(workspace.settings, "mfa_required_roles")}
             isCompanyAdmin={isCompanyAdmin}
@@ -1202,6 +1398,33 @@ export function CompanyAdminManager({
             members={members}
             onFeedback={setFeedback}
           />
+        </div>
+      )}
+
+      {tab === "governance" && (
+        <div className="space-y-6">
+          <div className="card space-y-4 p-5">
+            <h2 className="text-sm font-bold text-zinc-900">Encarregado de Dados (DPO) & Documentos LGPD</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Nome do DPO (Encarregado LGPD)">
+                <input className="input text-sm" value={lgpdLegal.dpo_name} onChange={(e) => setLgpdLegal({ ...lgpdLegal, dpo_name: e.target.value })} disabled={!canManageCompany} />
+              </Field>
+              <Field label="E-mail do DPO">
+                <input className="input text-sm" value={lgpdLegal.dpo_email} onChange={(e) => setLgpdLegal({ ...lgpdLegal, dpo_email: e.target.value })} disabled={!canManageCompany} />
+              </Field>
+              <Field label="URL Política de Privacidade">
+                <input className="input text-sm" value={lgpdLegal.privacy_policy_url} onChange={(e) => setLgpdLegal({ ...lgpdLegal, privacy_policy_url: e.target.value })} disabled={!canManageCompany} />
+              </Field>
+              <Field label="URL Termos de Uso">
+                <input className="input text-sm" value={lgpdLegal.terms_url} onChange={(e) => setLgpdLegal({ ...lgpdLegal, terms_url: e.target.value })} disabled={!canManageCompany} />
+              </Field>
+            </div>
+            {canManageCompany && (
+              <button onClick={() => run(() => saveCompanyLgpdAction(lgpdLegal), "Dados de DPO e LGPD atualizados.")} disabled={pending} className="btn-primary text-xs">
+                <Save className="h-4 w-4" /> Salvar dados LGPD
+              </button>
+            )}
+          </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
             <div className="card space-y-4 p-5">

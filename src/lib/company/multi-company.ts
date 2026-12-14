@@ -18,11 +18,13 @@ import {
   type WorkspaceGroupOverview,
   type WorkspaceGroupType,
 } from "./rules";
+import { normalizeCompanySlug } from "./slug";
 
 type WorkspaceRowSummary = {
   id?: string;
   name?: string;
   trade_name?: string | null;
+  slug?: string | null;
   legal_name?: string | null;
   cnpj?: string | null;
   segment?: string | null;
@@ -74,7 +76,7 @@ export async function listAccessibleCompaniesForUser(
   {
     const res = await db
       .from("workspace_members")
-      .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, cnpj, is_active)")
+      .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, slug, cnpj, is_active)")
       .eq("user_id", userId)
       .order("created_at");
     if (!res.error) {
@@ -95,6 +97,7 @@ export async function listAccessibleCompaniesForUser(
       workspaceId: string;
       name: string;
       tradeName: string | null;
+      slug: string | null;
       cnpj: string | null;
       isActive: boolean;
       directRole?: string | null;
@@ -112,6 +115,7 @@ export async function listAccessibleCompaniesForUser(
       workspaceId: ws.id,
       name: ws.name || "Empresa",
       tradeName: ws.trade_name ?? null,
+      slug: ws.slug || normalizeCompanySlug(ws.trade_name || ws.name) || null,
       cnpj: ws.cnpj ?? null,
       isActive: ws.is_active !== false,
       directRole: row.role as string | null,
@@ -143,7 +147,7 @@ export async function listAccessibleCompaniesForUser(
       if (groupIds.length > 0) {
         const linksRes = await db
           .from("workspace_group_companies")
-          .select("group_id, workspace_id, access_mode, workspaces(id, name, trade_name, cnpj, is_active)")
+          .select("group_id, workspace_id, access_mode, workspaces(id, name, trade_name, slug, cnpj, is_active)")
           .in("group_id", groupIds)
           .eq("status", "accepted");
         const links = !linksRes.error
@@ -163,6 +167,7 @@ export async function listAccessibleCompaniesForUser(
             workspaceId: ws.id,
             name: ws.name || "Empresa",
             tradeName: ws.trade_name ?? null,
+            slug: ws.slug || normalizeCompanySlug(ws.trade_name || ws.name) || null,
             cnpj: ws.cnpj ?? null,
             isActive: ws.is_active !== false,
             groupModes: [],
@@ -184,7 +189,7 @@ export async function listAccessibleCompaniesForUser(
   if (isSuperAdmin && userEmail?.toLowerCase() === "carlos@conexaoagil.com.br") {
     const allWsRes = await db
       .from("workspaces")
-      .select("id, name, trade_name, cnpj, is_active")
+      .select("id, name, trade_name, slug, cnpj, is_active")
       .order("created_at", { ascending: true })
       .limit(40);
     const allWs = !allWsRes.error
@@ -203,6 +208,7 @@ export async function listAccessibleCompaniesForUser(
           workspaceId: ws.id,
           name: ws.name || "Empresa",
           tradeName: ws.trade_name ?? null,
+          slug: ws.slug || normalizeCompanySlug(ws.trade_name || ws.name) || null,
           cnpj: ws.cnpj ?? null,
           isActive: ws.is_active !== false,
           directRole: "owner",
@@ -229,6 +235,7 @@ export async function listAccessibleCompaniesForUser(
       workspaceId: item.workspaceId,
       name: item.name,
       tradeName: item.tradeName,
+      slug: item.slug,
       cnpj: item.cnpj,
       isActive: item.isActive,
       accessLevel,

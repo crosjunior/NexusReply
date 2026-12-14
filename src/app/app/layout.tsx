@@ -13,12 +13,16 @@ import { hasVerifiedTotpFactor, shouldRequireMfaEnrollment } from "@/lib/crm/mfa
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { MfaRequiredGate } from "@/components/company/MfaRequiredGate";
 import { buildBrandCssVars } from "@/lib/brand/theme";
+import { getPlatformBrandConfig } from "@/lib/platform/brand";
+import { loadUserProfile } from "@/lib/company/multi-company";
+import type { CompanyRoleMemberOption } from "@/components/layout/UserMenuModals";
 import type { CSSProperties } from "react";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const {
     supabase,
     workspaceName,
+    activeSlug,
     user,
     workspace,
     workspaceId,
@@ -107,16 +111,37 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     }
   }
 
-  const brandObj = (brand as { primary_color?: string; secondary_color?: string; logo_url?: string } | null) ?? {};
+  const brandObj = (brand as { primary_color?: string; secondary_color?: string; logo_url?: string; slogan?: string; portal_greeting?: string } | null) ?? {};
   const brandColor = brandObj.primary_color || null;
   const brandLogoUrl = brandObj.logo_url || null;
   const brandVars = buildBrandCssVars(brandObj.primary_color, brandObj.secondary_color) as CSSProperties;
+
+  const [platformBrand, userProfile, teamsRes, membersRes, wsMetaRes] = await Promise.all([
+    getPlatformBrandConfig(),
+    loadUserProfile(user.id, user.email ?? ""),
+    admin().from("teams").select("name").eq("workspace_id", workspaceId).order("name"),
+    admin()
+      .from("workspace_members")
+      .select("user_id, display_name, email, job_title, access_profile, status")
+      .eq("workspace_id", workspaceId),
+    admin().from("workspaces").select("legal_name, trade_name").eq("id", workspaceId).maybeSingle(),
+  ]);
+
+  const companyDepartments = ((teamsRes.data ?? []) as Array<{ name?: string }>)
+    .map((t) => t.name || "")
+    .filter(Boolean);
+  const companyMembers = (membersRes.data ?? []) as CompanyRoleMemberOption[];
+  const activeCompanyLegalName = (wsMetaRes.data?.legal_name as string | null) ?? null;
+  const activeCompanySlogan = brandObj.slogan || null;
 
   return (
     <div className="flex h-full flex-col md:flex-row" style={brandVars}>
       <Sidebar
         allowed={allowed}
         workspaceName={workspaceName}
+        platformAppName={platformBrand.appName}
+        platformLogoUrl={platformBrand.logoUrl}
+        activeSlug={activeSlug}
         isSuperAdmin={workspace.isSuperAdmin}
         profileLabel={profileLabel}
         brandColor={brandColor}
@@ -129,8 +154,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           unreadCount={unreadCount}
           signOutAction={signOut}
           activeWorkspaceId={workspaceId}
+          activeCompanyName={workspaceName}
+          activeCompanyLegalName={activeCompanyLegalName}
+          activeCompanySlogan={activeCompanySlogan}
+          activeCompanyLogoUrl={brandLogoUrl}
+          activeSlug={activeSlug}
           accessibleCompanies={accessibleCompanies}
           isReadOnlyGroupViewer={isReadOnlyGroupViewer}
+          userProfile={userProfile}
+          companyDepartments={companyDepartments}
+          companyMembers={companyMembers}
+          currentUserId={user.id}
         />
 
         {/* Banner de Período de Teste Gratuito */}
@@ -171,7 +205,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="flex-1">{needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}</div>
       </main>
 
-      <MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} />
+      <MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} activeSlug={activeSlug} />
     </div>
   );
 }
