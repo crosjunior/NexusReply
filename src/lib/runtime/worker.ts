@@ -373,6 +373,14 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
     console.error("[tick] reativação automática do bot falhou", err);
   }
 
+  // Radar de conversas sem resposta (P7) — isolado por lock e try/catch
+  try {
+    const { runNoReplyRadar } = await import("../crm/no-reply-radar");
+    await runNoReplyRadar();
+  } catch (err) {
+    console.error("[tick] radar de sem resposta falhou", err);
+  }
+
   const ms = Date.now() - started;
 
   // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick

@@ -105,6 +105,7 @@ export async function buildAgentPrompt(
     openTicketsCount?: number;
     portalUrl?: string;
     queueNames?: string[];
+    qualificationSection?: string;
   },
 ): Promise<string> {
   let knowledgeSnippet = "";
@@ -212,5 +213,5 @@ Regras de Ouro para uma Conversa Fluida e Agradável:
      [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]]
      (Use urgência "high" ou "critical" se for vazamento grave, falta de energia geral, incêndio ou emergência; caso contrário use "medium").
    - NUNCA invente o número do chamado; o sistema gerará o protocolo real (#N), direcionará para a fila técnica adequada (${queuesList}) e adicionará o número na resposta.${context?.portalUrl ? `\n   - Se o cliente preferir acompanhar ou abrir solicitações pelo portal web, envie o link: ${context.portalUrl}` : ""}
-7. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máx. 3 parágrafos curtos).`.trim();
+7. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máx. 3 parágrafos curtos).${context?.qualificationSection ? `\n${context.qualificationSection}` : ""}`.trim();
 }

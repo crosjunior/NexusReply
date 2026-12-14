@@ -5,7 +5,10 @@ export type WorkspaceFeatureKey =
   | "message_batching"
   | "audio_transcription"
   | "instagram_ai_agent"
-  | "mfa_required_roles";
+  | "mfa_required_roles"
+  | "qualification_v2"
+  | "round_robin"
+  | "no_reply_radar";
 
 export interface WorkspaceFeatureMeta {
   key: WorkspaceFeatureKey;
@@ -25,6 +28,8 @@ export interface WorkspaceFeatureConfig {
   message_batching_max_sec: number;
   transcription_provider: "gemini" | "openai";
   mfa_required_profiles: "all" | "admins_and_managers";
+  no_reply_radar_minutes: number;
+  no_reply_radar_max_alerts: number;
 }
 
 export const DEFAULT_FEATURE_CONFIG: WorkspaceFeatureConfig = {
@@ -36,6 +41,8 @@ export const DEFAULT_FEATURE_CONFIG: WorkspaceFeatureConfig = {
   message_batching_max_sec: 30,
   transcription_provider: "gemini",
   mfa_required_profiles: "all",
+  no_reply_radar_minutes: 30,
+  no_reply_radar_max_alerts: 3,
 };
 
 export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
@@ -94,6 +101,30 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     package: "P6",
     available: true,
     adminOnly: true,
+  },
+  {
+    key: "qualification_v2",
+    label: "Qualificação estruturada e handoff com resumo",
+    description: "Coleta respostas de qualificação durante a conversa, calcula nota adicional no card e gera resumo IA na transferência para o executivo.",
+    package: "P7",
+    available: true,
+    adminOnly: false,
+  },
+  {
+    key: "round_robin",
+    label: "Distribuição por rodízio (Round-Robin)",
+    description: "Distribui leads e conversas qualificadas automaticamente entre os executivos ativos da área, pulando membros ausentes.",
+    package: "P7",
+    available: true,
+    adminOnly: false,
+  },
+  {
+    key: "no_reply_radar",
+    label: "Radar de conversas sem resposta",
+    description: "Monitora conversas em atendimento humano sem retorno no horário comercial, alertando o responsável e escalando ao gestor no dobro do prazo.",
+    package: "P7",
+    available: true,
+    adminOnly: false,
   },
 ];
 
@@ -168,5 +199,17 @@ export function getFeatureConfig(settings: Record<string, unknown> | null | unde
     message_batching_max_sec: maxSec,
     transcription_provider: transcriptionProvider,
     mfa_required_profiles: mfaRequiredProfiles,
+    no_reply_radar_minutes: positiveInt(
+      raw.no_reply_radar_minutes,
+      DEFAULT_FEATURE_CONFIG.no_reply_radar_minutes,
+      5,
+      1440,
+    ),
+    no_reply_radar_max_alerts: positiveInt(
+      raw.no_reply_radar_max_alerts,
+      DEFAULT_FEATURE_CONFIG.no_reply_radar_max_alerts,
+      1,
+      10,
+    ),
   };
 }

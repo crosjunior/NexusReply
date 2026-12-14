@@ -55,6 +55,7 @@ import {
 } from "@/app/app/company/actions";
 import { LogoCropModal, type LogoFormat } from "@/components/company/LogoCropModal";
 import { WorkspaceFeaturesTab } from "@/components/company/WorkspaceFeaturesTab";
+import { QualificationConfigCard } from "@/components/company/QualificationConfigCard";
 import { MfaAdminCard } from "@/components/company/MfaAdminCard";
 import { AuditLogsPanel } from "@/components/company/AuditLogsPanel";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
@@ -608,11 +609,14 @@ export function CompanyAdminManager({
       )}
 
       {tab === "features" && (
-        <WorkspaceFeaturesTab
-          initialSettings={workspace.settings}
-          canEdit={canManageCompany}
-          isAdmin={isCompanyAdmin}
-        />
+        <div className="space-y-6">
+          <WorkspaceFeaturesTab
+            initialSettings={workspace.settings}
+            canEdit={canManageCompany}
+            isAdmin={isCompanyAdmin}
+          />
+          <QualificationConfigCard canEdit={canManageCompany} />
+        </div>
       )}
 
       {tab === "overview" && (
