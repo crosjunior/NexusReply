@@ -5,6 +5,7 @@ import { z } from "zod";
 import { admin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { assertCan, fail, getCrmContext, isAdminUser, type ActionResult } from "@/lib/crm/context";
+import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { logAudit } from "@/lib/crm/audit";
 import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 import {
@@ -148,6 +149,43 @@ export async function saveWorkspaceFeaturesAction(
     revalidatePath("/app/settings");
 
     return { ok: true, data: { features: currentFeatures, feature_config: mergedConfig } };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export interface FeaturePipelineOption {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
+
+/** Lista os funis ativos do workspace para configuração de recursos (ex.: P2). */
+export async function listWorkspacePipelinesForFeaturesAction(): Promise<
+  ActionResult<FeaturePipelineOption[]>
+> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "company_profile", "R");
+    await ensureCrmDefaults(ctx.workspaceId);
+
+    const { data, error } = await admin()
+      .from("pipelines")
+      .select("id, name, is_default")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("archived", false)
+      .order("is_default", { ascending: false })
+      .order("position", { ascending: true });
+
+    if (error) throw error;
+    return {
+      ok: true,
+      data: (data ?? []).map((p) => ({
+        id: String(p.id),
+        name: String(p.name),
+        is_default: Boolean(p.is_default),
+      })),
+    };
   } catch (err) {
     return fail(err);
   }

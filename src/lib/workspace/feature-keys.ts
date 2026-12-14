@@ -44,7 +44,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Card automático no funil",
     description: "Cria automaticamente um negócio na etapa inicial do funil quando um novo contato inicia conversa.",
     package: "P2",
-    available: false,
+    available: true,
     adminOnly: false,
   },
   {

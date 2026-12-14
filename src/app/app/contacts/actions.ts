@@ -21,6 +21,7 @@ export interface CrmContact {
   id: string;
   workspace_id: string;
   channel?: string | null;
+  origin?: string | null;
   username: string | null;
   name: string | null;
   email?: string | null;
@@ -183,16 +184,28 @@ export async function saveContactAction(input: ContactInput) {
   }
 
   assertCan(ctx, "contacts", "C");
-  const { data, error } = await db
+  const insertRow = {
+    ...payload,
+    owner_user_id: userId,
+    channel: cleanPhone ? "whatsapp" : "manual",
+    origin: "manual",
+    fields: {},
+  };
+  let { data, error } = await db
     .from("contacts")
-    .insert({
-      ...payload,
-      owner_user_id: userId,
-      channel: cleanPhone ? "whatsapp" : "manual",
-      fields: {},
-    })
+    .insert(insertRow)
     .select("*")
     .single<CrmContact>();
+
+  if (error && /origin/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
+    const { origin: _omit, ...legacyRow } = insertRow;
+    void _omit;
+    ({ data, error } = await db
+      .from("contacts")
+      .insert(legacyRow)
+      .select("*")
+      .single<CrmContact>());
+  }
 
   if (error) return { ok: false, error: error.message };
   revalidatePath("/app/contacts");

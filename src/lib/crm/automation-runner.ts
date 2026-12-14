@@ -208,6 +208,19 @@ async function executeStep(
     }
 
     case "create_deal": {
+      const contactId = contactIdFrom(payload, opts);
+      if (contactId) {
+        const { data: existingDeal } = await db
+          .from("deals")
+          .select("id")
+          .eq("workspace_id", workspaceId)
+          .eq("contact_id", contactId)
+          .eq("status", "open")
+          .is("deleted_at", null)
+          .limit(1)
+          .maybeSingle();
+        if (existingDeal?.id) return;
+      }
       const { data: pipe } = await db
         .from("pipelines")
         .select("id, pipeline_stages(id, position)")
@@ -223,7 +236,7 @@ async function executeStep(
         stage_id: stages[0].id,
         title: params.title || "Novo negócio",
         value: Number(params.value) || 0,
-        contact_id: contactIdFrom(payload, opts),
+        contact_id: contactId,
         source: "automação",
       });
       return;
