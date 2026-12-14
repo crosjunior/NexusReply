@@ -288,12 +288,14 @@ describe("P3 Inbox actions, worker e automações", () => {
       type: "send_effects",
       payload: { contactId: "c-worker-opt", flowId: "f-1", effects: [{ type: "text", text: "Disparo" }] },
       attempts: 0,
+      max_attempts: 5,
     });
     await runJob({
       id: "j-2",
       type: "resume_session",
       payload: { sessionId: "s-1" },
       attempts: 0,
+      max_attempts: 5,
     });
 
     expect(mockExecuteEffects).not.toHaveBeenCalled();
