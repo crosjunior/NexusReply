@@ -33,3 +33,8 @@ body { @apply bg-zinc-50 text-zinc-900 antialiased; }
 
 /* React Flow: alças maiores no mobile */
 .react-flow__handle { width: 12px !important; height: 12px !important; border: 2px solid white !important; }
+
+@media print {
+  aside, header { display: none !important; }
+  body { background: #ffffff !important; color: #18181b !important; }
+}

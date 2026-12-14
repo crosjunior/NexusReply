@@ -215,6 +215,11 @@ export default async function ReportsPage({
         title="Relatórios e Analytics"
         description="Visão consolidada de receita, funil comercial, SLA de chamados, canais, conhecimento, IA e governança."
         breadcrumb={[{ label: "Operação" }, { label: "Relatórios" }]}
+        actions={
+          <Link href="/app/reports/pilot" className="btn-secondary text-xs">
+            Dashboard do Piloto
+          </Link>
+        }
       />
 
       {/* Filtros por Módulo / Área, Período e Canal */}
