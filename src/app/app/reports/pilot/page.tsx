@@ -7,6 +7,7 @@ import {
   normalizeChannelFilter,
 } from "@/lib/crm/pilot-kpis";
 import { PilotDashboardClient } from "@/components/reports/PilotDashboardClient";
+import { loadMetaAdsDashboardData, type MetaAdsDashboardData } from "@/lib/marketing/meta-ads";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,23 @@ export default async function PilotReportsPage({
     ownerId: ownerId || null,
   });
 
+  let metaAds: MetaAdsDashboardData | undefined;
+  try {
+    metaAds = await loadMetaAdsDashboardData({
+      workspaceId: ctx.workspaceId,
+      startIso,
+      endIso,
+      actuals: {
+        leads: kpis.leads.new_leads,
+        qualified: kpis.leads.qualified_leads,
+        meetings: kpis.meetings.scheduled,
+        won: kpis.funnel.won_count,
+      },
+    });
+  } catch (err) {
+    console.warn("[reports/pilot] falha isolada ao carregar Meta Ads:", err);
+  }
+
   return (
     <PilotDashboardClient
       kpis={kpis}
@@ -65,6 +83,7 @@ export default async function PilotReportsPage({
       members={members.map((m) => ({ user_id: m.user_id, name: m.name }))}
       canConfigure={ctx.can("reports", "U")}
       dataSource={source}
+      metaAds={metaAds}
     />
   );
 }

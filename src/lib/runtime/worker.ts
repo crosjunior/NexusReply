@@ -397,6 +397,14 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
     console.error("[tick] agentes proativos falharam", err);
   }
 
+  // Sincronização diária Meta Ads (P15) — isolada por lock ("job:meta_ads_sync") e try/catch
+  try {
+    const { runDailyMetaAdsSync } = await import("../marketing/meta-ads");
+    await runDailyMetaAdsSync();
+  } catch (err) {
+    console.error("[tick] sincronização Meta Ads falhou", err);
+  }
+
   const ms = Date.now() - started;
 
   // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick

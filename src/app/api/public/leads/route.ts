@@ -4,6 +4,7 @@ import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
 import { runAutomations } from "@/lib/crm/automation-runner";
 import { applyAreaTag } from "@/lib/crm/areas";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
+import { isMissingMetaAdsSchemaError } from "@/lib/marketing/meta-ads";
 import {
   buildPublicCorsHeaders,
   PublicLeadPayloadSchema,
@@ -96,6 +97,15 @@ export async function POST(req: NextRequest) {
   const cleanPhone = parsed.data.phone.replace(/\D/g, "");
   const nowIso = new Date().toISOString();
 
+  const utmColumns: Record<string, string> = {
+    ...(parsed.data.utm_source ? { utm_source: parsed.data.utm_source } : {}),
+    ...(parsed.data.utm_medium ? { utm_medium: parsed.data.utm_medium } : {}),
+    ...(parsed.data.utm_campaign ? { utm_campaign: parsed.data.utm_campaign } : {}),
+    ...(parsed.data.utm_content ? { utm_content: parsed.data.utm_content } : {}),
+    ...(parsed.data.ad_id ? { ad_id: parsed.data.ad_id } : {}),
+  };
+  const hasUtmColumns = Object.keys(utmColumns).length > 0;
+
   // Upsert lógico do contato no workspace
   let contactId: string | null = null;
   let isNewContact = false;
@@ -112,53 +122,59 @@ export async function POST(req: NextRequest) {
     if (existing?.id) {
       contactId = String(existing.id);
       const prevFields = (existing.fields as Record<string, unknown> | null) ?? {};
-      await db
+      const baseUpdate = {
+        name: parsed.data.name,
+        ...(parsed.data.email ? { email: parsed.data.email } : {}),
+        interest: parsed.data.interest,
+        lead_source: parsed.data.source || "site",
+        consent_marketing: true,
+        last_interaction_at: nowIso,
+        fields: {
+          ...prevFields,
+          ...(parsed.data.unit ? { unit: parsed.data.unit } : {}),
+          ...utmColumns,
+        },
+      };
+      const { error: uErr } = await db
         .from("contacts")
-        .update({
-          name: parsed.data.name,
-          ...(parsed.data.email ? { email: parsed.data.email } : {}),
-          interest: parsed.data.interest,
-          lead_source: parsed.data.source || "site",
-          consent_marketing: true,
-          last_interaction_at: nowIso,
-          fields: {
-            ...prevFields,
-            ...(parsed.data.unit ? { unit: parsed.data.unit } : {}),
-            ...(parsed.data.utm_source ? { utm_source: parsed.data.utm_source } : {}),
-            ...(parsed.data.utm_medium ? { utm_medium: parsed.data.utm_medium } : {}),
-            ...(parsed.data.utm_campaign ? { utm_campaign: parsed.data.utm_campaign } : {}),
-          },
-        })
+        .update(hasUtmColumns ? { ...baseUpdate, ...utmColumns } : baseUpdate)
         .eq("id", contactId)
         .eq("workspace_id", wsId);
+      if (uErr && hasUtmColumns && isMissingMetaAdsSchemaError(uErr)) {
+        await db.from("contacts").update(baseUpdate).eq("id", contactId).eq("workspace_id", wsId);
+      }
     }
   }
 
   if (!contactId) {
-    const { data: created, error: cErr } = await db
+    const baseInsert = {
+      workspace_id: wsId,
+      channel: "site",
+      origin: "site",
+      name: parsed.data.name,
+      phone_number: cleanPhone || parsed.data.phone,
+      email: parsed.data.email || null,
+      interest: parsed.data.interest,
+      lead_source: parsed.data.source || "site",
+      consent_marketing: true,
+      tags: parsed.data.unit ? [`unidade:${parsed.data.unit}`] : [],
+      fields: {
+        ...(parsed.data.unit ? { unit: parsed.data.unit } : {}),
+        ...utmColumns,
+      },
+      last_interaction_at: nowIso,
+    };
+    let { data: created, error: cErr } = await db
       .from("contacts")
-      .insert({
-        workspace_id: wsId,
-        channel: "site",
-        origin: "site",
-        name: parsed.data.name,
-        phone_number: cleanPhone || parsed.data.phone,
-        email: parsed.data.email || null,
-        interest: parsed.data.interest,
-        lead_source: parsed.data.source || "site",
-        consent_marketing: true,
-        tags: parsed.data.unit ? [`unidade:${parsed.data.unit}`] : [],
-        fields: {
-          ...(parsed.data.unit ? { unit: parsed.data.unit } : {}),
-          ...(parsed.data.utm_source ? { utm_source: parsed.data.utm_source } : {}),
-          ...(parsed.data.utm_medium ? { utm_medium: parsed.data.utm_medium } : {}),
-          ...(parsed.data.utm_campaign ? { utm_campaign: parsed.data.utm_campaign } : {}),
-        },
-        last_interaction_at: nowIso,
-      })
+      .insert(hasUtmColumns ? { ...baseInsert, ...utmColumns } : baseInsert)
       .select("id")
       .single();
-    if (cErr) {
+    if (cErr && hasUtmColumns && isMissingMetaAdsSchemaError(cErr)) {
+      const retry = await db.from("contacts").insert(baseInsert).select("id").single();
+      created = retry.data;
+      cErr = retry.error;
+    }
+    if (cErr || !created) {
       return NextResponse.json({ error: "Falha ao registrar contato." }, { status: 500, headers: corsHeaders });
     }
     contactId = String(created.id);
@@ -219,6 +235,20 @@ export async function POST(req: NextRequest) {
       settings: wsSettings,
     });
     dealId = dealRes.dealId ?? null;
+    if (dealId && hasUtmColumns) {
+      try {
+        const { error: dealUtmErr } = await db
+          .from("deals")
+          .update(utmColumns)
+          .eq("id", dealId)
+          .eq("workspace_id", wsId);
+        if (dealUtmErr && !isMissingMetaAdsSchemaError(dealUtmErr)) {
+          console.warn("[api/public/leads] falha ao gravar UTM no negócio:", dealUtmErr.message);
+        }
+      } catch {
+        // fallback silencioso se migration 0038 ainda não aplicada
+      }
+    }
   } catch (err) {
     console.warn("[api/public/leads] erro isolado em ensureAutoDealForContact:", err);
   }

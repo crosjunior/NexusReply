@@ -24,6 +24,8 @@ import type {
   PilotKpisPayload,
 } from "@/lib/crm/pilot-kpis";
 import { savePilotConfigAction } from "@/app/app/reports/pilot/actions";
+import type { MetaAdsDashboardData } from "@/lib/marketing/meta-ads";
+import { MetaAdsSection } from "@/components/reports/MetaAdsSection";
 
 function fmtSec(sec: number | null | undefined): string {
   if (sec === null || sec === undefined || !Number.isFinite(sec)) return "—";
@@ -94,6 +96,7 @@ export function PilotDashboardClient({
   members,
   canConfigure,
   dataSource,
+  metaAds,
 }: {
   kpis: PilotKpisPayload;
   config: PilotConfig;
@@ -103,6 +106,7 @@ export function PilotDashboardClient({
   members: Array<{ user_id: string; name: string }>;
   canConfigure: boolean;
   dataSource: "rpc" | "fallback";
+  metaAds?: MetaAdsDashboardData;
 }) {
   const router = useRouter();
   const [configOpen, setConfigOpen] = useState(false);
@@ -576,6 +580,15 @@ export function PilotDashboardClient({
           )}
         </section>
       </div>
+
+      {metaAds && (
+        <MetaAdsSection
+          data={metaAds}
+          defaultPeriodStart={kpis.period_start.slice(0, 10)}
+          defaultPeriodEnd={kpis.period_end.slice(0, 10)}
+          canConfigure={canConfigure}
+        />
+      )}
     </div>
   );
 }

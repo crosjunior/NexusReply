@@ -13,6 +13,8 @@ export const PublicLeadPayloadSchema = z.object({
   utm_source: z.string().trim().max(120).optional(),
   utm_medium: z.string().trim().max(120).optional(),
   utm_campaign: z.string().trim().max(120).optional(),
+  utm_content: z.string().trim().max(120).optional(),
+  ad_id: z.string().trim().max(120).optional(),
 });
 
 export type PublicLeadPayload = z.infer<typeof PublicLeadPayloadSchema>;
