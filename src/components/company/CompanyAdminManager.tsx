@@ -52,6 +52,7 @@ import {
   updatePrivacyStatus,
 } from "@/app/app/company/actions";
 import { LogoCropModal, type LogoFormat } from "@/components/company/LogoCropModal";
+import { WorkspaceFeaturesTab } from "@/components/company/WorkspaceFeaturesTab";
 import {
   ACTIONS,
   PROFILES,
@@ -92,14 +93,14 @@ export interface CompanyWorkspace {
     portal_greeting?: string;
     support_email?: string;
   } | null;
-  settings: {
+  settings: ({
     business_hours?: {
       days?: number[];
       start?: string;
       end?: string;
       holidays?: string[];
     };
-  } | null;
+  } & Record<string, unknown>) | null;
 }
 
 export interface TeamRow {
@@ -179,7 +180,8 @@ type AdminTab =
   | "rbac"
   | "sla"
   | "fields"
-  | "governance";
+  | "governance"
+  | "features";
 
 const WEEK_DAYS = [
   { n: 1, label: "Seg" },
@@ -370,6 +372,7 @@ export function CompanyAdminManager({
           { id: "sla" as const, label: "Expediente & SLA", icon: Clock },
           { id: "fields" as const, label: "Campos Customizados", icon: Sliders },
           { id: "governance" as const, label: "LGPD & Auditoria", icon: ShieldCheck },
+          { id: "features" as const, label: "Recursos e IA", icon: Sparkles },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -399,6 +402,14 @@ export function CompanyAdminManager({
 
       {tab === "user_profile" && (
         <UserProfileTab profile={userProfile} onFeedback={setFeedback} />
+      )}
+
+      {tab === "features" && (
+        <WorkspaceFeaturesTab
+          initialSettings={workspace.settings}
+          canEdit={canManageCompany}
+          isAdmin={isCompanyAdmin}
+        />
       )}
 
       {tab === "overview" && (
