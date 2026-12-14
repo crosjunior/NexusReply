@@ -14,6 +14,7 @@ import {
   type Resource,
 } from "./rbac";
 import { maskSecrets } from "./audit";
+import { canAccessEmpreendimento, resolveCmsEffectiveRole } from "../cms/permissions";
 
 type LegacyProfile =
   | "administrador"
@@ -137,5 +138,45 @@ describe("caracterização exaustiva da matriz RBAC (7 perfis × 29 recursos × 
     expect(((masked.items as Array<Record<string, unknown>>)[0]).token).toBe("••••••");
     expect(((masked.items as Array<Record<string, unknown>>)[1]).label).toBe("normal");
     expect(maskSecrets(undefined)).toBeNull();
+  });
+});
+
+const VISUALIZADOR_BLOCKED_RESOURCES: Resource[] = [
+  "brand",
+  "users",
+  "profiles",
+  "plan",
+  "security",
+  "privacy",
+  "audit",
+  "exports",
+];
+
+describe("perfil visualizador (P6)", () => {
+  it("está registrado em PROFILES e é preservado por normalizeProfile", () => {
+    expect(PROFILES.some((p) => p.key === "visualizador")).toBe(true);
+    expect(normalizeProfile("visualizador")).toBe("visualizador");
+    expect(normalizeProfile("VISUALIZADOR")).toBe("visualizador");
+  });
+
+  it("permite apenas leitura (R) nos recursos operacionais e bloqueia todas as ações de escrita/exportação", () => {
+    const writeActions: Action[] = ["A", "C", "U", "D", "P", "E"];
+    for (const resource of ALL_RESOURCES) {
+      for (const action of writeActions) {
+        expect(can("visualizador", resource, action), `visualizador -> ${resource}:${action}`).toBe(false);
+      }
+      const expectedRead = !VISUALIZADOR_BLOCKED_RESOURCES.includes(resource);
+      expect(can("visualizador", resource, "R"), `visualizador -> ${resource}:R`).toBe(expectedRead);
+    }
+  });
+
+  it("nunca converte visualizador ou isReadOnlyGroupViewer em editor_conteudo no CMS", () => {
+    const r1 = resolveCmsEffectiveRole({ accessProfile: "visualizador", cmsPapelDb: "editor_conteudo" });
+    expect(r1).toEqual({ cmsPapel: "visualizador", isReadOnly: true });
+
+    const r2 = resolveCmsEffectiveRole({ isReadOnlyGroupViewer: true, accessProfile: "administrador" });
+    expect(r2).toEqual({ cmsPapel: "visualizador", isReadOnly: true });
+
+    expect(canAccessEmpreendimento({ cmsPapel: "visualizador", empreendimentosPermitidos: [] }, "emp-1")).toBe(true);
   });
 });
