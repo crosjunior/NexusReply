@@ -266,3 +266,55 @@ Após remover os fatores, o usuário volta a autenticar em AAL1 e pode cadastrar
 1. **Google Cloud Console:** crie/selecione um projeto → **APIs & Services → Enable APIs** (ative **Google Calendar API**) → **OAuth consent screen** (External ou Internal) → **Credentials → Create OAuth client ID (Web application)** → adicione Authorized redirect URI: `https://<SEU_DOMINIO>/api/calendar/google/callback` → copie `GOOGLE_CALENDAR_CLIENT_ID` e `GOOGLE_CALENDAR_CLIENT_SECRET` no `.env` da VPS.
 2. **Microsoft Azure (Entra ID):** **App registrations → New registration** → Redirect URI (Web): `https://<SEU_DOMINIO>/api/calendar/microsoft/callback` → **Certificates & secrets** (gere Client Secret) → **API permissions → Microsoft Graph (Delegated)**: `offline_access`, `User.Read`, `Calendars.ReadWrite`, `OnlineMeetings.ReadWrite` → copie `MICROSOFT_CALENDAR_CLIENT_ID`, `MICROSOFT_CALENDAR_CLIENT_SECRET` e `MICROSOFT_CALENDAR_TENANT_ID` (`common` para multi-tenant).
 3. Após reiniciar o app com as variáveis, cada executivo conecta sua agenda em **Administração da Empresa → Meu Perfil → Conectar Agenda** e ativa a chave `calendar_integration` em **Recursos e IA**.
+
+---
+
+## 10. Publicação de Domínio Próprio para Landing Institucional (`/site/[slug]` — P14)
+
+> **Apenas instruções operacionais:** nenhuma configuração de DNS, Nginx/Caddy ou infraestrutura foi alterada automaticamente.
+
+### 10.1 Registros DNS recomendados (no provedor do cliente)
+1. **Domínio raiz (`exemplo.com.br`):** registre um registro `A` (ou `ALIAS`/`ANAME` no Cloudflare/Route 53) apontando para o IP público elástico da VPS/ALB da plataforma.
+2. **Subdomínio `www` (`www.exemplo.com.br`):** registre `CNAME` apontando para o domínio raiz (ou para o hostname público da plataforma).
+3. **CORS na API de Leads:** adicione `https://exemplo.com.br` e `https://www.exemplo.com.br` em `workspace_public_keys.allowed_origins` para que o assistente e os formulários enviem leads diretamente a `POST /api/public/leads`.
+
+### 10.2 Exemplo de Proxy Reverso (Nginx com TLS via Certbot)
+
+```nginx
+server {
+    listen 80;
+    server_name exemplo.com.br www.exemplo.com.br;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name exemplo.com.br www.exemplo.com.br;
+
+    ssl_certificate     /etc/letsencrypt/live/exemplo.com.br/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/exemplo.com.br/privkey.pem;
+
+    # Redireciona a raiz "/" do domínio próprio para a landing publicada "/site/<slug>"
+    location = / {
+        proxy_pass http://127.0.0.1:3000/site/<SLUG_DA_LANDING>;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Demais rotas públicas (/site/*, /mapa/*, /api/public/*, /_next/*, /sitemap.xml)
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+### 10.3 Validação após apontamento
+- Emitir certificado: `sudo certbot --nginx -d exemplo.com.br -d www.exemplo.com.br`
+- Conferir `https://exemplo.com.br/`, `https://exemplo.com.br/sitemap.xml` e envio de lead de teste no assistente em 3 etapas.
+
