@@ -2,9 +2,11 @@
 
 import { admin } from "@/lib/supabase/admin";
 import { normalizeEmail } from "@/lib/crm/import";
-import { KICKOFF_QUESTIONS, type KickoffAnswerItem } from "@/lib/kickoff/villamar-questions";
+import { KICKOFF_QUESTIONS } from "@/lib/kickoff/questions";
+import { normalizeKickoffProjectSlug, type KickoffAnswerItem } from "@/lib/kickoff/types";
 
 export async function submitKickoffResponseAction(input: {
+  projectSlug?: string;
   name: string;
   email: string;
   role: string;
@@ -12,6 +14,7 @@ export async function submitKickoffResponseAction(input: {
   answers: Record<string, string>;
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
+    const projectSlug = normalizeKickoffProjectSlug(input.projectSlug);
     const name = input.name?.trim().slice(0, 160);
     const email = normalizeEmail(input.email);
     const role = input.role?.trim().slice(0, 120);
@@ -41,7 +44,7 @@ export async function submitKickoffResponseAction(input: {
     const { data, error } = await admin()
       .from("kickoff_responses")
       .insert({
-        project_slug: "villamar",
+        project_slug: projectSlug,
         name,
         email,
         role,

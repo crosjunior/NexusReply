@@ -7,9 +7,10 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { AI_PROVIDERS, AI_PROVIDER_MAP, isAiProviderId, type AiProviderId } from "@/lib/ai/providers";
 import { listProviderModels, testProviderConnection } from "@/lib/ai/client";
 import { invalidateAiProviderCache } from "@/lib/ai/global-config";
+import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 
 function ensureSuperAdmin(email?: string | null) {
-  if (email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
+  if (!isPlatformSuperAdmin(email)) {
     throw new Error("Acesso não autorizado. Apenas o Admin Global pode configurar provedores de IA.");
   }
 }

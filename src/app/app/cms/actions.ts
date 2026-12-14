@@ -75,7 +75,7 @@ export async function createEmpreendimentoAction(input: {
         workspace_id: ctx.workspaceId,
         nome,
         slug,
-        tipo_negocio: input.tipo_negocio?.trim() || "shopping",
+        tipo_negocio: input.tipo_negocio?.trim() || "unidade",
         apelidos_unidade: input.apelidos_unidade ?? [],
         dominio_ou_rota_lp: input.dominio_ou_rota_lp?.trim() || `/lp/${slug}`,
         ativo: true,
@@ -124,7 +124,7 @@ export async function updateEmpreendimentoInfoAction(
     };
     if (patch.nome !== undefined) payload.nome = patch.nome.trim();
     if (patch.slug !== undefined) payload.slug = slugify(patch.slug);
-    if (patch.tipo_negocio !== undefined) payload.tipo_negocio = patch.tipo_negocio.trim() || "shopping";
+    if (patch.tipo_negocio !== undefined) payload.tipo_negocio = patch.tipo_negocio.trim() || "unidade";
     if (patch.apelidos_unidade !== undefined) payload.apelidos_unidade = patch.apelidos_unidade;
     if (patch.dominio_ou_rota_lp !== undefined) payload.dominio_ou_rota_lp = patch.dominio_ou_rota_lp;
     if (patch.identidade_lp !== undefined) payload.identidade_lp = patch.identidade_lp;
@@ -851,7 +851,7 @@ export async function importCmsJsonPayloadAction(input: {
     const empFields = {
       nome: parsed.empreendimento.nome.trim(),
       apelidos_unidade: parsed.empreendimento.apelidos_unidade ?? [],
-      tipo_negocio: parsed.empreendimento.tipo_negocio || "shopping",
+      tipo_negocio: parsed.empreendimento.tipo_negocio || "unidade",
       contatos: parsed.empreendimento.contatos ?? {},
       horarios_padrao: parsed.empreendimento.horarios_padrao ?? [],
       horarios_especiais: parsed.empreendimento.horarios_especiais ?? [],

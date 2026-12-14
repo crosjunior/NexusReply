@@ -307,7 +307,7 @@ export function QueuesManager({
                     className="input w-full text-sm"
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="Ex.: Elétrica, Comercial Villamar, Bombeiros"
+                    placeholder="Ex.: Suporte N1, Comercial, Financeiro"
                   />
                 </div>
                 <div>

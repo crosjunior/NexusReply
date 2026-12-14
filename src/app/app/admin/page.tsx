@@ -10,6 +10,7 @@ import { PlatformBrandCard } from "@/components/admin/PlatformBrandCard";
 import type { ActiveModelFilterOption } from "@/components/admin/AiTokenUsageModal";
 import { getGlobalAiUsageSummary } from "@/lib/ai/usage";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
+import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { listAiProviderConfigs } from "./ai-actions";
 
 export const dynamic = "force-dynamic";
@@ -17,8 +18,8 @@ export const dynamic = "force-dynamic";
 export default async function AdminPage() {
   const { user, workspace } = await requireSession();
 
-  // Acesso exclusivo ao Administrador Global (carlos@conexaoagil.com.br)
-  if (!workspace.isSuperAdmin || user.email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
+  // Acesso exclusivo ao Administrador Global (configurado via SUPER_ADMIN_EMAILS)
+  if (!workspace.isSuperAdmin || !isPlatformSuperAdmin(user.email)) {
     redirect("/app");
   }
 
@@ -65,9 +66,9 @@ export default async function AdminPage() {
 
   const userRows: AdminUserRow[] = workspaces.map((w) => {
     const email = emailMap.get(w.owner_id) || "sem-email@nexusia.work";
-    const isCarlos = email.toLowerCase() === "carlos@conexaoagil.com.br";
-    const isUnlimited = isCarlos || Boolean(w.is_unlimited);
-    const isBlocked = !isCarlos && Boolean(w.is_blocked);
+    const isSuperAdminRow = isPlatformSuperAdmin(email);
+    const isUnlimited = isSuperAdminRow || Boolean(w.is_unlimited);
+    const isBlocked = !isSuperAdminRow && Boolean(w.is_blocked);
     const createdAt = w.created_at || new Date().toISOString();
     const defaultTrialEnd = new Date(new Date(createdAt).getTime() + 20 * 86400000).toISOString();
     const trialEndsAt = w.trial_ends_at || defaultTrialEnd;
@@ -83,6 +84,7 @@ export default async function AdminPage() {
       daysLeft,
       isBlocked,
       isUnlimited,
+      isSuperAdmin: isSuperAdminRow,
       flowsLimit: isUnlimited ? 999999 : (Number(w.flows_limit) || 1),
       igAccountsLimit: isUnlimited ? 999999 : (Number(w.ig_accounts_limit) || 1),
       whatsappEnabled: isUnlimited || Boolean(w.whatsapp_enabled),
@@ -138,7 +140,7 @@ export default async function AdminPage() {
           </p>
         </div>
         <Link href="/app/admin/kickoff" className="btn-secondary shrink-0 text-xs">
-          <ClipboardList className="h-4 w-4 text-brand-600" /> Respostas Kickoff Villamar
+          <ClipboardList className="h-4 w-4 text-brand-600" /> Respostas de Kickoff
         </Link>
       </div>
 

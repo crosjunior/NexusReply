@@ -99,7 +99,7 @@ function GroupFormFields({
       <Field label="Nome do Workspace / Grupo *">
         <input
           className="input w-full"
-          placeholder="Ex.: Grupo Mendes"
+          placeholder="Ex.: Holding Alfa"
           value={value.name}
           onChange={(e) => onChange({ ...value, name: e.target.value })}
         />
@@ -117,7 +117,7 @@ function GroupFormFields({
       <Field label="Razão Social">
         <input
           className="input w-full"
-          placeholder="Ex.: GMendes Participações Ltda."
+          placeholder="Ex.: Alfa Participações Ltda."
           value={value.legal_name}
           onChange={(e) => onChange({ ...value, legal_name: e.target.value })}
         />
@@ -141,7 +141,7 @@ function GroupFormFields({
       <Field label="Site oficial">
         <input
           className="input w-full"
-          placeholder="https://grupomendes.com.br/"
+          placeholder="https://suaempresa.com.br/"
           value={value.website}
           onChange={(e) => onChange({ ...value, website: e.target.value })}
         />
@@ -158,7 +158,7 @@ function GroupFormFields({
         <input
           type="email"
           className="input w-full"
-          placeholder="contato@grupomendes.com.br"
+          placeholder="contato@suaempresa.com.br"
           value={value.contact_email}
           onChange={(e) => onChange({ ...value, contact_email: e.target.value })}
         />
@@ -766,7 +766,7 @@ export function WorkspaceHubClient({
                   <Field label="Nome Fantasia *">
                     <input
                       className="input w-full"
-                      placeholder="Ex.: Praiamar Shopping"
+                      placeholder="Ex.: Unidade Centro"
                       value={newComp.trade_name}
                       onChange={(e) => setNewComp({ ...newComp, trade_name: e.target.value, name: e.target.value })}
                     />
@@ -789,7 +789,7 @@ export function WorkspaceHubClient({
                   <Field label="Segmento">
                     <input
                       className="input w-full"
-                      placeholder="Shopping Center"
+                      placeholder="Varejo / Serviços"
                       value={newComp.segment}
                       onChange={(e) => setNewComp({ ...newComp, segment: e.target.value })}
                     />

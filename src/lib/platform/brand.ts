@@ -45,3 +45,5 @@ export async function getPlatformBrandConfig(): Promise<PlatformBrandConfig> {
 
   return DEFAULT_PLATFORM_BRAND;
 }
+
+export const getPlatformBrand = getPlatformBrandConfig;

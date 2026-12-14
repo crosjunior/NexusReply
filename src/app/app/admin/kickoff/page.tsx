@@ -4,7 +4,8 @@ import { ArrowLeft, ClipboardList } from "lucide-react";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { env } from "@/lib/env";
-import type { KickoffResponseRow } from "@/lib/kickoff/villamar-questions";
+import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
+import type { KickoffResponseRow } from "@/lib/kickoff/types";
 import { KickoffResponsesViewer } from "@/components/admin/KickoffResponsesViewer";
 
 export const dynamic = "force-dynamic";
@@ -12,18 +13,20 @@ export const dynamic = "force-dynamic";
 export default async function AdminKickoffPage() {
   const { user, workspace } = await requireSession();
 
-  if (!workspace.isSuperAdmin || user.email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
+  if (!workspace.isSuperAdmin || !isPlatformSuperAdmin(user.email)) {
     redirect("/app");
   }
 
   const { data, error } = await admin()
     .from("kickoff_responses")
     .select("id, project_slug, name, email, role, phone, answers, created_at")
-    .eq("project_slug", "villamar")
     .order("created_at", { ascending: false })
-    .limit(200);
+    .limit(500);
 
   const responses = error ? [] : ((data ?? []) as KickoffResponseRow[]);
+  const projectSlugs = Array.from(
+    new Set(responses.map((r) => (r.project_slug || "geral").trim()).filter(Boolean)),
+  ).sort((a, b) => a.localeCompare(b));
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
@@ -37,9 +40,10 @@ export default async function AdminKickoffPage() {
               <ClipboardList className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-zinc-900">Respostas de Kickoff — Shopping Villamar</h1>
+              <h1 className="text-2xl font-bold text-zinc-900">Respostas de Kickoff</h1>
               <p className="text-xs text-zinc-500">
-                {responses.length} resposta(s) enviada(s) pelo formulário público <code className="rounded bg-zinc-100 px-1">/kickoff</code>
+                {responses.length} resposta(s) em {projectSlugs.length || 1} projeto(s) pelo formulário público{" "}
+                <code className="rounded bg-zinc-100 px-1">/kickoff?projeto=&lt;slug&gt;</code>
               </p>
             </div>
           </div>
@@ -52,7 +56,11 @@ export default async function AdminKickoffPage() {
         </div>
       )}
 
-      <KickoffResponsesViewer responses={responses} publicUrl={`${env.appUrl}/kickoff`} />
+      <KickoffResponsesViewer
+        responses={responses}
+        projectSlugs={projectSlugs}
+        publicBaseUrl={`${env.appUrl}/kickoff`}
+      />
     </div>
   );
 }

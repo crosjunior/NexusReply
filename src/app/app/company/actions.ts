@@ -346,7 +346,7 @@ export async function extractBrandFromWebsiteAction(websiteUrl: string): Promise
     assertCan(ctx, "brand", "U");
     const target = isSafePublicHttpUrl(websiteUrl);
     if (!target) {
-      return { ok: false, error: "Informe uma URL pública válida (ex.: https://grupomendes.com.br)." };
+      return { ok: false, error: "Informe uma URL pública válida (ex.: https://suaempresa.com.br)." };
     }
 
     const res = await fetch(target.toString(), {

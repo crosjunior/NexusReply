@@ -5,38 +5,13 @@ import { describe, expect, it } from "vitest";
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 
 /**
- * Allowlist CONGELADA na linha de base (37b30ab / Fase 1): arquivos legados de src/
- * que já continham referências específicas antes da evolução multiempresa.
- * NÃO adicione novos arquivos aqui — generalize para config por workspace/banco.
+ * Allowlist reduzida na Etapa 1 (Generalização Multiempresa):
+ * apenas o fallback centralizado único de SuperAdmin em `src/lib/platform/super-admin.ts`
+ * (usado somente se `SUPER_ADMIN_EMAILS` não estiver definida no ambiente).
+ * NÃO adicione novos arquivos aqui — generalize para config por workspace/banco/env.
  */
 const FROZEN_LEGACY_ALLOWLIST = new Set([
-  "src/app/app/admin/actions.ts",
-  "src/app/app/admin/ai-actions.ts",
-  "src/app/app/admin/kickoff/page.tsx",
-  "src/app/app/admin/page.tsx",
-  "src/app/app/admin/usage-actions.ts",
-  "src/app/app/company/actions.ts",
-  "src/app/app/layout.tsx",
-  "src/app/kickoff/actions.ts",
-  "src/app/kickoff/KickoffFormClient.tsx",
-  "src/app/kickoff/page.tsx",
-  "src/app/page.tsx",
-  "src/components/admin/AdminUsersManager.tsx",
-  "src/components/admin/KickoffResponsesViewer.tsx",
-  "src/components/builder/InstagramPhoneMockup.tsx",
-  "src/components/cms/CmsOverviewClient.tsx",
-  "src/components/company/CompanyAdminManager.tsx",
-  "src/components/company/GroupsAndProfileTabs.tsx",
-  "src/components/company/WorkspaceHubClient.tsx",
-  "src/components/crm/DealsBoard.tsx",
-  "src/components/crm/ProductsManager.tsx",
-  "src/components/knowledge/KnowledgeImageUploader.tsx",
-  "src/components/queues/QueuesManager.tsx",
-  "src/lib/cms/intent.ts",
-  "src/lib/company/multi-company.ts",
-  "src/lib/help/page-help.ts",
-  "src/lib/kickoff/villamar-questions.ts",
-  "src/lib/supabase/server.ts",
+  "src/lib/platform/super-admin.ts",
 ]);
 
 const FORBIDDEN_RE = /\b(?:villamar|mendes|conexaoagil)\b|villamar|mendes|conexaoagil/i;

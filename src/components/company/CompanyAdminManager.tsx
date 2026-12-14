@@ -696,7 +696,7 @@ export function CompanyAdminManager({
                 </div>
                 <p className="text-[11px] text-zinc-500">
                   Apenas letras minúsculas e números, até {MAX_COMPANY_SLUG_LENGTH} caracteres. Ex.:{" "}
-                  <span className="font-mono text-zinc-700">/{prof.slug || "villamar"}</span>
+                  <span className="font-mono text-zinc-700">/{prof.slug || "sua-empresa"}</span>
                 </p>
               </div>
             </Field>
@@ -734,7 +734,7 @@ export function CompanyAdminManager({
               <input className="input text-sm" value={prof.contact_email} onChange={(e) => setProf({ ...prof, contact_email: e.target.value })} disabled={!canManageCompany} />
             </Field>
             <Field label="Subtítulo / Slogan (exibido no cabeçalho)">
-              <input className="input text-sm" value={prof.slogan} onChange={(e) => setProf({ ...prof, slogan: e.target.value })} disabled={!canManageCompany} placeholder="Ex.: O maior shopping de Praia Grande" />
+              <input className="input text-sm" value={prof.slogan} onChange={(e) => setProf({ ...prof, slogan: e.target.value })} disabled={!canManageCompany} placeholder="Ex.: Excelência em atendimento e inovação" />
             </Field>
             <Field label="Fuso horário">
               <input className="input text-sm" value={prof.timezone} onChange={(e) => setProf({ ...prof, timezone: e.target.value })} disabled={!canManageCompany} />
@@ -757,7 +757,7 @@ export function CompanyAdminManager({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {[
-                { label: "Villamar Azul", p: "#0c4a6e", s: "#0284c7" },
+                { label: "Azul Oceano", p: "#0c4a6e", s: "#0284c7" },
                 { label: "Violeta Padrão", p: "#7c3aed", s: "#a78bfa" },
                 { label: "Esmeralda", p: "#047857", s: "#10b981" },
                 { label: "Grafite & Ouro", p: "#1e293b", s: "#d97706" },

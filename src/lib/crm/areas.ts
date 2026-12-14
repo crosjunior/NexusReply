@@ -29,7 +29,7 @@ export const AREA_META: Record<ServiceArea, AreaMeta> = {
     label: "Relacionamento B2B",
     shortLabel: "Relacionamento",
     tagLabel: "Cliente B2B",
-    description: "Pós-venda, suporte a clientes, lojistas, condomínios e chamados operacionais.",
+    description: "Pós-venda, suporte a clientes, parceiros B2B e chamados operacionais.",
     badgeClass: "border-rose-200 bg-rose-100 text-rose-800",
     dotClass: "bg-rose-500",
     activeTabClass: "bg-rose-50 text-rose-900 border-rose-300",
@@ -138,7 +138,7 @@ export interface OperationalPreset {
 }
 
 /**
- * Presets de equipes e filas operacionais (ex.: shopping / prédio corporativo / operação).
+ * Presets de equipes e filas operacionais (aplicáveis por segmento ou operação).
  * Podem ser aplicados com 1 clique em Administração da Empresa -> Equipes & Filas.
  */
 export const OPERATIONAL_QUEUE_PRESETS: OperationalPreset[] = [
@@ -149,10 +149,10 @@ export const OPERATIONAL_QUEUE_PRESETS: OperationalPreset[] = [
     description: "Leads de locação, vendas, prospecção e agendamento de visitas.",
   },
   {
-    name: "Relacionamento Lojistas (B2B)",
+    name: "Relacionamento Clientes (B2B)",
     area: "relationship",
     teamKind: "relacionamento",
-    description: "Atendimento pós-venda, contratos, boletos e demandas de lojistas e condôminos.",
+    description: "Atendimento pós-venda, contratos, boletos e demandas de clientes B2B e parceiros.",
   },
   {
     name: "Visitantes & Público Geral",

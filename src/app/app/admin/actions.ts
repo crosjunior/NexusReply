@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { invalidatePlatformBrandCache } from "@/lib/platform/brand";
+import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 
 function ensureSuperAdmin(email?: string | null) {
-  if (email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
+  if (!isPlatformSuperAdmin(email)) {
     throw new Error("Acesso não autorizado. Apenas o administrador mestre pode executar esta ação.");
   }
 }

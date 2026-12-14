@@ -51,7 +51,7 @@ export function KnowledgeImageUploader({ baseId, limitReached }: { baseId: strin
           <input
             name="title"
             required
-            placeholder="Ex: Fachada Shopping Villamar"
+            placeholder="Ex: Foto principal do produto ou unidade"
             className="input w-full text-sm"
           />
         </div>
@@ -80,7 +80,7 @@ export function KnowledgeImageUploader({ baseId, limitReached }: { baseId: strin
           <label className="text-xs font-medium text-zinc-700">Descrição / Legenda (ajuda a IA a escolher)</label>
           <input
             name="description"
-            placeholder="Ex: Perspectiva externa e área de lazer do Shopping Villamar em Praia Grande"
+            placeholder="Ex: Vista frontal, ambiente ou detalhe relevante"
             className="input w-full text-sm"
           />
         </div>

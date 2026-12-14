@@ -650,7 +650,7 @@ export function ProductsManager({
 
           <div className="grid gap-2.5 sm:grid-cols-2">
             <Field label="Tags (separadas por vírgula)">
-              <input className="input" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="villamar, 1-piso, ancora" />
+              <input className="input" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="ex: destaque, categoria-a, promocao" />
             </Field>
             <Field label="URL de documentação / planta / ficha">
               <input className="input" value={form.documentation_url ?? ""} onChange={(e) => setForm({ ...form, documentation_url: e.target.value })} placeholder="https://" />

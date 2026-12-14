@@ -446,7 +446,7 @@ export function DealsBoard({
           <Feedback message={msg} onClose={() => setMsg(null)} />
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Título" required className="sm:col-span-2">
-              <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required placeholder="Ex.: Locação de loja – Shopping Villamar" />
+              <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required placeholder="Ex.: Proposta comercial / Novo contrato" />
             </Field>
             <Field label="Valor (R$)">
               <input className="input" type="number" min={0} step="0.01" value={form.value ?? 0} onChange={(e) => setForm({ ...form, value: Number(e.target.value) })} />

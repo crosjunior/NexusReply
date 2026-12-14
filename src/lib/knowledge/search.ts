@@ -34,26 +34,65 @@ function normalizeForKnowledge(input: string): string {
     .trim();
 }
 
+function buildStopwordSet(extraStopwords?: Iterable<string>): Set<string> {
+  if (!extraStopwords) return QUERY_STOPWORDS;
+  const merged = new Set(QUERY_STOPWORDS);
+  for (const raw of extraStopwords) {
+    const norm = normalizeForKnowledge(raw);
+    if (norm) {
+      for (const token of norm.split(" ")) {
+        if (token) merged.add(token);
+      }
+    }
+  }
+  return merged;
+}
+
+/**
+ * Carrega stopwords extras opcionais configuradas em `workspaces.settings.knowledge_stopwords`.
+ */
+async function loadWorkspaceExtraStopwords(workspaceId: string): Promise<string[]> {
+  try {
+    const { data } = await admin()
+      .from("workspaces")
+      .select("settings")
+      .eq("id", workspaceId)
+      .maybeSingle();
+    const settings = (data?.settings ?? null) as { knowledge_stopwords?: unknown } | null;
+    if (Array.isArray(settings?.knowledge_stopwords)) {
+      return settings.knowledge_stopwords.filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+    }
+  } catch {
+    // Fallback silencioso: usa apenas stopwords padrão
+  }
+  return [];
+}
+
 /**
  * Extrai a frase limpa (sem stopwords nas extremidades, preservando conectivos internos
  * como "luz da lua") e os termos relevantes (>= 3 caracteres) para busca lexical.
+ * Aceita stopwords extras opcionais por workspace.
  */
-export function extractKnowledgeSearchTerms(query: string): { phrase: string; terms: string[] } {
+export function extractKnowledgeSearchTerms(
+  query: string,
+  extraStopwords?: Iterable<string>,
+): { phrase: string; terms: string[] } {
   const norm = normalizeForKnowledge(query);
   if (!norm) return { phrase: "", terms: [] };
 
+  const stopwords = buildStopwordSet(extraStopwords);
   const rawTokens = norm.split(" ").filter(Boolean);
   let start = 0;
   let end = rawTokens.length - 1;
-  while (start <= end && QUERY_STOPWORDS.has(rawTokens[start])) start++;
-  while (end >= start && QUERY_STOPWORDS.has(rawTokens[end])) end--;
+  while (start <= end && stopwords.has(rawTokens[start])) start++;
+  while (end >= start && stopwords.has(rawTokens[end])) end--;
 
   const phraseTokens = start <= end ? rawTokens.slice(start, end + 1) : [];
   const phrase = phraseTokens.join(" ");
 
   const terms = Array.from(
     new Set(
-      rawTokens.filter((t) => t.length >= 3 && !QUERY_STOPWORDS.has(t)),
+      rawTokens.filter((t) => t.length >= 3 && !stopwords.has(t)),
     ),
   ).slice(0, 6);
 
@@ -64,11 +103,16 @@ export function extractKnowledgeSearchTerms(query: string): { phrase: string; te
  * Calcula pontuação lexical combinando o rank original com correspondência exata de frase
  * e cobertura de termos distintos no chunk.
  */
-export function rankKnowledgeChunk(content: string, query: string, baseRank = 0): number {
+export function rankKnowledgeChunk(
+  content: string,
+  query: string,
+  baseRank = 0,
+  extraStopwords?: Iterable<string>,
+): number {
   const normContent = normalizeForKnowledge(content);
   if (!normContent) return baseRank;
 
-  const { phrase, terms } = extractKnowledgeSearchTerms(query);
+  const { phrase, terms } = extractKnowledgeSearchTerms(query, extraStopwords);
   let score = baseRank;
 
   if (phrase.length >= 4 && normContent.includes(phrase)) {
@@ -99,6 +143,7 @@ export async function searchKnowledge(
   query: string,
   requestedBaseIds?: string[],
   limit = 6,
+  extraStopwords?: Iterable<string>,
 ): Promise<KnowledgeSearchResult[]> {
   const clean = query.trim();
   if (!clean) return [];
@@ -108,7 +153,8 @@ export async function searchKnowledge(
 
   const db = admin();
   const collected = new Map<string, KnowledgeSearchResult>();
-  const { phrase, terms } = extractKnowledgeSearchTerms(clean);
+  const resolvedExtraStopwords = extraStopwords ?? (await loadWorkspaceExtraStopwords(workspaceId));
+  const { phrase, terms } = extractKnowledgeSearchTerms(clean, resolvedExtraStopwords);
 
   // 1. Busca textual via RPC (tsvector em português)
   try {
@@ -258,8 +304,8 @@ export async function searchKnowledge(
 
   // Ordena priorizando relevância lexical/frase e desempatando por recência
   results.sort((a, b) => {
-    const scoreA = rankKnowledgeChunk(a.content, clean, a.rank ?? 0);
-    const scoreB = rankKnowledgeChunk(b.content, clean, b.rank ?? 0);
+    const scoreA = rankKnowledgeChunk(a.content, clean, a.rank ?? 0, resolvedExtraStopwords);
+    const scoreB = rankKnowledgeChunk(b.content, clean, b.rank ?? 0, resolvedExtraStopwords);
     if (Math.abs(scoreB - scoreA) >= 1) return scoreB - scoreA;
     const ta = a.doc_updated_at ? new Date(a.doc_updated_at).getTime() : 0;
     const tb = b.doc_updated_at ? new Date(b.doc_updated_at).getTime() : 0;

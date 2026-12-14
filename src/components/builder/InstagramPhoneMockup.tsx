@@ -187,7 +187,7 @@ export function InstagramPhoneMockup({
                   <Bookmark className="h-5 w-5" />
                 </div>
                 <p className="font-semibold text-[10px] mb-1">
-                  {isLiked ? "Curtido por conexaoagil e outras 1.420 pessoas" : "1.420 curtidas"}
+                  {isLiked ? "Curtido por suaempresa e outras 1.420 pessoas" : "1.420 curtidas"}
                 </p>
                 <p className="text-[10px] leading-tight text-zinc-200">
                   <span className="font-semibold text-white mr-1">{username}</span>
@@ -229,7 +229,7 @@ export function InstagramPhoneMockup({
                   </div>
                   <div className="flex-1 space-y-1">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="font-semibold text-white">conexaoagil</span>
+                      <span className="font-semibold text-white">suaempresa</span>
                       <span className="text-[9px] text-zinc-500">Agora</span>
                     </div>
                     <p className="text-zinc-200 font-medium bg-zinc-900/80 rounded-lg p-2 border border-zinc-800">

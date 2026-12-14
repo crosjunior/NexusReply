@@ -37,6 +37,7 @@ export interface AdminUserRow {
   daysLeft: number;
   isBlocked: boolean;
   isUnlimited: boolean;
+  isSuperAdmin?: boolean;
   flowsLimit: number;
   igAccountsLimit: number;
   whatsappEnabled: boolean;
@@ -215,7 +216,7 @@ export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow
                 </tr>
               ) : (
                 filtered.map((u) => {
-                  const isCarlos = u.email.toLowerCase() === "carlos@conexaoagil.com.br";
+                  const isSuperAdminRow = Boolean(u.isSuperAdmin);
                   return (
                     <tr key={u.workspaceId} className="hover:bg-zinc-50/50 transition-colors">
                       <td className="px-4 py-4">
@@ -226,7 +227,7 @@ export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-zinc-900 truncate">{u.workspaceName}</span>
-                              {isCarlos && (
+                              {isSuperAdminRow && (
                                 <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                                   <ShieldCheck className="h-3 w-3 text-amber-600" /> Super Admin
                                 </span>
@@ -321,7 +322,7 @@ export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow
                           )}
 
                           {/* Alternar VIP Ilimitado */}
-                          {!isCarlos && (
+                          {!isSuperAdminRow && (
                             <button
                               onClick={() => handleToggleUnlimited(u)}
                               disabled={isPending}
@@ -338,7 +339,7 @@ export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow
                           )}
 
                           {/* Bloquear / Desbloquear */}
-                          {!isCarlos && (
+                          {!isSuperAdminRow && (
                             <button
                               onClick={() => handleToggleBlock(u)}
                               disabled={isPending}
