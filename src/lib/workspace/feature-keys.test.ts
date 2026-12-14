@@ -8,10 +8,11 @@ import {
 } from "./feature-keys";
 
 describe("workspace feature-keys", () => {
-  it("nasce com todas as chaves desligadas por padrão e todas as 12 chaves da evolução disponíveis", () => {
-    expect(WORKSPACE_FEATURES.length).toBe(12);
+  it("nasce com todas as chaves desligadas por padrão e todas as 13 chaves da evolução disponíveis", () => {
+    expect(WORKSPACE_FEATURES.length).toBe(13);
     expect(WORKSPACE_FEATURES.some((f) => f.key === "proposals")).toBe(true);
     expect(WORKSPACE_FEATURES.some((f) => f.key === "calendar_integration")).toBe(true);
+    expect(WORKSPACE_FEATURES.some((f) => f.key === "proactive_agents")).toBe(true);
     for (const f of WORKSPACE_FEATURES) {
       expect(f.available).toBe(true);
       expect(isFeatureEnabled(undefined, f.key)).toBe(false);
@@ -82,6 +83,11 @@ describe("workspace feature-keys", () => {
         mfa_required_profiles: "admins_and_managers",
         no_reply_radar_minutes: 45,
         no_reply_radar_max_alerts: 4,
+        proactive_dry_run: false,
+        proactive_enforce_allowlist: false,
+        proactive_max_per_hour: 50,
+        proactive_quiet_start: "22:00",
+        proactive_quiet_end: "07:30",
       },
     };
     expect(getFeatureConfig(valid)).toEqual({
@@ -95,6 +101,11 @@ describe("workspace feature-keys", () => {
       mfa_required_profiles: "admins_and_managers",
       no_reply_radar_minutes: 45,
       no_reply_radar_max_alerts: 4,
+      proactive_dry_run: false,
+      proactive_enforce_allowlist: false,
+      proactive_max_per_hour: 50,
+      proactive_quiet_start: "22:00",
+      proactive_quiet_end: "07:30",
     });
   });
 });

@@ -28,6 +28,11 @@ const FeatureConfigPatchSchema = z
     mfa_required_profiles: z.enum(["all", "admins_and_managers"]).optional(),
     no_reply_radar_minutes: z.number().int().min(5).max(1440).optional(),
     no_reply_radar_max_alerts: z.number().int().min(1).max(10).optional(),
+    proactive_dry_run: z.boolean().optional(),
+    proactive_enforce_allowlist: z.boolean().optional(),
+    proactive_max_per_hour: z.number().int().min(1).max(500).optional(),
+    proactive_quiet_start: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    proactive_quiet_end: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   })
   .strict();
 
