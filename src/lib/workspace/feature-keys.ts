@@ -10,7 +10,8 @@ export type WorkspaceFeatureKey =
   | "round_robin"
   | "no_reply_radar"
   | "proposals"
-  | "calendar_integration";
+  | "calendar_integration"
+  | "proactive_agents";
 
 export interface WorkspaceFeatureMeta {
   key: WorkspaceFeatureKey;
@@ -32,6 +33,11 @@ export interface WorkspaceFeatureConfig {
   mfa_required_profiles: "all" | "admins_and_managers";
   no_reply_radar_minutes: number;
   no_reply_radar_max_alerts: number;
+  proactive_dry_run: boolean;
+  proactive_enforce_allowlist: boolean;
+  proactive_max_per_hour: number;
+  proactive_quiet_start: string;
+  proactive_quiet_end: string;
 }
 
 export const DEFAULT_FEATURE_CONFIG: WorkspaceFeatureConfig = {
@@ -45,6 +51,11 @@ export const DEFAULT_FEATURE_CONFIG: WorkspaceFeatureConfig = {
   mfa_required_profiles: "all",
   no_reply_radar_minutes: 30,
   no_reply_radar_max_alerts: 3,
+  proactive_dry_run: true,
+  proactive_enforce_allowlist: true,
+  proactive_max_per_hour: 30,
+  proactive_quiet_start: "21:00",
+  proactive_quiet_end: "08:00",
 };
 
 export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
@@ -144,6 +155,14 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     available: true,
     adminOnly: false,
   },
+  {
+    key: "proactive_agents",
+    label: "Agentes proativos (follow-up, aquecimento e reativação)",
+    description: "Executa réguas proativas com modo simulação (dry-run) e lista de teste (allowlist) obrigatórios por padrão, respeitando opt-out e horário de silêncio.",
+    package: "P9",
+    available: true,
+    adminOnly: true,
+  },
 ];
 
 export const WORKSPACE_FEATURE_MAP: Record<WorkspaceFeatureKey, WorkspaceFeatureMeta> = Object.fromEntries(
@@ -229,5 +248,27 @@ export function getFeatureConfig(settings: Record<string, unknown> | null | unde
       1,
       10,
     ),
+    proactive_dry_run:
+      typeof raw.proactive_dry_run === "boolean"
+        ? raw.proactive_dry_run
+        : DEFAULT_FEATURE_CONFIG.proactive_dry_run,
+    proactive_enforce_allowlist:
+      typeof raw.proactive_enforce_allowlist === "boolean"
+        ? raw.proactive_enforce_allowlist
+        : DEFAULT_FEATURE_CONFIG.proactive_enforce_allowlist,
+    proactive_max_per_hour: positiveInt(
+      raw.proactive_max_per_hour,
+      DEFAULT_FEATURE_CONFIG.proactive_max_per_hour,
+      1,
+      500,
+    ),
+    proactive_quiet_start:
+      typeof raw.proactive_quiet_start === "string" && /^\d{2}:\d{2}$/.test(raw.proactive_quiet_start)
+        ? raw.proactive_quiet_start
+        : DEFAULT_FEATURE_CONFIG.proactive_quiet_start,
+    proactive_quiet_end:
+      typeof raw.proactive_quiet_end === "string" && /^\d{2}:\d{2}$/.test(raw.proactive_quiet_end)
+        ? raw.proactive_quiet_end
+        : DEFAULT_FEATURE_CONFIG.proactive_quiet_end,
   };
 }

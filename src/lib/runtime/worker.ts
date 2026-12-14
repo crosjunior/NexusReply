@@ -389,6 +389,14 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
     console.error("[tick] lembretes de agenda falharam", err);
   }
 
+  // Agentes proativos (P9) — isolado por lock e try/catch (desligado e dry-run por padrão)
+  try {
+    const { runProactiveAgents } = await import("./proactive");
+    await runProactiveAgents();
+  } catch (err) {
+    console.error("[tick] agentes proativos falharam", err);
+  }
+
   const ms = Date.now() - started;
 
   // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick

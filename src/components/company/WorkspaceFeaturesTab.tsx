@@ -52,6 +52,11 @@ export function WorkspaceFeaturesTab({
   );
   const [radarMinutes, setRadarMinutes] = useState<number>(initialCfg.no_reply_radar_minutes);
   const [radarMaxAlerts, setRadarMaxAlerts] = useState<number>(initialCfg.no_reply_radar_max_alerts);
+  const [proactiveDryRun, setProactiveDryRun] = useState<boolean>(initialCfg.proactive_dry_run);
+  const [proactiveAllowlist, setProactiveAllowlist] = useState<boolean>(initialCfg.proactive_enforce_allowlist);
+  const [proactiveMaxPerHour, setProactiveMaxPerHour] = useState<number>(initialCfg.proactive_max_per_hour);
+  const [proactiveQuietStart, setProactiveQuietStart] = useState<string>(initialCfg.proactive_quiet_start);
+  const [proactiveQuietEnd, setProactiveQuietEnd] = useState<string>(initialCfg.proactive_quiet_end);
   const [pipelines, setPipelines] = useState<FeaturePipelineOption[]>([]);
   const [pipelinesLoaded, setPipelinesLoaded] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -136,6 +141,13 @@ export function WorkspaceFeaturesTab({
           transcription_provider: transcriptionProvider,
           no_reply_radar_minutes: safeRadarMin,
           no_reply_radar_max_alerts: safeRadarMax,
+          proactive_dry_run: proactiveDryRun,
+          proactive_enforce_allowlist: proactiveAllowlist,
+          proactive_max_per_hour: Number.isFinite(proactiveMaxPerHour)
+            ? Math.min(500, Math.max(1, Math.round(proactiveMaxPerHour)))
+            : 30,
+          proactive_quiet_start: /^\d{2}:\d{2}$/.test(proactiveQuietStart) ? proactiveQuietStart : "21:00",
+          proactive_quiet_end: /^\d{2}:\d{2}$/.test(proactiveQuietEnd) ? proactiveQuietEnd : "08:00",
         },
       });
       if (!res.ok) {
@@ -466,6 +478,74 @@ export function WorkspaceFeaturesTab({
                       <p className="mt-1 text-[11px] text-zinc-500">
                         Evita excesso de notificações enquanto a conversa aguarda retorno (padrão: 3).
                       </p>
+                    </div>
+                  </div>
+                )}
+
+                {f.key === "proactive_agents" && f.available && enabled && (
+                  <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                    <div className="flex flex-wrap gap-4">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit || pending}
+                          checked={proactiveDryRun}
+                          onChange={(e) => setProactiveDryRun(e.target.checked)}
+                        />
+                        Modo simulação (dry-run) — registra sem enviar mensagens reais
+                      </label>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit || pending}
+                          checked={proactiveAllowlist}
+                          onChange={(e) => setProactiveAllowlist(e.target.checked)}
+                        />
+                        Exigir lista de teste (allowlist)
+                      </label>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label htmlFor="proactive-max-hour" className="block text-xs font-semibold text-zinc-700">
+                          Limite global / hora
+                        </label>
+                        <input
+                          id="proactive-max-hour"
+                          type="number"
+                          min={1}
+                          max={500}
+                          className="input mt-1 bg-white text-xs"
+                          disabled={!canEdit || pending}
+                          value={proactiveMaxPerHour}
+                          onChange={(e) => setProactiveMaxPerHour(Number(e.target.value) || 30)}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="proactive-q-start" className="block text-xs font-semibold text-zinc-700">
+                          Início do silêncio
+                        </label>
+                        <input
+                          id="proactive-q-start"
+                          type="time"
+                          className="input mt-1 bg-white text-xs"
+                          disabled={!canEdit || pending}
+                          value={proactiveQuietStart}
+                          onChange={(e) => setProactiveQuietStart(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="proactive-q-end" className="block text-xs font-semibold text-zinc-700">
+                          Fim do silêncio
+                        </label>
+                        <input
+                          id="proactive-q-end"
+                          type="time"
+                          className="input mt-1 bg-white text-xs"
+                          disabled={!canEdit || pending}
+                          value={proactiveQuietEnd}
+                          onChange={(e) => setProactiveQuietEnd(e.target.value)}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}

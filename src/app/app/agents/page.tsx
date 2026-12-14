@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toggleAgentStatus, deleteAgent } from "./actions";
 import type { AgentGuardrails, AgentVersion } from "@/lib/agents/types";
+import { ProactiveRulesManager } from "@/components/agents/ProactiveRulesManager";
 
 export default async function AgentsPage() {
   const { workspaceId } = await requireSession();
@@ -158,6 +159,8 @@ export default async function AgentsPage() {
           })}
         </div>
       )}
+
+      <ProactiveRulesManager agents={list.map((a) => ({ id: String(a.id), name: String(a.name) }))} />
     </div>
   );
 }
