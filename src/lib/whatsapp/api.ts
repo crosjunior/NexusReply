@@ -152,3 +152,27 @@ export async function sendWaMessage(
   const res = await sendWaText(token, phoneNumberId, recipient, text || " ");
   return { message_id: res.messages[0].id };
 }
+
+/** Envia um documento (ex.: PDF de proposta comercial) via WhatsApp Cloud API. */
+export async function sendWaDocument(
+  token: string,
+  phoneNumberId: string,
+  to: string,
+  opts: { url: string; filename: string; caption?: string },
+) {
+  return call<{ messages: Array<{ id: string }> }>(`${base()}/${phoneNumberId}/messages`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: cleanPhoneNumber(to),
+      type: "document",
+      document: {
+        link: opts.url,
+        filename: opts.filename,
+        ...(opts.caption ? { caption: opts.caption.slice(0, 1024) } : {}),
+      },
+    }),
+  });
+}

@@ -7,9 +7,13 @@ import { loadMembers, memberName } from "@/lib/crm/members";
 import { PageHeader, Badge } from "@/components/ui/page";
 import { OriginBadge } from "@/components/crm/OriginBadge";
 import { DealEditor } from "@/components/crm/DealEditor";
+import { DealProposalsPanel, type CatalogProductOption } from "@/components/crm/DealProposalsPanel";
 import { ActivitiesManager, type ActivityRow } from "@/components/crm/ActivitiesManager";
 import { daysInStage, weightedValue } from "@/lib/crm/pipelines";
 import { fmtDateTime, fmtMoney } from "@/lib/crm/format";
+import { parseProductDetails } from "@/lib/crm/products";
+import { isMissingProposalsTableError, type ProposalRow, type ProposalTemplateRow } from "@/lib/crm/proposals";
+import { isWorkspaceFeatureEnabled } from "@/lib/workspace/features";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +42,7 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
     : withOrigin.data;
   if (!deal) notFound();
 
-  const [stagesRes, historyRes, actsRes, contactsRes, companiesRes, members, pipeRes] = await Promise.all([
+  const [stagesRes, historyRes, actsRes, contactsRes, companiesRes, members, pipeRes, proposalsEnabled] = await Promise.all([
     db.from("pipeline_stages").select("id, name, position, probability, color, is_won, is_lost").eq("pipeline_id", deal.pipeline_id).order("position"),
     db.from("deal_stage_history").select("id, from_stage_id, to_stage_id, from_value, to_value, reason, changed_by, created_at").eq("deal_id", id).order("created_at", { ascending: false }),
     db
@@ -50,7 +54,83 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
     db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
     loadMembers(ctx.workspaceId),
     db.from("pipelines").select("name").eq("id", deal.pipeline_id).maybeSingle(),
+    isWorkspaceFeatureEnabled(ctx.workspaceId, "proposals"),
   ]);
+
+  let dealProposals: ProposalRow[] = [];
+  let proposalTemplates: ProposalTemplateRow[] = [];
+  let catalogProducts: CatalogProductOption[] = [];
+  let hasWhatsappConversation = false;
+
+  if (proposalsEnabled) {
+    try {
+      const [propsRes, tplsRes, prodsRes, waConvRes] = await Promise.all([
+        db
+          .from("proposals")
+          .select("*")
+          .eq("workspace_id", ctx.workspaceId)
+          .eq("deal_id", deal.id)
+          .order("created_at", { ascending: false })
+          .limit(50),
+        db
+          .from("proposal_templates")
+          .select("*")
+          .eq("workspace_id", ctx.workspaceId)
+          .order("is_default", { ascending: false })
+          .order("updated_at", { ascending: false })
+          .limit(20),
+        db
+          .from("products")
+          .select("id, name, sku, category, location, price, recurrence, description, attributes, availability_status, offer_type, kind")
+          .eq("workspace_id", ctx.workspaceId)
+          .eq("status", "active")
+          .order("name")
+          .limit(200),
+        deal.conversation_id
+          ? db
+              .from("conversations")
+              .select("id, channel")
+              .eq("id", deal.conversation_id)
+              .eq("workspace_id", ctx.workspaceId)
+              .maybeSingle()
+          : deal.contact_id
+            ? db
+                .from("conversations")
+                .select("id, channel")
+                .eq("workspace_id", ctx.workspaceId)
+                .eq("contact_id", deal.contact_id)
+                .eq("channel", "whatsapp")
+                .limit(1)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      if (!propsRes.error) {
+        dealProposals = (propsRes.data ?? []) as ProposalRow[];
+      } else if (!isMissingProposalsTableError(propsRes.error)) {
+        console.warn("[deal/page] erro ao carregar propostas:", propsRes.error.message);
+      }
+      if (!tplsRes.error) {
+        proposalTemplates = (tplsRes.data ?? []) as ProposalTemplateRow[];
+      }
+      catalogProducts = (prodsRes.data ?? []).map((p) => {
+        const parsed = parseProductDetails(p as Record<string, unknown>);
+        return {
+          id: p.id as string,
+          name: p.name as string,
+          sku: (p.sku as string | null) ?? null,
+          category: (p.category as string | null) ?? null,
+          location: parsed.location,
+          price: Number(p.price) || 0,
+          recurrence: (p.recurrence as string) || "one_time",
+          attributes: parsed.attributes,
+        };
+      });
+      hasWhatsappConversation = waConvRes.data?.channel === "whatsapp";
+    } catch (err) {
+      console.warn("[deal/page] falha isolada ao carregar propostas:", err);
+    }
+  }
 
   const stages = stagesRes.data ?? [];
   const stage = stages.find((s) => s.id === deal.stage_id);
@@ -116,6 +196,17 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
             canEdit={ctx.can("deals", "U")}
             canDelete={ctx.can("deals", "D")}
           />
+
+          {proposalsEnabled && (
+            <DealProposalsPanel
+              dealId={deal.id}
+              proposals={dealProposals}
+              templates={proposalTemplates}
+              products={catalogProducts}
+              canEdit={ctx.can("deals", "U")}
+              hasWhatsappConversation={hasWhatsappConversation}
+            />
+          )}
 
           <section className="space-y-2">
             <h2 className="text-sm font-semibold text-zinc-900">Atividades do negócio</h2>

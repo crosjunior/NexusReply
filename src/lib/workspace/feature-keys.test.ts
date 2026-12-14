@@ -8,8 +8,9 @@ import {
 } from "./feature-keys";
 
 describe("workspace feature-keys", () => {
-  it("nasce com todas as chaves desligadas por padrão e todas as 10 chaves da evolução disponíveis", () => {
-    expect(WORKSPACE_FEATURES.length).toBe(10);
+  it("nasce com todas as chaves desligadas por padrão e todas as 11 chaves da evolução disponíveis", () => {
+    expect(WORKSPACE_FEATURES.length).toBe(11);
+    expect(WORKSPACE_FEATURES.some((f) => f.key === "proposals")).toBe(true);
     for (const f of WORKSPACE_FEATURES) {
       expect(f.available).toBe(true);
       expect(isFeatureEnabled(undefined, f.key)).toBe(false);

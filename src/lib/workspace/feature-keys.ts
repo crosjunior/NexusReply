@@ -8,7 +8,8 @@ export type WorkspaceFeatureKey =
   | "mfa_required_roles"
   | "qualification_v2"
   | "round_robin"
-  | "no_reply_radar";
+  | "no_reply_radar"
+  | "proposals";
 
 export interface WorkspaceFeatureMeta {
   key: WorkspaceFeatureKey;
@@ -123,6 +124,14 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Radar de conversas sem resposta",
     description: "Monitora conversas em atendimento humano sem retorno no horário comercial, alertando o responsável e escalando ao gestor no dobro do prazo.",
     package: "P7",
+    available: true,
+    adminOnly: false,
+  },
+  {
+    key: "proposals",
+    label: "Propostas comerciais em PDF",
+    description: "Gera propostas comerciais numeradas e versionadas em PDF a partir do catálogo e permite envio direto pelo WhatsApp.",
+    package: "P11",
     available: true,
     adminOnly: false,
   },

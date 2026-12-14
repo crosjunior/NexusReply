@@ -312,6 +312,30 @@ export async function sendEvolutionImage(
   );
 }
 
+/** Envia documento (PDF/anexo por URL) com legenda via Evolution API */
+export async function sendEvolutionDocument(
+  instanceName = DEFAULT_INSTANCE_NAME,
+  to: string,
+  opts: { url: string; filename: string; caption?: string; mimetype?: string },
+  cfg: EvolutionConfig = {},
+): Promise<SendResult> {
+  return await evoFetch<SendResult>(
+    `/message/sendMedia/${encodeURIComponent(instanceName)}`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        number: evolutionRecipient(to),
+        mediatype: "document",
+        mimetype: opts.mimetype ?? "application/pdf",
+        fileName: opts.filename,
+        media: opts.url,
+        caption: opts.caption ?? "",
+      }),
+    },
+    cfg,
+  );
+}
+
 /** Marca a mensagem recebida como lida (ticks azuis) */
 export async function markEvolutionRead(
   instanceName: string,
