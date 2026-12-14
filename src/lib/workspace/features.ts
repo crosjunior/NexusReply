@@ -1,0 +1,75 @@
+import "server-only";
+import * as React from "react";
+import { admin } from "../supabase/admin";
+import { workspaceSettingsCache } from "../cache/server-ttl";
+import {
+  getFeatureConfig,
+  isFeatureEnabled,
+  type WorkspaceFeatureConfig,
+  type WorkspaceFeatureKey,
+} from "./feature-keys";
+
+const SETTINGS_TTL_MS = 15_000;
+
+type CacheFn = <T extends (...args: never[]) => unknown>(fn: T) => T;
+const requestCache: CacheFn =
+  typeof (React as { cache?: CacheFn }).cache === "function"
+    ? (React as { cache: CacheFn }).cache
+    : <T extends (...args: never[]) => unknown>(fn: T) => fn;
+
+/**
+ * Carrega `workspaces.settings` com deduplicação por request (`React.cache`)
+ * e cache em memória por 15s (`workspaceSettingsCache`) compartilhado com o worker.
+ */
+export const loadWorkspaceSettingsCached = requestCache(
+  async (workspaceId: string): Promise<Record<string, unknown>> => {
+    if (!workspaceId) return {};
+    const hit = workspaceSettingsCache.get(workspaceId);
+    if (hit !== undefined) return hit;
+
+    const { data, error } = await admin()
+      .from("workspaces")
+      .select("settings")
+      .eq("id", workspaceId)
+      .maybeSingle();
+
+    if (error) {
+      console.warn("[workspace/features] falha ao ler settings:", error.message);
+      return {};
+    }
+
+    const settings =
+      data?.settings && typeof data.settings === "object" && !Array.isArray(data.settings)
+        ? (data.settings as Record<string, unknown>)
+        : {};
+    workspaceSettingsCache.set(workspaceId, settings, SETTINGS_TTL_MS);
+    return settings;
+  },
+);
+
+/**
+ * Verifica se uma chave de recurso está ligada para o workspace.
+ * Nunca lança exceção; em caso de erro ou ausência, retorna `false` (desligado).
+ */
+export async function isWorkspaceFeatureEnabled(
+  workspaceId: string,
+  key: WorkspaceFeatureKey,
+): Promise<boolean> {
+  try {
+    if (!workspaceId) return false;
+    const settings = await loadWorkspaceSettingsCached(workspaceId);
+    return isFeatureEnabled(settings, key);
+  } catch (err) {
+    console.warn("[workspace/features] erro ao avaliar feature flag:", key, err);
+    return false;
+  }
+}
+
+export async function loadWorkspaceFeatureConfig(workspaceId: string): Promise<WorkspaceFeatureConfig> {
+  try {
+    const settings = await loadWorkspaceSettingsCached(workspaceId);
+    return getFeatureConfig(settings);
+  } catch {
+    return getFeatureConfig(null);
+  }
+}
