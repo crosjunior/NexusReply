@@ -10,59 +10,65 @@ import { DealsBoard, type BoardDeal, type BoardStage } from "@/components/crm/De
 export const dynamic = "force-dynamic";
 
 export default async function DealsPage({ searchParams }: { searchParams: Promise<{ pipeline?: string }> }) {
-  const { pipeline: pipelineParam } = await searchParams;
-  const ctx = await getCrmContext();
+  const [{ pipeline: pipelineParam }, ctx] = await Promise.all([searchParams, getCrmContext()]);
   await ensureCrmDefaults(ctx.workspaceId);
   const db = admin();
 
-  const [pipelinesRes, contactsRes, companiesRes, members] = await Promise.all([
+  const fetchStages = (pipelineId: string) =>
+    db
+      .from("pipeline_stages")
+      .select("id, name, position, probability, color, max_days, required_fields, is_won, is_lost, exit_criteria")
+      .eq("pipeline_id", pipelineId)
+      .order("position")
+      .limit(50);
+
+  const fetchDeals = async (pipelineId: string) => {
+    const baseCols =
+      "id, title, value, recurring_value, probability, stage_id, status, source, conversation_id, contact_id, company_id, owner_user_id, expected_close_date, stage_entered_at, created_at, lost_reason";
+    const withOrigin = await db
+      .from("deals")
+      .select(`${baseCols}, contacts(name, username, phone_number, channel, origin), companies(name, trade_name)`)
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("pipeline_id", pipelineId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(250);
+    if (!withOrigin.error) return withOrigin;
+    return db
+      .from("deals")
+      .select(`${baseCols}, contacts(name, username, phone_number, channel), companies(name, trade_name)`)
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("pipeline_id", pipelineId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(250);
+  };
+
+  const [pipelinesRes, contactsRes, companiesRes, members, preStagesRes, preDealsRes] = await Promise.all([
     db
       .from("pipelines")
       .select("id, name, is_default, kind")
       .eq("workspace_id", ctx.workspaceId)
       .eq("archived", false)
       .order("is_default", { ascending: false })
-      .order("position"),
+      .order("position")
+      .limit(50),
     db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(150),
     db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(150),
     loadMembers(ctx.workspaceId),
+    pipelineParam ? fetchStages(pipelineParam) : Promise.resolve(null),
+    pipelineParam ? fetchDeals(pipelineParam) : Promise.resolve(null),
   ]);
 
   const pipelines = pipelinesRes.data ?? [];
   const current = pipelines.find((p) => p.id === pipelineParam) ?? pipelines[0];
+  const usedPrefetched = Boolean(current && pipelineParam && current.id === pipelineParam);
 
-  const [stagesRes, dealsRes] = await Promise.all([
-    current
-      ? db
-          .from("pipeline_stages")
-          .select("id, name, position, probability, color, max_days, required_fields, is_won, is_lost, exit_criteria")
-          .eq("pipeline_id", current.id)
-          .order("position")
-      : Promise.resolve({ data: [] }),
-    current
-      ? (async () => {
-          const baseCols =
-            "id, title, value, recurring_value, probability, stage_id, status, source, conversation_id, contact_id, company_id, owner_user_id, expected_close_date, stage_entered_at, created_at, lost_reason";
-          const withOrigin = await db
-            .from("deals")
-            .select(`${baseCols}, contacts(name, username, phone_number, channel, origin), companies(name, trade_name)`)
-            .eq("workspace_id", ctx.workspaceId)
-            .eq("pipeline_id", current.id)
-            .is("deleted_at", null)
-            .order("created_at", { ascending: false })
-            .limit(250);
-          if (!withOrigin.error) return withOrigin;
-          return db
-            .from("deals")
-            .select(`${baseCols}, contacts(name, username, phone_number, channel), companies(name, trade_name)`)
-            .eq("workspace_id", ctx.workspaceId)
-            .eq("pipeline_id", current.id)
-            .is("deleted_at", null)
-            .order("created_at", { ascending: false })
-            .limit(250);
-        })()
-      : Promise.resolve({ data: [] }),
-  ]);
+  const [stagesRes, dealsRes] = usedPrefetched
+    ? [preStagesRes ?? { data: [] }, preDealsRes ?? { data: [] }]
+    : current
+      ? await Promise.all([fetchStages(current.id), fetchDeals(current.id)])
+      : [{ data: [] }, { data: [] }];
 
   return (
     <div className="space-y-5 p-4 sm:p-6">

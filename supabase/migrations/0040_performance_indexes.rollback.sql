@@ -1,0 +1,10 @@
+-- Rollback da migration 0040_performance_indexes.sql
+drop index if exists public.idx_workspace_members_ws_status;
+drop index if exists public.idx_notifications_ws_unread;
+drop index if exists public.idx_tickets_ws_open_active;
+drop index if exists public.idx_contacts_ws_active_interaction;
+drop index if exists public.idx_contacts_ws_created_desc;
+drop index if exists public.idx_deals_ws_status_active;
+drop index if exists public.idx_deals_ws_pipeline_created;
+drop index if exists public.idx_conversations_ws_queue_last_msg;
+drop index if exists public.idx_conversations_ws_status_last_msg;

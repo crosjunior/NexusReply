@@ -23,43 +23,49 @@ export default async function CompanyAdminPage({
 }: {
   searchParams?: Promise<{ aba?: string; mfa_enroll?: string }>;
 }) {
-  const sp = (await searchParams) ?? {};
-  const ctx = await getCrmContext();
+  const [resolvedSp, ctx] = await Promise.all([
+    searchParams ?? Promise.resolve({} as { aba?: string; mfa_enroll?: string }),
+    getCrmContext(),
+  ]);
+  const sp = resolvedSp ?? {};
   await ensureCrmDefaults(ctx.workspaceId);
   const db = admin();
   const isCompanyAdmin = !ctx.isReadOnlyGroupViewer && (ctx.profile === "administrador" || ctx.isSuperAdmin);
 
-  const wsSelectWithSlug = await db
-    .from("workspaces")
-    .select("id, name, slug, legal_name, trade_name, cnpj, segment, company_size, service_nature, website, phone, contact_email, dpo_name, dpo_email, privacy_policy_url, terms_url, timezone, brand, settings")
-    .eq("id", ctx.workspaceId)
-    .single();
-  const wsRes = !wsSelectWithSlug.error
-    ? wsSelectWithSlug
-    : await db
-        .from("workspaces")
-        .select("id, name, legal_name, trade_name, cnpj, segment, company_size, service_nature, website, phone, contact_email, dpo_name, dpo_email, privacy_policy_url, terms_url, timezone, brand, settings")
-        .eq("id", ctx.workspaceId)
-        .single();
-
-  const [teamsRes, queuesRes, membersRes, slasRes, cfRes, privRes, auditRes, userProfile, groupsData] =
+  const [wsRes, teamsRes, queuesRes, membersRes, slasRes, cfRes, privRes, auditRes, userProfile, groupsData] =
     await Promise.all([
-      db.from("teams").select("id, name, kind, description, capacity").eq("workspace_id", ctx.workspaceId).order("name"),
-      db.from("queues").select("id, name, description, channels, is_default").eq("workspace_id", ctx.workspaceId).order("name"),
+      (async () => {
+        const withSlug = await db
+          .from("workspaces")
+          .select("id, name, slug, legal_name, trade_name, cnpj, segment, company_size, service_nature, website, phone, contact_email, dpo_name, dpo_email, privacy_policy_url, terms_url, timezone, brand, settings")
+          .eq("id", ctx.workspaceId)
+          .single();
+        if (!withSlug.error) return withSlug;
+        return db
+          .from("workspaces")
+          .select("id, name, legal_name, trade_name, cnpj, segment, company_size, service_nature, website, phone, contact_email, dpo_name, dpo_email, privacy_policy_url, terms_url, timezone, brand, settings")
+          .eq("id", ctx.workspaceId)
+          .single();
+      })(),
+      db.from("teams").select("id, name, kind, description, capacity").eq("workspace_id", ctx.workspaceId).order("name").limit(100),
+      db.from("queues").select("id, name, description, channels, is_default").eq("workspace_id", ctx.workspaceId).order("name").limit(100),
       db
         .from("workspace_members")
         .select("user_id, email, display_name, job_title, access_profile, status, team_id, capacity")
-        .eq("workspace_id", ctx.workspaceId),
+        .eq("workspace_id", ctx.workspaceId)
+        .limit(200),
       db
         .from("sla_policies")
         .select("id, name, priority, first_response_minutes, resolution_minutes")
         .eq("workspace_id", ctx.workspaceId)
-        .order("first_response_minutes"),
+        .order("first_response_minutes")
+        .limit(50),
       db
         .from("custom_field_definitions")
         .select("id, object, key, label, field_type, required, sensitive, options")
         .eq("workspace_id", ctx.workspaceId)
-        .order("object"),
+        .order("object")
+        .limit(200),
       db
         .from("privacy_requests")
         .select("id, requester_name, requester_email, type, status, due_at, notes, created_at")

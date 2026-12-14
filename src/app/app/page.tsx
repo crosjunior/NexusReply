@@ -23,7 +23,7 @@ import { fmtMoney } from "@/lib/crm/format";
 import { toTenantHref } from "@/lib/company/slug";
 
 export default async function Dashboard() {
-  const { supabase, workspaceId, activeSlug } = await requireSession();
+  const { workspaceId, activeSlug } = await requireSession();
   const tHref = (href: string) => toTenantHref(href, activeSlug);
   const db = admin();
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
@@ -44,24 +44,24 @@ export default async function Dashboard() {
     pendingActivitiesRes,
     companiesCountRes,
   ] = await Promise.all([
-    supabase.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
-    supabase
+    db.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
+    db
       .from("contacts")
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
       .gte("created_at", since),
-    supabase.from("flows").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
-    supabase
+    db.from("flows").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId),
+    db
       .from("flows")
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
       .eq("status", "published"),
-    supabase
+    db
       .from("flow_sessions")
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
       .gte("created_at", since),
-    supabase
+    db
       .from("conversations")
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
@@ -98,8 +98,6 @@ export default async function Dashboard() {
   const igTotal = Math.max(0, totalMsgs - waTotal);
   const igRecent = Math.max(0, recentMsgs - waRecent);
 
-  const openConvsRes = openConvs;
-  void openConvsRes;
   const openDeals = dealsRes.data ?? [];
   const openDealsValue = openDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
   const openTickets = ticketsRes.data ?? [];

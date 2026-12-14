@@ -261,6 +261,7 @@ export async function saveTeam(input: { id?: string; name: string; kind: string;
       await db.from("teams").insert({ ...payload, workspace_id: ctx.workspaceId });
     }
     await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: input.id ? "update" : "create", entity: "team", summary: `Equipe "${payload.name}" salva` });
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
   } catch (err) {
@@ -274,6 +275,7 @@ export async function deleteTeam(id: string): Promise<ActionResult> {
     assertCan(ctx, "teams", "D");
     assertAdminForDelete(ctx);
     await admin().from("teams").delete().eq("id", id).eq("workspace_id", ctx.workspaceId);
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
   } catch (err) {

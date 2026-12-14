@@ -22,14 +22,16 @@ export default async function InboxPage({
     .from("queues")
     .select("id, name, area, description")
     .eq("workspace_id", workspaceId)
-    .order("name");
+    .order("name")
+    .limit(100);
 
   if (qRes.error) {
     const fallback = await db
       .from("queues")
       .select("id, name, description")
       .eq("workspace_id", workspaceId)
-      .order("name");
+      .order("name")
+      .limit(100);
     queues = ((fallback.data ?? []) as Omit<InboxQueue, "area">[]).map((q) => ({ ...q, area: "relationship" }));
   } else {
     queues = (qRes.data ?? []) as InboxQueue[];

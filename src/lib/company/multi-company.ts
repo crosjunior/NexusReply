@@ -1,6 +1,6 @@
 import "server-only";
 import { admin } from "../supabase/admin";
-import { accessibleCompaniesCache } from "../cache/server-ttl";
+import { accessibleCompaniesCache, userProfileCache } from "../cache/server-ttl";
 import {
   canMutateCompany,
   filterActiveCompanies,
@@ -72,24 +72,40 @@ export async function listAccessibleCompaniesForUser(
   if (cached) return cached;
 
   const db = admin();
+  const shouldFetchSuperAdminWs = isSuperAdmin && isPlatformSuperAdmin(userEmail);
 
-  let directRows: Array<Record<string, unknown>> | null = null;
-  {
-    const res = await db
+  // Paraleliza as 3 consultas iniciais independentes (membros diretos, grupos administrados e lista superadmin)
+  const [directInitialRes, adminGroupsRes, allWsInitialRes] = await Promise.all([
+    db
       .from("workspace_members")
       .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, slug, cnpj, is_active)")
       .eq("user_id", userId)
+      .order("created_at"),
+    Promise.resolve(
+      db
+        .from("workspace_group_admins")
+        .select("group_id, workspace_groups(id, name)")
+        .eq("user_id", userId),
+    ).catch(() => ({ data: null, error: { message: "fallback" } })),
+    shouldFetchSuperAdminWs
+      ? db
+          .from("workspaces")
+          .select("id, name, trade_name, slug, cnpj, is_active")
+          .order("created_at", { ascending: true })
+          .limit(40)
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  let directRows: Array<Record<string, unknown>> | null = null;
+  if (!directInitialRes.error) {
+    directRows = (directInitialRes.data ?? []) as Array<Record<string, unknown>>;
+  } else {
+    const fb = await db
+      .from("workspace_members")
+      .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, cnpj)")
+      .eq("user_id", userId)
       .order("created_at");
-    if (!res.error) {
-      directRows = (res.data ?? []) as Array<Record<string, unknown>>;
-    } else {
-      const fb = await db
-        .from("workspace_members")
-        .select("workspace_id, role, access_profile, status, workspaces(id, name, trade_name, cnpj)")
-        .eq("user_id", userId)
-        .order("created_at");
-      directRows = (fb.data ?? []) as Array<Record<string, unknown>>;
-    }
+    directRows = (fb.data ?? []) as Array<Record<string, unknown>>;
   }
 
   const byWs = new Map<
@@ -129,10 +145,8 @@ export async function listAccessibleCompaniesForUser(
 
   // Consulta grupos administrados pelo usuário (fallback silencioso se a migration 0019 ainda não existir)
   try {
-    const { data: adminGroups, error: gErr } = await db
-      .from("workspace_group_admins")
-      .select("group_id, workspace_groups(id, name)")
-      .eq("user_id", userId);
+    const adminGroups = adminGroupsRes.data;
+    const gErr = adminGroupsRes.error;
 
     if (!gErr && adminGroups && adminGroups.length > 0) {
       const groupNameById = new Map<string, string>();
@@ -187,14 +201,9 @@ export async function listAccessibleCompaniesForUser(
   }
 
   // SuperAdmin também enxerga empresas ativas recém-criadas caso haja troca explícita (até 40)
-  if (isSuperAdmin && isPlatformSuperAdmin(userEmail)) {
-    const allWsRes = await db
-      .from("workspaces")
-      .select("id, name, trade_name, slug, cnpj, is_active")
-      .order("created_at", { ascending: true })
-      .limit(40);
-    const allWs = !allWsRes.error
-      ? allWsRes.data
+  if (shouldFetchSuperAdminWs) {
+    const allWs = !allWsInitialRes.error
+      ? allWsInitialRes.data
       : (
           await db
             .from("workspaces")
@@ -255,6 +264,9 @@ export async function listAccessibleCompaniesForUser(
 }
 
 export async function loadUserProfile(userId: string, fallbackEmail: string): Promise<UserProfileRecord> {
+  const cached = userProfileCache.get(userId) as UserProfileRecord | undefined;
+  if (cached) return cached;
+
   try {
     const { data } = await admin()
       .from("user_profiles")
@@ -262,12 +274,16 @@ export async function loadUserProfile(userId: string, fallbackEmail: string): Pr
       .eq("user_id", userId)
       .maybeSingle();
 
-    if (data) return data as UserProfileRecord;
+    if (data) {
+      const profile = data as UserProfileRecord;
+      userProfileCache.set(userId, profile, 60_000);
+      return profile;
+    }
   } catch {
     // Tabela user_profiles ainda não criada
   }
 
-  return {
+  const fallback: UserProfileRecord = {
     user_id: userId,
     full_name: fallbackEmail.split("@")[0] || "Usuário",
     email: fallbackEmail,
@@ -278,6 +294,8 @@ export async function loadUserProfile(userId: string, fallbackEmail: string): Pr
     bio: null,
     phone: null,
   };
+  userProfileCache.set(userId, fallback, 30_000);
+  return fallback;
 }
 
 export async function loadGroupsAndRequestsForUser(
@@ -300,23 +318,30 @@ export async function loadGroupsAndRequestsForUser(
   const db = admin();
 
   try {
-    // 1. Grupos que este usuário administra (com fallback caso migration 0020 ainda não aplicada)
-    let myGroupRows: Array<Record<string, unknown>> | null = null;
-    {
-      const fullRes = await db
+    // Paraleliza consulta de grupos administrados + vínculos da empresa ativa
+    const [fullRes, activeLinksRes] = await Promise.all([
+      db
         .from("workspace_group_admins")
         .select("group_id, role, workspace_groups(id, name, description, group_type, legal_name, cnpj, segment, website, phone, contact_email, address, logo_url)")
+        .eq("user_id", userId),
+      db
+        .from("workspace_group_companies")
+        .select("id, group_id, workspace_id, status, access_mode, direction, requested_by_email, expires_at, created_at, workspace_groups(id, name), workspaces(id, name, trade_name, cnpj)")
+        .eq("workspace_id", activeWorkspaceId)
+        .in("status", ["pending", "accepted"])
+        .order("created_at", { ascending: false }),
+    ]);
+
+    let myGroupRows: Array<Record<string, unknown>> | null = null;
+    if (!fullRes.error) {
+      myGroupRows = (fullRes.data ?? []) as Array<Record<string, unknown>>;
+    } else {
+      const fbRes = await db
+        .from("workspace_group_admins")
+        .select("group_id, role, workspace_groups(id, name, description)")
         .eq("user_id", userId);
-      if (!fullRes.error) {
-        myGroupRows = (fullRes.data ?? []) as Array<Record<string, unknown>>;
-      } else {
-        const fbRes = await db
-          .from("workspace_group_admins")
-          .select("group_id, role, workspace_groups(id, name, description)")
-          .eq("user_id", userId);
-        if (fbRes.error) return empty;
-        myGroupRows = (fbRes.data ?? []) as Array<Record<string, unknown>>;
-      }
+      if (fbRes.error) return empty;
+      myGroupRows = (fbRes.data ?? []) as Array<Record<string, unknown>>;
     }
 
     const myGroupIds = (myGroupRows ?? []).map((r) => r.group_id as string).filter(Boolean);
@@ -404,13 +429,8 @@ export async function loadGroupsAndRequestsForUser(
       }
     }
 
-    // 2. Vínculos e convites pendentes para a empresa ativa
-    const { data: activeLinks } = await db
-      .from("workspace_group_companies")
-      .select("id, group_id, workspace_id, status, access_mode, direction, requested_by_email, expires_at, created_at, workspace_groups(id, name), workspaces(id, name, trade_name, cnpj)")
-      .eq("workspace_id", activeWorkspaceId)
-      .in("status", ["pending", "accepted"])
-      .order("created_at", { ascending: false });
+    // 2. Vínculos e convites pendentes para a empresa ativa (já buscados em paralelo acima)
+    const activeLinks = activeLinksRes.data;
 
     const companyGroups: Array<{
       linkId: string;
@@ -548,10 +568,17 @@ export async function loadOwnershipOptionsForUser(ctx: {
   const managedGroups: DomainOwnershipGroupOption[] = [];
   const db = admin();
   try {
-    const { data: adminRows } = await db
-      .from("workspace_group_admins")
-      .select("group_id, workspace_groups(id, name)")
-      .eq("user_id", ctx.userId);
+    const [{ data: adminRows }, { data: activeGrpLinks }] = await Promise.all([
+      db
+        .from("workspace_group_admins")
+        .select("group_id, workspace_groups(id, name)")
+        .eq("user_id", ctx.userId),
+      db
+        .from("workspace_group_companies")
+        .select("group_id, workspace_groups(id, name)")
+        .eq("workspace_id", ctx.workspaceId)
+        .eq("status", "accepted"),
+    ]);
 
     const groupIds = (adminRows ?? []).map((r) => r.group_id as string).filter(Boolean);
     if (groupIds.length > 0) {
@@ -581,11 +608,6 @@ export async function loadOwnershipOptionsForUser(ctx: {
     }
 
     // Garante nome de grupos aos quais a empresa ativa pertence mesmo quando usuário não é Admin do Grupo
-    const { data: activeGrpLinks } = await db
-      .from("workspace_group_companies")
-      .select("group_id, workspace_groups(id, name)")
-      .eq("workspace_id", ctx.workspaceId)
-      .eq("status", "accepted");
     for (const row of activeGrpLinks ?? []) {
       const g = firstRel(row.workspace_groups as { id?: string; name?: string } | { id?: string; name?: string }[] | null);
       if (g?.id && !groupNamesById[g.id]) {

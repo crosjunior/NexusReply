@@ -16,18 +16,20 @@ export interface MessageTemplateRow {
   updated_at: string;
 }
 
+const TEMPLATE_COLUMNS = "id, workspace_id, name, category, channel, content, created_at, updated_at";
+
 export async function listMessageTemplates(): Promise<{
   templates: MessageTemplateRow[];
   migrationPending: boolean;
 }> {
   const ctx = await getCrmContext();
   if (!ctx.can("conversations", "R")) return { templates: [], migrationPending: false };
-  const { workspaceId } = await requireSession();
   const { data, error } = await admin()
     .from("message_templates")
-    .select("*")
-    .eq("workspace_id", workspaceId)
-    .order("created_at", { ascending: false });
+    .select(TEMPLATE_COLUMNS)
+    .eq("workspace_id", ctx.workspaceId)
+    .order("created_at", { ascending: false })
+    .limit(100);
 
   if (error) {
     return { templates: [], migrationPending: true };

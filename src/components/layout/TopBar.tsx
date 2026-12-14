@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -23,12 +24,17 @@ import { switchActiveCompanyAction } from "@/app/app/company/multi-company-actio
 import { accessLevelLabel, type AccessibleCompany, type UserProfileRecord } from "@/lib/company/rules";
 import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
 import { getPageHelp } from "@/lib/help/page-help";
-import {
-  CenteredModalPortal,
-  UserProfileModal,
-  UserSecurityModal,
-  type CompanyRoleMemberOption,
-} from "./UserMenuModals";
+import { CenteredModalPortal } from "./CenteredModalPortal";
+import type { CompanyRoleMemberOption } from "./UserMenuModals";
+
+const UserProfileModal = dynamic(
+  () => import("./UserMenuModals").then((m) => m.UserProfileModal),
+  { ssr: false },
+);
+const UserSecurityModal = dynamic(
+  () => import("./UserMenuModals").then((m) => m.UserSecurityModal),
+  { ssr: false },
+);
 
 function ago(iso: string) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -409,7 +415,7 @@ export function TopBar({
         </div>
       </CenteredModalPortal>
 
-      {userProfile && (
+      {profileModalOpen && userProfile && (
         <UserProfileModal
           open={profileModalOpen}
           onClose={() => setProfileModalOpen(false)}
@@ -420,10 +426,12 @@ export function TopBar({
         />
       )}
 
-      <UserSecurityModal
-        open={securityModalOpen}
-        onClose={() => setSecurityModalOpen(false)}
-      />
+      {securityModalOpen && (
+        <UserSecurityModal
+          open={securityModalOpen}
+          onClose={() => setSecurityModalOpen(false)}
+        />
+      )}
     </header>
   );
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Crop, KeyRound, Lock, Save, ShieldCheck, Upload, UserCircle, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -10,6 +9,9 @@ import { MfaSetupCard } from "@/components/company/MfaSetupCard";
 import { LogoCropModal } from "@/components/company/LogoCropModal";
 import type { UserProfileRecord } from "@/lib/company/rules";
 import { Field } from "@/components/ui/Modal";
+import { CenteredModalPortal } from "./CenteredModalPortal";
+
+export { CenteredModalPortal };
 
 export interface CompanyRoleMemberOption {
   user_id: string;
@@ -46,49 +48,6 @@ export function getRoleLevel(jobTitle?: string | null, accessProfile?: string | 
   if (p === "diretor") return 6;
   if (p === "gerente") return 5;
   return 1;
-}
-
-export function CenteredModalPortal({
-  open,
-  onClose,
-  maxWidthClass = "max-w-xl",
-  children,
-}: {
-  open: boolean;
-  onClose: () => void;
-  maxWidthClass?: string;
-  children: React.ReactNode;
-}) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open || !mounted) return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <div
-        className={`w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-2xl`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {children}
-      </div>
-    </div>,
-    document.body,
-  );
 }
 
 export function UserProfileModal({
