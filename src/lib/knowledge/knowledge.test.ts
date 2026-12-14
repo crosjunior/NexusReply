@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { daysLeftToRestore, knowledgeArchiveCutoff } from "./limits";
+import { daysLeftToRestore, knowledgeArchiveCutoff, KNOWLEDGE_RESTORE_DAYS, MAX_KNOWLEDGE_FILE_BYTES } from "./limits";
 import { detectDocumentSourceType, parseAndChunkContent, splitTextIntoUploadParts } from "./parser";
 import { extractKnowledgeSearchTerms, rankKnowledgeChunk } from "./search";
 
@@ -72,5 +72,69 @@ describe("busca lexical e ranqueamento da base de conhecimento", () => {
     const scoreStore = rankKnowledgeChunk(storeChunk, "tem a loja luz da lua?", 0.5);
     const scoreGeneric = rankKnowledgeChunk(genericChunk, "tem a loja luz da lua?", 0.5);
     expect(scoreStore).toBeGreaterThan(scoreGeneric + 10);
+  });
+});
+
+describe("caracterização P1 — tipos, chunking, limites e ranqueamento", () => {
+  it("detecta todos os tipos de extensão suportados", () => {
+    expect(detectDocumentSourceType("catalogo.PDF")).toBe("pdf");
+    expect(detectDocumentSourceType("manual.docx")).toBe("docx");
+    expect(detectDocumentSourceType("contrato.doc")).toBe("docx");
+    expect(detectDocumentSourceType("tabela.xlsx")).toBe("xlsx");
+    expect(detectDocumentSourceType("planilha.xls")).toBe("xlsx");
+    expect(detectDocumentSourceType("dados.csv")).toBe("csv");
+    expect(detectDocumentSourceType("guia.markdown")).toBe("md");
+    expect(detectDocumentSourceType("notas.txt")).toBe("txt");
+    expect(detectDocumentSourceType("sem-extensao")).toBe("txt");
+  });
+
+  it("gera contentJson e chunks consistentes para md, txt e url", () => {
+    const mdRes = parseAndChunkContent("Guia Geral", "md", "# Regras\nTexto inicial.\n\n# Prazos\nAté 10 dias.");
+    expect(mdRes.sourceType).toBe("md");
+    expect(mdRes.contentJson.total_sections).toBe(2);
+    expect(mdRes.chunks).toHaveLength(2);
+    expect(mdRes.chunks[0].content).toBe("[Regras]\nTexto inicial.");
+    expect(mdRes.chunks[1].metadata.section).toBe("Prazos");
+
+    const txtRes = parseAndChunkContent("FAQ", "txt", "Atendimento:\n\nSegunda a sexta das 9h às 18h.");
+    expect(txtRes.sourceType).toBe("txt");
+    expect(txtRes.chunks[0].content).toBe("[Atendimento]\nSegunda a sexta das 9h às 18h.");
+
+    const urlRes = parseAndChunkContent("Site Oficial", "url", "Bem-vindo à página institucional.", {
+      url: "https://exemplo.com.br/sobre",
+    });
+    expect(urlRes.sourceType).toBe("url");
+    expect(urlRes.contentJson.metadata).toEqual({ url: "https://exemplo.com.br/sobre" });
+    expect(urlRes.chunks[0].metadata.url).toBe("https://exemplo.com.br/sobre");
+  });
+
+  it("preserva splitTextIntoUploadParts vazio e pequeno", () => {
+    expect(splitTextIntoUploadParts("   ")).toEqual([]);
+    expect(splitTextIntoUploadParts("texto curto", 100)).toEqual(["texto curto"]);
+  });
+
+  it("trava constantes de limite de arquivo e prazo de restauração", () => {
+    expect(MAX_KNOWLEDGE_FILE_BYTES).toBe(5 * 1024 * 1024);
+    expect(KNOWLEDGE_RESTORE_DAYS).toBe(30);
+  });
+
+  it("mantém ranqueamento consistente em 3 cenários de busca", () => {
+    // 1) Cobertura completa de termos supera correspondência parcial
+    const fullChunk = "Horário de funcionamento aos domingos: das 12h às 20h.";
+    const partialChunk = "Horário de entrega de fornecedores na doca.";
+    expect(rankKnowledgeChunk(fullChunk, "horário funcionamento domingo", 0.5)).toBeGreaterThan(
+      rankKnowledgeChunk(partialChunk, "horário funcionamento domingo", 0.5),
+    );
+
+    // 2) Frase exata supera termos soltos separados
+    const exactChunk = "Tabela de valores do Piso 2 Comercial disponível no anexo.";
+    const scatteredChunk = "Área comercial com tabela atualizada no piso térreo.";
+    expect(rankKnowledgeChunk(exactChunk, "piso 2 comercial", 1)).toBeGreaterThan(
+      rankKnowledgeChunk(scatteredChunk, "piso 2 comercial", 1),
+    );
+
+    // 3) Consulta vazia ou sem correspondência preserva baseRank
+    expect(rankKnowledgeChunk("Conteúdo qualquer", "", 2.5)).toBe(2.5);
+    expect(rankKnowledgeChunk("Conteúdo qualquer", "xyzabc999", 2.5)).toBe(2.5);
   });
 });

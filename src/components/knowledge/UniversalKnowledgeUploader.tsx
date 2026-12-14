@@ -19,12 +19,17 @@ import {
   importKnowledgeItemAction,
   uploadKnowledgeDocumentPartAction,
 } from "@/app/app/knowledge/actions";
+import { importKnowledgeFileAction } from "@/app/app/knowledge/file-import-action";
 import {
   detectDocumentSourceType,
   splitTextIntoUploadParts,
 } from "@/lib/knowledge/parser";
 import { knowledgeLimitMessage, MAX_KNOWLEDGE_FILE_BYTES } from "@/lib/knowledge/limits";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
+
+function isServerExtractedFile(fileName: string): boolean {
+  return /\.(pdf|docx|doc|xlsx|xls|csv)$/i.test(fileName);
+}
 
 interface FileEntry {
   file: File;
@@ -81,20 +86,19 @@ export function UniversalKnowledgeUploader({
         ]);
       };
 
-      // Tenta ler como texto; para binários (pdf/docx), o fallback é gerado
-      if (file.name.match(/\.(txt|md|csv|json)$/i)) {
-        reader.readAsText(file);
-      } else {
-        // Para PDF/DOCX/XLSX: extrai prévia com metadados do arquivo
+      // PDF, Word, Excel e CSV são extraídos no servidor; texto/Markdown seguem leitura local
+      if (isServerExtractedFile(file.name)) {
         setFiles((prev) => [
           ...prev,
           {
             file,
             title: file.name,
             sourceType,
-            textPreview: `Documento: ${file.name} - Tamanho: ${Math.round(file.size / 1024)} KB. Indexado para consulta da IA.`,
+            textPreview: "",
           },
         ]);
+      } else {
+        reader.readAsText(file);
       }
     });
   }
@@ -113,6 +117,7 @@ export function UniversalKnowledgeUploader({
         title: string;
         sourceType: DocumentSourceType;
         content?: string;
+        file?: File;
         url?: string;
         fileSize?: number;
         clear: () => void;
@@ -123,7 +128,7 @@ export function UniversalKnowledgeUploader({
         itemsToIngest.push({
           title: f.title,
           sourceType: f.sourceType,
-          content: f.textPreview,
+          ...(isServerExtractedFile(f.file.name) ? { file: f.file } : { content: f.textPreview }),
           fileSize: f.file.size,
           clear: () => setFiles((prev) => prev.filter((x) => x !== f)),
         });
@@ -177,7 +182,29 @@ export function UniversalKnowledgeUploader({
       // Um item por requisição (e em fatias < 240 KB quando grande): evita erro 413 e React #441
       let count = 0;
       const failures: string[] = [];
-      for (const [index, { clear, ...item }] of itemsToIngest.entries()) {
+      for (const [index, { clear, file, ...item }] of itemsToIngest.entries()) {
+        if (file) {
+          setStatusMessage(`Indexando ${index + 1} de ${itemsToIngest.length}: ${item.title}`);
+          const fd = new FormData();
+          fd.set("baseId", baseId);
+          fd.set("file", file);
+          const res = await importKnowledgeFileAction(fd).catch(() => ({
+            ok: false,
+            count: 0,
+            error: "Falha de comunicação com o servidor. Tente novamente.",
+            limitReached: false,
+          }));
+          count += res.count;
+          if (res.ok) clear();
+          if (res.error) failures.push(`${item.title}: ${res.error}`);
+          if (res.limitReached) {
+            const notTried = itemsToIngest.length - index - 1;
+            if (notTried > 0) failures.push(`${notTried} item(ns) restante(s) não foram importados.`);
+            break;
+          }
+          continue;
+        }
+
         const contentLen = item.content?.length ?? 0;
         if (item.sourceType !== "url" && contentLen > 240_000 && item.content) {
           const parts = splitTextIntoUploadParts(item.content, 240_000);
