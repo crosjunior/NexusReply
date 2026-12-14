@@ -29,6 +29,11 @@ import {
 } from "./bot-control";
 import { scheduleAiReplyBatch } from "./message-batching";
 import { runWaAiAttendanceReply } from "./wa-ai-reply";
+import {
+  handleInstagramAiReply,
+  isInstagramWindowOpen,
+  transcribeInstagramAudioUrl,
+} from "./ig-agent-reply";
 import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
 import { classifyConversationTopic } from "../crm/agent-analytics";
 
@@ -377,10 +382,14 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
       if (ev.kind === "comment") return await handleComment(ctx, ev);
 
       const isPostback = ev.kind === "postback";
+      const audioAtt =
+        ev.kind === "message"
+          ? ev.attachments?.find((a) => a.type === "audio" && Boolean(a.payload?.url))
+          : undefined;
       const inserted = await insertInbound(ctx, {
         mid: ev.mid,
         text: isPostback ? ev.title : ev.text || attachmentLabel(ev),
-        kind: isPostback ? "postback" : ev.storyReply ? "story_reply" : isStoryMention(ev) ? "story_mention" : "text",
+        kind: isPostback ? "postback" : ev.storyReply ? "story_reply" : isStoryMention(ev) ? "story_mention" : audioAtt ? "audio" : "text",
         payload: isPostback ? { payload: ev.payload } : { attachments: ev.attachments, quick_reply: ev.quickReplyPayload, story: ev.storyReply },
         direction: "in",
         source: "user",
@@ -388,12 +397,75 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
       });
       if (!inserted) return "ignored"; // duplicado
 
-      const inboundText = isPostback ? ev.title : ev.text;
-      if (await handleInboundBotControlAndOptOut(ctx, wsSettings, inboundText)) return "done";
+      let effectiveIgText = isPostback ? ev.title : ev.text;
+      const igOptedOut = isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact);
+
+      if (
+        audioAtt?.payload?.url &&
+        !igOptedOut &&
+        isFeatureEnabled(wsSettings, "instagram_ai_agent") &&
+        isFeatureEnabled(wsSettings, "audio_transcription")
+      ) {
+        let igTranscript: string | null = null;
+        try {
+          const tr = await transcribeInstagramAudioUrl(audioAtt.payload.url, {
+            preferredProvider: getFeatureConfig(wsSettings).transcription_provider,
+            workspaceId: account.workspace_id,
+          });
+          if (tr.ok && tr.text) {
+            igTranscript = tr.text;
+            await db
+              .from("messages")
+              .update({
+                text: tr.text,
+                payload: {
+                  attachments: ev.attachments,
+                  transcript: tr.text,
+                  transcription_provider: tr.provider,
+                  transcription_model: tr.model,
+                },
+              })
+              .eq("mid", ev.mid);
+            await db
+              .from("conversations")
+              .update({ last_message_preview: tr.text.slice(0, 120) })
+              .eq("id", conversation.id);
+          }
+        } catch (err) {
+          console.warn("[processEvent] falha isolada na transcrição de áudio IG:", err);
+        }
+
+        if (igTranscript) {
+          effectiveIgText = igTranscript;
+        } else {
+          const canReplyAudioErr =
+            conversation.status === "bot" &&
+            !(isFeatureEnabled(wsSettings, "bot_control_v2") && isBotPaused(conversation)) &&
+            isInstagramWindowOpen(contact.window_expires_at);
+          if (canReplyAudioErr) {
+            const fallbackMsg =
+              "Recebi seu áudio, mas não consegui transcrevê-lo agora. Pode me enviar por texto, por favor?";
+            try {
+              const sent = await sendMessage(
+                token,
+                { id: contact.igsid! },
+                { text: fallbackMsg },
+                { igUserId: account.ig_user_id },
+              );
+              await recordOutbound(ctx, { mid: sent.message_id, text: fallbackMsg, kind: "text", source: "bot" });
+            } catch (sendErr) {
+              console.warn("[processEvent] falha ao pedir texto após erro de áudio IG:", sendErr);
+            }
+          }
+          return "done";
+        }
+      }
+
+      if (await handleInboundBotControlAndOptOut(ctx, wsSettings, effectiveIgText)) return "done";
 
       // ---- clique em botão / quick reply --------------------------------
       const rawPayload = isPostback ? ev.payload : ev.quickReplyPayload;
-      console.log("[processEvent] Inbound text/payload:", { isPostback, rawPayload, text: ev.kind === "message" ? ev.text : undefined });
+      console.log("[processEvent] Inbound text/payload:", { isPostback, rawPayload, text: ev.kind === "message" ? effectiveIgText : undefined });
       const pb = decodePayload(rawPayload);
       if (pb) {
         console.log("[processEvent] Decoded payload:", pb);
@@ -405,7 +477,7 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
         }
       }
 
-      const text = isPostback ? ev.title : ev.text;
+      const text = effectiveIgText;
 
       // ---- sessão aguardando resposta -----------------------------------
       const waiting = await latestWaitingSession(contact.id);
@@ -432,9 +504,54 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
       if (kw && (await startFlow(ctx, kw, { type: "dm", text }))) return "done";
 
       const def = pickTrigger(triggers, "default_reply", "");
-      if (def && (await cooldownOk(contact.id, def))) {
-        await startFlow(ctx, def, { type: "dm", text });
+      if (def && (await cooldownOk(contact.id, def)) && (await startFlow(ctx, def, { type: "dm", text }))) {
+        return "done";
       }
+
+      // ---- Agente de IA no Instagram Direct (somente se nenhum fluxo/gatilho respondeu) ----
+      if (
+        ev.kind === "message" &&
+        !ev.isEcho &&
+        text &&
+        isFeatureEnabled(wsSettings, "instagram_ai_agent")
+      ) {
+        try {
+          let scheduled = false;
+          if (isFeatureEnabled(wsSettings, "message_batching") && isInstagramWindowOpen(contact.window_expires_at)) {
+            const igAgent = await findActiveAgentForChannel(account.workspace_id, "instagram", {
+              preferredAgentId: igRouting.agent_id,
+              area: igRouting.area,
+            });
+            if (!(igAgent && matchesHandoffKeyword(igAgent, text))) {
+              const cfg = getFeatureConfig(wsSettings);
+              const batch = await scheduleAiReplyBatch({
+                workspaceId: account.workspace_id,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                channel: "instagram",
+                delaySec: cfg.message_batching_delay_sec,
+              });
+              scheduled = !batch.fallbackImmediate;
+            }
+          }
+
+          if (!scheduled) {
+            await handleInstagramAiReply({
+              account,
+              contact,
+              conversation,
+              ctx,
+              token,
+              wsSettings,
+              igRouting,
+              userMessage: text,
+            });
+          }
+        } catch (err) {
+          console.error("[processEvent] Falha isolada em instagram_ai_agent:", err);
+        }
+      }
+
       return "done";
     })();
 

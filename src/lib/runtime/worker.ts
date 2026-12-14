@@ -23,6 +23,7 @@ import {
   type BatchMessageRow,
 } from "./message-batching";
 import { runWaAiAttendanceReply } from "./wa-ai-reply";
+import { handleInstagramAiReply } from "./ig-agent-reply";
 
 async function loadCtxByContact(contactId: string) {
   const db = admin();
@@ -222,6 +223,31 @@ async function handleAiReplyJob(payload: AiReplyJobPayload) {
           agent,
           userMessage: pending.mergedText,
           history,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("ai_reply timeout (25s)")), AI_REPLY_TIMEOUT_MS),
+        ),
+      ]);
+    } else if (ctx.channel === "instagram" && isFeatureEnabled(wsSettings, "instagram_ai_agent")) {
+      const igAccount = ctx.account as IgAccountRow;
+      const igRouting = resolveChannelRouting(
+        igAccount as unknown as Record<string, unknown>,
+        wsSettings,
+        igAccount.id,
+      );
+      const history = collapsePendingUserTurns(await loadHistory(ctx.conversation.id), pending.mergedText);
+      const AI_REPLY_TIMEOUT_MS = 25_000;
+      await Promise.race([
+        handleInstagramAiReply({
+          account: igAccount,
+          contact: ctx.contact,
+          conversation: ctx.conversation,
+          ctx,
+          token: ctx.token,
+          wsSettings,
+          igRouting,
+          userMessage: pending.mergedText,
+          historyOverride: history,
         }),
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error("ai_reply timeout (25s)")), AI_REPLY_TIMEOUT_MS),
