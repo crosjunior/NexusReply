@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { assertCan, getCrmContext } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import { redirect } from "next/navigation";
 import {
   parseAndChunkContent,
@@ -19,6 +21,8 @@ import {
 import type { KnowledgeEscopo } from "@/lib/cms/types";
 
 export async function createKnowledgeBase(formData: FormData): Promise<void> {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "knowledge", "C");
   const { workspaceId } = await requireSession();
   const name = String(formData.get("name") ?? "").trim();
   const category = String(formData.get("category") ?? "Geral").trim() || "Geral";
@@ -44,6 +48,14 @@ export async function createKnowledgeBase(formData: FormData): Promise<void> {
     console.error("Erro ao criar base:", error.message);
     return;
   }
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "create",
+    entity: "knowledge_base",
+    entityId: data?.id ?? null,
+    summary: `Base de conhecimento "${name}" criada`,
+  });
   revalidatePath("/app/knowledge");
   if (data?.id) {
     redirect(`/app/knowledge/${data.id}`);
@@ -51,6 +63,8 @@ export async function createKnowledgeBase(formData: FormData): Promise<void> {
 }
 
 export async function addDocumentToKnowledgeBase(formData: FormData): Promise<void> {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "knowledge", "C");
   const { workspaceId } = await requireSession();
   const baseId = String(formData.get("baseId") ?? "").trim();
   const title = String(formData.get("title") ?? "").trim();
@@ -122,6 +136,15 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
     chunks: parsed.chunks,
   });
 
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "create",
+    entity: "knowledge_document",
+    entityId: doc.id,
+    summary: `Fonte "${title}" (${sourceType}) adicionada à base ${baseId}`,
+  });
+
   revalidatePath(`/app/knowledge/${baseId}`);
   revalidatePath("/app/knowledge");
 }
@@ -137,6 +160,10 @@ export async function importKnowledgeItemAction(data: {
     fileSize?: number;
   };
 }): Promise<{ ok: boolean; count: number; error?: string; limitReached?: boolean }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "C")) {
+    return { ok: false, count: 0, error: "Seu perfil de acesso não permite adicionar fontes de conhecimento." };
+  }
   const { workspaceId } = await requireSession();
   const db = admin();
   const { baseId, item } = data;
@@ -220,6 +247,14 @@ export async function importKnowledgeItemAction(data: {
       await db.from("knowledge_documents").delete().eq("id", doc.id).eq("workspace_id", workspaceId);
       throw err;
     }
+    await logAudit(workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "create",
+      entity: "knowledge_document",
+      entityId: doc.id,
+      summary: `Fonte "${item.title}" (${item.sourceType}) importada`,
+    });
     revalidatePath(`/app/knowledge/${baseId}`);
     revalidatePath("/app/knowledge");
     return { ok: true, count: 1 };
@@ -245,6 +280,10 @@ export async function uploadKnowledgeDocumentPartAction(input: {
   fileSize?: number;
 }): Promise<{ ok: boolean; documentId?: string; count?: number; error?: string; limitReached?: boolean }> {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("knowledge", "C")) {
+      return { ok: false, error: "Seu perfil de acesso não permite importar fontes de conhecimento." };
+    }
     const { workspaceId } = await requireSession();
     const db = admin();
     const title = input.title.trim();
@@ -480,6 +519,10 @@ export async function refreshOnlineKnowledgeSourcesAction(
   baseId: string,
 ): Promise<{ ok: boolean; updated: number; created: number; skipped: number; error?: string }> {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("knowledge", "U")) {
+      return { ok: false, updated: 0, created: 0, skipped: 0, error: "Seu perfil de acesso não permite atualizar fontes." };
+    }
     const { workspaceId } = await requireSession();
     const db = admin();
 
@@ -557,6 +600,8 @@ export async function refreshOnlineKnowledgeSourcesAction(
 
 /** Bases nunca são excluídas pelo usuário: ficam arquivadas e o worker as remove após o prazo. */
 export async function archiveKnowledgeBase(id: string): Promise<{ ok: false; error: string }> {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "knowledge", "U");
   const { workspaceId } = await requireSession();
   const { error } = await admin()
     .from("knowledge_bases")
@@ -569,11 +614,24 @@ export async function archiveKnowledgeBase(id: string): Promise<{ ok: false; err
     console.error("Erro ao arquivar base:", error.message);
     return { ok: false, error: "Não foi possível arquivar a base. Tente novamente." };
   }
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "archive",
+    entity: "knowledge_base",
+    entityId: id,
+    summary: "Base de conhecimento arquivada",
+    severity: "warning",
+  });
   revalidatePath("/app/knowledge");
   redirect("/app/knowledge?aba=arquivadas");
 }
 
 export async function restoreKnowledgeBase(id: string): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite restaurar bases de conhecimento." };
+  }
   const { workspaceId } = await requireSession();
   const { data, error } = await admin()
     .from("knowledge_bases")
@@ -590,6 +648,14 @@ export async function restoreKnowledgeBase(id: string): Promise<{ ok: boolean; e
   if (!data?.length) {
     return { ok: false, error: `O prazo de ${KNOWLEDGE_RESTORE_DAYS} dias para restaurar esta base terminou.` };
   }
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "restore",
+    entity: "knowledge_base",
+    entityId: id,
+    summary: "Base de conhecimento restaurada",
+  });
   revalidatePath("/app/knowledge");
   return { ok: true };
 }
@@ -598,6 +664,10 @@ export async function deleteKnowledgeDocument(
   docId: string,
   baseId: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "D")) {
+    return { ok: false, error: "Apenas Administradores podem excluir fontes de conhecimento." };
+  }
   const { workspaceId } = await requireSession();
   const { error } = await admin()
     .from("knowledge_documents")
@@ -609,6 +679,15 @@ export async function deleteKnowledgeDocument(
     console.error("Erro ao excluir fonte:", error.message);
     return { ok: false, error: "Não foi possível excluir a fonte. Tente novamente." };
   }
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "delete",
+    entity: "knowledge_document",
+    entityId: docId,
+    summary: `Fonte excluída da base ${baseId}`,
+    severity: "warning",
+  });
   revalidatePath(`/app/knowledge/${baseId}`);
   revalidatePath("/app/knowledge");
   return { ok: true };
@@ -622,6 +701,8 @@ export async function getKnowledgeDocumentContent(docId: string): Promise<{
   content: string;
   updated_at: string;
 } | null> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "R")) return null;
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -661,6 +742,10 @@ export async function updateKnowledgeDocument(input: {
   title: string;
   content: string;
 }): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite editar fontes de conhecimento." };
+  }
   const { workspaceId } = await requireSession();
   const title = input.title.trim();
   const content = input.content.trim();
@@ -719,6 +804,15 @@ export async function updateKnowledgeDocument(input: {
     return { ok: false, error: "Não foi possível reindexar o conteúdo. Salve novamente." };
   }
 
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "update",
+    entity: "knowledge_document",
+    entityId: input.docId,
+    summary: `Fonte "${title}" atualizada na base ${input.baseId}`,
+  });
+
   revalidatePath(`/app/knowledge/${input.baseId}`);
   revalidatePath("/app/knowledge");
   return { ok: true };
@@ -728,6 +822,10 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
   ok: boolean;
   error?: string;
 }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "C")) {
+    return { ok: false, error: "Seu perfil de acesso não permite adicionar imagens à base." };
+  }
   const { workspaceId } = await requireSession();
   const baseId = String(formData.get("baseId") ?? "").trim();
   const title = String(formData.get("title") ?? "").trim();
@@ -804,6 +902,15 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
     })),
   );
 
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "create",
+    entity: "knowledge_image",
+    entityId: doc.id,
+    summary: `Imagem "${finalTitle}" adicionada à base ${baseId}`,
+  });
+
   revalidatePath(`/app/knowledge/${baseId}`);
   revalidatePath("/app/knowledge");
   return { ok: true };
@@ -814,6 +921,10 @@ export async function updateKnowledgeBaseScopeAction(input: {
   escopo: KnowledgeEscopo;
   empreendimentoId: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite alterar o escopo da base." };
+  }
   const { workspaceId } = await requireSession();
   const { error } = await admin()
     .from("knowledge_bases")

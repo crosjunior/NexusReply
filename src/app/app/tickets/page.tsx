@@ -81,6 +81,7 @@ export default async function TicketsPage() {
         members={members.map((m) => ({ id: m.user_id, label: m.name }))}
         currentUserId={ctx.userId}
         canCreate={ctx.can("tickets", "C")}
+        canExport={ctx.can("exports", "E")}
       />
     </div>
   );

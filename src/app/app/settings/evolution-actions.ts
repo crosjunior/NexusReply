@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { getCrmContext } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import {
   DEFAULT_EVOLUTION_URL,
   DEFAULT_INSTANCE_NAME,
@@ -179,6 +181,10 @@ export async function listEvolutionConnections(): Promise<EvolutionState[]> {
 /** Cria automaticamente uma nova instância no Evolution API + registra webhook + vincula ao workspace. */
 export async function createEvolutionConnectionAction(displayName: string) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "C") && !ctx.can("channels", "U")) {
+      return { ok: false, error: "Seu perfil de acesso não permite criar conexões WhatsApp." };
+    }
     const { workspaceId } = await requireSession();
     const label = displayName.trim() || "WhatsApp Atendimento";
     const slug = label
@@ -198,6 +204,15 @@ export async function createEvolutionConnectionAction(displayName: string) {
       workspaceId,
       phoneNumber: "",
       profileName: label,
+    });
+
+    await logAudit(workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "connect",
+      entity: "channel_evolution",
+      entityId: account?.id ?? instanceName,
+      summary: `Conexão WhatsApp Evolution "${label}" (${instanceName}) criada`,
     });
 
     revalidatePath("/app/settings");
@@ -228,6 +243,8 @@ export async function createEvolutionConnectionAction(displayName: string) {
 
 export async function fetchQrCode(instanceName = DEFAULT_INSTANCE_NAME) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite gerar QR Code." };
     const status = await getEvolutionConnectionState(instanceName);
     if (status === "open") {
       return { ok: false, error: "Instância já está conectada. Desconecte primeiro para gerar um novo QR Code." };
@@ -241,6 +258,8 @@ export async function fetchQrCode(instanceName = DEFAULT_INSTANCE_NAME) {
 
 export async function fetchPairingCode(phoneNumber: string, instanceName = DEFAULT_INSTANCE_NAME) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite parear canais." };
     const { workspaceId } = await requireSession();
     const clean = phoneNumber.replace(/\D/g, "");
     if (clean.length < 10) {
@@ -279,6 +298,8 @@ export async function fetchPairingCode(phoneNumber: string, instanceName = DEFAU
 
 export async function configureWebhook(instanceName = DEFAULT_INSTANCE_NAME) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite configurar webhooks." };
     const { workspaceId } = await requireSession();
     await setEvolutionWebhook(instanceName);
     const instance = await getEvolutionInstance(instanceName);
@@ -310,6 +331,8 @@ export async function configureWebhook(instanceName = DEFAULT_INSTANCE_NAME) {
 
 export async function restartInstance(instanceName = DEFAULT_INSTANCE_NAME) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite reiniciar conexões." };
     const ok = await restartEvolutionInstance(instanceName);
     revalidatePath("/app/settings");
     revalidatePath("/app");
@@ -321,8 +344,21 @@ export async function restartInstance(instanceName = DEFAULT_INSTANCE_NAME) {
 
 export async function disconnectInstance(instanceName = DEFAULT_INSTANCE_NAME) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite desconectar conexões." };
     const ok = await logoutEvolutionInstance(instanceName);
-    if (ok) await setEvolutionAccountStatus(instanceName, "disconnected");
+    if (ok) {
+      await setEvolutionAccountStatus(instanceName, "disconnected");
+      await logAudit(ctx.workspaceId, {
+        actorUserId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "disconnect",
+        entity: "channel_evolution",
+        entityId: instanceName,
+        summary: `Instância Evolution ${instanceName} desconectada`,
+        severity: "warning",
+      });
+    }
     revalidatePath("/app/settings");
     revalidatePath("/app");
     return { ok, message: ok ? "Instância desconectada com sucesso." : "Falha ao desconectar." };
@@ -334,6 +370,8 @@ export async function disconnectInstance(instanceName = DEFAULT_INSTANCE_NAME) {
 /** Exclui a instância no servidor Evolution e arquiva o vínculo sem apagar histórico do Inbox. */
 export async function deleteEvolutionConnectionAction(instanceName: string) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "D")) return { ok: false, error: "Apenas Administradores podem excluir conexões." };
     const { workspaceId } = await requireSession();
     const db = admin();
     const pnid = evolutionAccountId(instanceName);
@@ -363,6 +401,16 @@ export async function deleteEvolutionConnectionAction(instanceName: string) {
         .eq("id", existing.id);
     }
 
+    await logAudit(workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "delete",
+      entity: "channel_evolution",
+      entityId: existing?.id ?? instanceName,
+      summary: `Conexão Evolution ${instanceName} excluída`,
+      severity: "warning",
+    });
+
     revalidatePath("/app/settings");
     revalidatePath("/app");
     return { ok: true, message: `Conexão ${instanceName} excluída com sucesso.` };
@@ -378,6 +426,8 @@ export async function testEvolutionMessageAction(
   message: string,
 ) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite testar canais." };
     await requireSession();
     const cleanPhone = toPhone.replace(/\D/g, "");
     if (cleanPhone.length < 10) {

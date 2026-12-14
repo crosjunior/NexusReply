@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { assertCan, getCrmContext } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import type { AgentVersion, AgentGuardrails } from "@/lib/agents/types";
 
 export async function createAgentFromWizard(data: {
@@ -23,6 +25,10 @@ export async function createAgentFromWizard(data: {
     return { ok: false, error: "Cada agente pode ter no máximo 5 bases de conhecimento vinculadas." };
   }
 
+  const ctx = await getCrmContext();
+  if (!ctx.can("agents", "C")) {
+    return { ok: false, error: "Seu perfil de acesso não permite criar agentes." };
+  }
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -76,11 +82,21 @@ export async function createAgentFromWizard(data: {
     .single();
 
   if (error) return { ok: false, error: error.message };
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "create",
+    entity: "ai_agent",
+    entityId: agent.id,
+    summary: `Agente de IA "${data.name.trim()}" criado`,
+  });
   revalidatePath("/app/agents");
   return { ok: true, id: agent.id };
 }
 
 export async function toggleAgentStatus(id: string, status: "active" | "paused") {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "agents", "U");
   const { workspaceId } = await requireSession();
   const db = admin();
   await db
@@ -88,6 +104,14 @@ export async function toggleAgentStatus(id: string, status: "active" | "paused")
     .update({ status, updated_at: new Date().toISOString() })
     .eq("id", id)
     .eq("workspace_id", workspaceId);
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: status === "active" ? "activate" : "pause",
+    entity: "ai_agent",
+    entityId: id,
+    summary: status === "active" ? "Agente de IA ativado" : "Agente de IA pausado",
+  });
   revalidatePath("/app/agents");
   revalidatePath(`/app/agents/${id}`);
 }
@@ -118,6 +142,10 @@ export async function publishAgentVersionAction(
     return { ok: false, error: "Cada agente pode ter no máximo 5 bases de conhecimento vinculadas." };
   }
 
+  const ctx = await getCrmContext();
+  if (!ctx.can("agents", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite publicar versões de agentes." };
+  }
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -213,6 +241,15 @@ export async function publishAgentVersionAction(
 
   if (updateErr) return { ok: false, error: updateErr.message };
 
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "publish",
+    entity: "ai_agent",
+    entityId: agentId,
+    summary: `Agente "${data.name.trim()}" publicado (v${nextVerNum})`,
+  });
+
   revalidatePath("/app/agents");
   revalidatePath(`/app/agents/${agentId}`);
   return { ok: true, version: nextVerNum };
@@ -222,6 +259,10 @@ export async function publishAgentVersionAction(
  * Salva alterações como Rascunho sem publicar em produção.
  */
 export async function saveAgentDraftAction(agentId: string, draftData: any) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("agents", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite editar rascunhos de agentes." };
+  }
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -255,6 +296,10 @@ export async function saveAgentDraftAction(agentId: string, draftData: any) {
  * Gera uma nova versão ativa a partir da versão histórica escolhida.
  */
 export async function rollbackAgentVersionAction(agentId: string, targetVersion: number) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("agents", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite restaurar versões de agentes." };
+  }
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -315,6 +360,16 @@ export async function rollbackAgentVersionAction(agentId: string, targetVersion:
     .eq("id", agentId)
     .eq("workspace_id", workspaceId);
 
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "rollback",
+    entity: "ai_agent",
+    entityId: agentId,
+    summary: `Agente "${found.name}" restaurado para v${targetVersion} (nova v${nextVerNum})`,
+    severity: "warning",
+  });
+
   revalidatePath("/app/agents");
   revalidatePath(`/app/agents/${agentId}`);
   return { ok: true, version: nextVerNum };
@@ -328,6 +383,10 @@ export async function createQuickKnowledgeBaseAction(data: {
   content: string;
   url?: string;
 }) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "C")) {
+    return { ok: false, error: "Seu perfil de acesso não permite criar bases de conhecimento." };
+  }
   const { workspaceId } = await requireSession();
   const db = admin();
 
@@ -399,6 +458,15 @@ export async function createQuickKnowledgeBaseAction(data: {
     }
   }
 
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "create",
+    entity: "knowledge_base",
+    entityId: base.id,
+    summary: `Base de conhecimento rápida "${base.name}" criada`,
+  });
+
   revalidatePath("/app/knowledge");
   revalidatePath("/app/agents/new");
   return {
@@ -414,8 +482,19 @@ export async function createQuickKnowledgeBaseAction(data: {
 }
 
 export async function deleteAgent(id: string) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "agents", "D");
   const { workspaceId } = await requireSession();
   const db = admin();
   await db.from("ai_agents").delete().eq("id", id).eq("workspace_id", workspaceId);
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "delete",
+    entity: "ai_agent",
+    entityId: id,
+    summary: "Agente de IA excluído",
+    severity: "warning",
+  });
   revalidatePath("/app/agents");
 }

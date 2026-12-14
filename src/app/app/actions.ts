@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { assertCan, getCrmContext } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import { TEMPLATES } from "@/lib/flow-templates";
 import { validateGraph } from "@/lib/engine/validate";
 import type { FlowGraph, StartData } from "@/lib/engine/types";
@@ -19,6 +21,8 @@ import { checkDuplicateWhatsAppPhone } from "@/app/app/settings/evolution-action
 // Fluxos
 // ---------------------------------------------------------------------
 export async function createFlow(formData: FormData) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "flows", "C");
   const { supabase, workspaceId, workspace } = await requireSession();
 
   // Validação de limites para usuários em plano gratuito/trial
@@ -48,6 +52,8 @@ export async function createFlow(formData: FormData) {
 }
 
 export async function saveFlow(id: string, graph: FlowGraph, name: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("flows", "U")) return { ok: false, error: "Seu perfil de acesso não permite editar fluxos." };
   const { supabase } = await requireSession();
   const { error } = await supabase
     .from("flows")
@@ -58,6 +64,8 @@ export async function saveFlow(id: string, graph: FlowGraph, name: string) {
 }
 
 export async function publishFlow(id: string, graph: FlowGraph, name: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("flows", "P")) return { ok: false, error: "Seu perfil de acesso não permite publicar fluxos." };
   const { supabase, workspaceId } = await requireSession();
   const errors = validateGraph(graph).filter((i) => i.level === "error");
   if (errors.length) return { ok: false, error: errors.map((e) => e.message).join(" ") };
@@ -108,6 +116,8 @@ export async function publishFlow(id: string, graph: FlowGraph, name: string) {
 }
 
 export async function setFlowStatus(id: string, status: "published" | "paused") {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "flows", status === "published" ? "P" : "U");
   const { supabase } = await requireSession();
   const { data } = await supabase.from("flows").update({ status }).eq("id", id).select("id").single();
   if (data) await admin().from("triggers").update({ active: status === "published" }).eq("flow_id", id);
@@ -115,6 +125,8 @@ export async function setFlowStatus(id: string, status: "published" | "paused") 
 }
 
 export async function deleteFlow(id: string) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "flows", "D");
   const { supabase } = await requireSession();
   await supabase.from("flows").delete().eq("id", id);
   revalidatePath("/app/flows");
@@ -124,6 +136,8 @@ export async function deleteFlow(id: string) {
 // Inbox
 // ---------------------------------------------------------------------
 export async function setConversationStatus(id: string, status: "bot" | "human" | "closed") {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "conversations", "U");
   const { supabase } = await requireSession();
   const nowIso = new Date().toISOString();
   const metricsPatch =
@@ -140,11 +154,17 @@ export async function setConversationStatus(id: string, status: "bot" | "human" 
 }
 
 export async function markRead(id: string) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "conversations", "U");
   const { supabase } = await requireSession();
   await supabase.from("conversations").update({ unread_count: 0 }).eq("id", id);
 }
 
 export async function sendAgentMessage(conversationId: string, text: string) {
+  const crmCtx = await getCrmContext();
+  if (!crmCtx.can("conversations", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite enviar mensagens." };
+  }
   const { supabase } = await requireSession();
   const body = text.trim();
   if (!body) return { ok: false, error: "Mensagem vazia" };
@@ -242,6 +262,8 @@ export async function sendAgentMessage(conversationId: string, text: string) {
 // Contatos
 // ---------------------------------------------------------------------
 export async function updateContactTags(id: string, tags: string[]) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "contacts", "U");
   const { supabase } = await requireSession();
   const clean = [...new Set(tags.map((t) => t.trim().toLowerCase()).filter(Boolean))];
   await supabase.from("contacts").update({ tags: clean }).eq("id", id);
@@ -252,14 +274,29 @@ export async function updateContactTags(id: string, tags: string[]) {
 // Conta Instagram
 // ---------------------------------------------------------------------
 export async function disconnectAccount(id: string) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "channels", "U");
   const { supabase, workspaceId } = await requireSession();
-  const { data } = await supabase.from("ig_accounts").select("id").eq("id", id).eq("workspace_id", workspaceId).single();
-  if (data) await admin().from("ig_accounts").update({ status: "disconnected" }).eq("id", id);
+  const { data } = await supabase.from("ig_accounts").select("id, username").eq("id", id).eq("workspace_id", workspaceId).single();
+  if (data) {
+    await admin().from("ig_accounts").update({ status: "disconnected" }).eq("id", id);
+    await logAudit(workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "disconnect",
+      entity: "channel_instagram",
+      entityId: id,
+      summary: `Conta Instagram @${data.username ?? id} desconectada`,
+      severity: "warning",
+    });
+  }
   revalidatePath("/app/settings");
 }
 
 export async function verifyInstagramConnectionAction(accountId: string) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "R")) return { ok: false, error: "Seu perfil de acesso não permite consultar canais." };
     const { workspaceId } = await requireSession();
     const { data: acc } = await admin()
       .from("ig_accounts")
@@ -284,6 +321,8 @@ export async function verifyInstagramConnectionAction(accountId: string) {
 
 export async function testInstagramMessageAction(accountId: string, recipientIgsid: string, message: string) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite testar canais." };
     const { workspaceId } = await requireSession();
     const igsid = recipientIgsid.trim();
     if (!igsid) {
@@ -327,6 +366,10 @@ export async function testInstagramMessageAction(accountId: string, recipientIgs
 // Conta WhatsApp (Meta Cloud API)
 // ---------------------------------------------------------------------
 export async function saveWhatsAppAccount(formData: FormData) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "C") && !ctx.can("channels", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite conectar canais." };
+  }
   const { workspaceId } = await requireSession();
   const phoneNumberId = String(formData.get("phoneNumberId") ?? "").trim();
   const wabaId = String(formData.get("wabaId") ?? "").trim() || null;
@@ -376,19 +419,42 @@ export async function saveWhatsAppAccount(formData: FormData) {
   );
 
   if (error) return { ok: false, error: error.message };
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "connect",
+    entity: "channel_whatsapp_cloud",
+    entityId: phoneNumberId,
+    summary: `WhatsApp Cloud conectado (${realDisplayPhone || phoneNumberId})`,
+  });
   revalidatePath("/app/settings");
   return { ok: true };
 }
 
 export async function disconnectWhatsAppAccount(id: string) {
+  const ctx = await getCrmContext();
+  assertCan(ctx, "channels", "U");
   const { workspaceId } = await requireSession();
   const db = admin();
-  const { data } = await db.from("whatsapp_accounts").select("id").eq("id", id).eq("workspace_id", workspaceId).single();
-  if (data) await db.from("whatsapp_accounts").update({ status: "disconnected" }).eq("id", id);
+  const { data } = await db.from("whatsapp_accounts").select("id, display_phone_number").eq("id", id).eq("workspace_id", workspaceId).single();
+  if (data) {
+    await db.from("whatsapp_accounts").update({ status: "disconnected" }).eq("id", id);
+    await logAudit(workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "disconnect",
+      entity: "channel_whatsapp_cloud",
+      entityId: id,
+      summary: `WhatsApp Cloud desconectado (${data.display_phone_number || id})`,
+      severity: "warning",
+    });
+  }
   revalidatePath("/app/settings");
 }
 
 export async function deleteWhatsAppAccount(id: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "D")) return { ok: false, error: "Apenas Administradores podem excluir canais." };
   const { workspaceId } = await requireSession();
   const db = admin();
   const { data } = await db
@@ -407,12 +473,23 @@ export async function deleteWhatsAppAccount(id: string) {
       updated_at: new Date().toISOString(),
     })
     .eq("id", id);
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "delete",
+    entity: "channel_whatsapp_cloud",
+    entityId: id,
+    summary: `Conexão WhatsApp Cloud excluída (${data.phone_number_id})`,
+    severity: "warning",
+  });
   revalidatePath("/app/settings");
   return { ok: true };
 }
 
 export async function testMetaWhatsAppMessageAction(accountId: string, toPhone: string, message: string) {
   try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite testar canais." };
     const { workspaceId } = await requireSession();
     const cleanPhone = toPhone.replace(/\D/g, "");
     if (cleanPhone.length < 10) {
@@ -449,6 +526,8 @@ export async function signOut() {
 }
 
 export async function getInstagramAccountMediaAction(): Promise<{ ok: boolean; media?: IgMediaItem[]; error?: string }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("flows", "R")) return { ok: false, error: "Seu perfil de acesso não permite consultar mídias." };
   const { workspaceId } = await requireSession();
   const db = admin();
   const { data: account } = await db
@@ -470,6 +549,8 @@ export async function getInstagramAccountMediaAction(): Promise<{ ok: boolean; m
 }
 
 export async function getFlowMetricsAction(flowId: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("flows", "R")) return { ok: false, error: "Seu perfil de acesso não permite consultar métricas de fluxos." };
   const { workspaceId } = await requireSession();
   const db = admin();
 

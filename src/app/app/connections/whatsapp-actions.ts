@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { getCrmContext } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import {
   getEvolutionInstances,
   createEvolutionInstance,
@@ -127,6 +129,10 @@ export async function fetchWhatsappChannels(): Promise<WhatsappChannel[]> {
 }
 
 export async function createWhatsappChannelAction(displayName?: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "C") && !ctx.can("channels", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite criar canais." };
+  }
   const { workspaceId, workspace } = await requireSession();
   if (!workspace.whatsappEnabled && !workspace.isUnlimited) {
     return {
@@ -165,6 +171,14 @@ export async function createWhatsappChannelAction(displayName?: string) {
 
   channels.push(newChannel);
   await saveStoredChannels(workspaceId, channels);
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "connect",
+    entity: "channel_whatsapp",
+    entityId: channelId,
+    summary: `Canal WhatsApp "${channelName}" criado`,
+  });
 
   revalidatePath("/app/connections");
   revalidatePath("/app/settings");
@@ -172,6 +186,8 @@ export async function createWhatsappChannelAction(displayName?: string) {
 }
 
 export async function getWhatsappQrCodeAction(channelId: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite parear canais." };
   await requireSession();
   try {
     const evoRes = await getEvolutionQrCode(channelId);
@@ -190,6 +206,8 @@ export async function getWhatsappQrCodeAction(channelId: string) {
 }
 
 export async function getWhatsappPairingCodeAction(channelId: string, phone: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite parear canais." };
   await requireSession();
   const cleanPhone = phone.replace(/\D/g, "");
   if (!cleanPhone || cleanPhone.length < 10) {
@@ -217,6 +235,8 @@ export async function getWhatsappPairingCodeAction(channelId: string, phone: str
 }
 
 export async function confirmChannelPairingAction(channelId: string, phone: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite editar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);
@@ -265,6 +285,8 @@ export async function checkAllHealthAction() {
 }
 
 export async function toggleChannelPauseAction(channelId: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite alterar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);
@@ -278,6 +300,8 @@ export async function toggleChannelPauseAction(channelId: string) {
 }
 
 export async function toggleAllChannelsPauseAction(pause: boolean) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite alterar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   for (const c of channels) {
@@ -294,6 +318,8 @@ export async function updateChannelAiAccessAction(
   mode: "pre_go_live" | "open",
   testPhones: string[]
 ) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite alterar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);
@@ -309,6 +335,8 @@ export async function updateChannelAiAccessAction(
 }
 
 export async function updateChannelStoreHistoryAction(channelId: string, storeHistory: boolean) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite alterar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);
@@ -322,6 +350,8 @@ export async function updateChannelStoreHistoryAction(channelId: string, storeHi
 }
 
 export async function renameWhatsappChannelAction(channelId: string, newName: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite alterar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);
@@ -335,6 +365,8 @@ export async function renameWhatsappChannelAction(channelId: string, newName: st
 }
 
 export async function reconnectWhatsappChannelAction(channelId: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite reconectar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);
@@ -355,6 +387,8 @@ export async function reconnectWhatsappChannelAction(channelId: string) {
 }
 
 export async function deleteWhatsappChannelAction(channelId: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "D")) return { ok: false, error: "Apenas Administradores podem excluir canais." };
   const { workspaceId } = await requireSession();
   let channels = await getStoredChannels(workspaceId);
   channels = channels.filter((c) => c.id !== channelId);
@@ -366,6 +400,15 @@ export async function deleteWhatsappChannelAction(channelId: string) {
   }
 
   await saveStoredChannels(workspaceId, channels);
+  await logAudit(workspaceId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "disconnect",
+    entity: "channel_whatsapp",
+    entityId: channelId,
+    summary: `Canal WhatsApp ${channelId} removido`,
+    severity: "warning",
+  });
   revalidatePath("/app/connections");
   revalidatePath("/app/settings");
   return { ok: true };
@@ -376,6 +419,8 @@ export async function updateChannelPacingAction(
   antiBanDelayMs: number,
   dailyMessageLimit: number
 ) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("channels", "U")) return { ok: false, error: "Seu perfil de acesso não permite alterar canais." };
   const { workspaceId } = await requireSession();
   const channels = await getStoredChannels(workspaceId);
   const target = channels.find((c) => c.id === channelId);

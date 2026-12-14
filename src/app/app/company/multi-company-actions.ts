@@ -119,6 +119,10 @@ export async function createCompanyWorkspaceAction(input: {
   groupId?: string;
 }): Promise<ActionResult<{ workspaceId: string }>> {
   try {
+    const ctx = await getCrmContext();
+    if (ctx.profile === "visualizador") {
+      return { ok: false, error: "Seu perfil de acesso permite apenas visualização." };
+    }
     const session = await requireSession();
     const cleanName = (input.trade_name || input.name).trim();
     if (!cleanName) return { ok: false, error: "Informe o nome da empresa." };
