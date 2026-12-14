@@ -71,6 +71,7 @@ interface QuickTemplate {
 const FILTERS = [
   { key: "all", label: "Todas" },
   { key: "human", label: "Humano" },
+  { key: "no_reply", label: "Sem resposta" },
   { key: "bot", label: "Bot" },
   { key: "closed", label: "Fechadas" },
   { key: "archived", label: "Arquivadas" },
@@ -215,6 +216,8 @@ export function Inbox({
         .limit(pageLimit);
       if (filter === "archived") {
         q = q.contains("conv_tags", ["archived"]);
+      } else if (filter === "no_reply") {
+        q = q.eq("status", "human").gt("unread_count", 0);
       } else if (filter !== "all") {
         q = q.eq("status", filter);
       }

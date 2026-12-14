@@ -7,6 +7,10 @@ import { notify } from "../crm/audit";
 import { loadCustomerIdentityContext } from "../crm/customer-identity";
 import { classifyTicketQueue, parseOpenTicketTag } from "../crm/ticket-routing";
 import { createTicketRecord } from "../crm/tickets-server";
+import { buildQualificationPromptSection, extractQualifyTags } from "../crm/qualification";
+import { loadQualificationAnswers, loadQualificationConfig, processQualificationTurn } from "../crm/qualification-server";
+import { isFeatureEnabled } from "../workspace/feature-keys";
+import { loadWorkspaceSettingsCached } from "../workspace/features";
 import { runCmsUnifiedAttendance } from "../cms/orchestrator";
 import { env } from "../env";
 import { generateReply } from "./ai";
@@ -61,9 +65,30 @@ export async function runWaAiAttendanceReply(opts: {
   }
 
   let reply = "";
+  let wsSettings: Record<string, unknown> = {};
+  try {
+    wsSettings = await loadWorkspaceSettingsCached(account.workspace_id);
+  } catch {
+    wsSettings = {};
+  }
+  const qualificationEnabled = isFeatureEnabled(wsSettings, "qualification_v2");
+
   if (cmsResult.handled) {
     reply = cmsResult.reply;
   } else if (agent) {
+    let qualificationSection: string | undefined;
+    if (qualificationEnabled) {
+      try {
+        const [qCfg, qPrev] = await Promise.all([
+          loadQualificationConfig(account.workspace_id),
+          loadQualificationAnswers(account.workspace_id, conversation.id),
+        ]);
+        qualificationSection = buildQualificationPromptSection(qCfg, qPrev.answers) || undefined;
+      } catch (err) {
+        console.warn("[runWaAiAttendanceReply] falha ao montar seção qualification_v2:", err);
+      }
+    }
+
     let prompt = await buildAgentPrompt(agent, userMessage, {
       contactName: customerIdentity.contactName || contact.name,
       contactPhone: customerIdentity.phoneNumber || contact.phone_number,
@@ -75,6 +100,7 @@ export async function runWaAiAttendanceReply(opts: {
       openTicketsCount: customerIdentity.openTicketsCount,
       portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
       queueNames: customerIdentity.queues.map((q) => q.name),
+      qualificationSection,
     });
     if (waRouting.areas.length > 1) {
       prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (comercial = compra/locação/lead; relationship = cliente B2B/lojista/suporte/manutenção; public = visitante/dúvida geral/horários/eventos). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
@@ -98,6 +124,10 @@ export async function runWaAiAttendanceReply(opts: {
       .update({ area: targetArea, conv_tags: applyAreaTag([], targetArea) })
       .eq("id", conversation.id);
   }
+
+  // 0.2. Extrai e SEMPRE remove marcações ocultas [[QUALIFY:...]] antes de enviar ao cliente (P7)
+  const qualifyExtracted = extractQualifyTags(reply);
+  reply = qualifyExtracted.cleanText;
 
   // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]]
   const openTicketCmd = parseOpenTicketTag(reply);
@@ -205,6 +235,24 @@ export async function runWaAiAttendanceReply(opts: {
       });
     } catch (err) {
       console.error("[runWaAiAttendanceReply] Falha ao enviar imagem da base:", imageUrl, err);
+    }
+  }
+
+  if (qualificationEnabled) {
+    try {
+      await processQualificationTurn({
+        workspaceId: account.workspace_id,
+        channel: "whatsapp",
+        area: waRouting.area,
+        contactId: contact.id,
+        contactLabel: customerIdentity.contactName || contact.name || contact.phone_number || "Lead",
+        conversationId: conversation.id,
+        userMessage,
+        history,
+        extractedAnswers: qualifyExtracted.answers,
+      });
+    } catch (err) {
+      console.warn("[runWaAiAttendanceReply] erro isolado em qualification_v2:", err);
     }
   }
 

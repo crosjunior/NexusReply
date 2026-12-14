@@ -50,6 +50,8 @@ export function WorkspaceFeaturesTab({
   const [transcriptionProvider, setTranscriptionProvider] = useState<"gemini" | "openai">(
     initialCfg.transcription_provider,
   );
+  const [radarMinutes, setRadarMinutes] = useState<number>(initialCfg.no_reply_radar_minutes);
+  const [radarMaxAlerts, setRadarMaxAlerts] = useState<number>(initialCfg.no_reply_radar_max_alerts);
   const [pipelines, setPipelines] = useState<FeaturePipelineOption[]>([]);
   const [pipelinesLoaded, setPipelinesLoaded] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -114,6 +116,12 @@ export function WorkspaceFeaturesTab({
       ? Math.min(300, Math.max(1, Math.round(batchMaxSec)))
       : 30;
     const safeBatchMax = Math.max(safeBatchDelay, safeBatchMaxRaw);
+    const safeRadarMin = Number.isFinite(radarMinutes)
+      ? Math.min(1440, Math.max(5, Math.round(radarMinutes)))
+      : 30;
+    const safeRadarMax = Number.isFinite(radarMaxAlerts)
+      ? Math.min(10, Math.max(1, Math.round(radarMaxAlerts)))
+      : 3;
 
     startTransition(async () => {
       const res = await saveWorkspaceFeaturesAction({
@@ -126,6 +134,8 @@ export function WorkspaceFeaturesTab({
           message_batching_delay_sec: safeBatchDelay,
           message_batching_max_sec: safeBatchMax,
           transcription_provider: transcriptionProvider,
+          no_reply_radar_minutes: safeRadarMin,
+          no_reply_radar_max_alerts: safeRadarMax,
         },
       });
       if (!res.ok) {
@@ -410,6 +420,53 @@ export function WorkspaceFeaturesTab({
                     <p className="mt-1 text-[11px] text-zinc-500">
                       Transcreve áudios recebidos antes de acionar a IA. Se o provedor escolhido não tiver chave configurada, usa o outro disponível como fallback.
                     </p>
+                  </div>
+                )}
+
+                {f.key === "no_reply_radar" && f.available && enabled && (
+                  <div className="grid gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="radar-minutes"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Prazo sem resposta (minutos úteis)
+                      </label>
+                      <input
+                        id="radar-minutes"
+                        type="number"
+                        min={5}
+                        max={1440}
+                        className="input mt-1 bg-white text-xs"
+                        disabled={!canEdit || pending}
+                        value={radarMinutes}
+                        onChange={(e) => setRadarMinutes(Number(e.target.value) || 30)}
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Notifica o executivo após este prazo e escala ao gestor no dobro (padrão: 30 min).
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="radar-max-alerts"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Limite máximo de alertas por conversa
+                      </label>
+                      <input
+                        id="radar-max-alerts"
+                        type="number"
+                        min={1}
+                        max={10}
+                        className="input mt-1 bg-white text-xs"
+                        disabled={!canEdit || pending}
+                        value={radarMaxAlerts}
+                        onChange={(e) => setRadarMaxAlerts(Number(e.target.value) || 3)}
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Evita excesso de notificações enquanto a conversa aguarda retorno (padrão: 3).
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>

@@ -1130,6 +1130,27 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         } catch (err) {
           console.error("[processWaEvent] Erro em automação pós-handoff:", err);
         }
+        if (isFeatureEnabled(wsSettings, "qualification_v2") || isFeatureEnabled(wsSettings, "round_robin")) {
+          try {
+            const { processQualificationTurn } = await import("../crm/qualification-server");
+            const history = await loadHistory(conversation.id);
+            await processQualificationTurn({
+              workspaceId: account.workspace_id,
+              channel: "whatsapp",
+              area: waRouting.area,
+              contactId: contact.id,
+              contactLabel: contact.name || contact.phone_number || "Lead",
+              conversationId: conversation.id,
+              userMessage: effectiveText,
+              history,
+              extractedAnswers: {},
+              forceHandoff: true,
+              handoffReason: "Palavra-chave de transferência para humano",
+            });
+          } catch (err) {
+            console.warn("[processWaEvent] erro isolado em handoff P7:", err);
+          }
+        }
         return "done";
       }
 

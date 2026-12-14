@@ -26,6 +26,8 @@ const FeatureConfigPatchSchema = z
     message_batching_max_sec: z.number().int().min(1).max(300).optional(),
     transcription_provider: z.enum(["gemini", "openai"]).optional(),
     mfa_required_profiles: z.enum(["all", "admins_and_managers"]).optional(),
+    no_reply_radar_minutes: z.number().int().min(5).max(1440).optional(),
+    no_reply_radar_max_alerts: z.number().int().min(1).max(10).optional(),
   })
   .strict();
 
