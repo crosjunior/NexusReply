@@ -24,7 +24,10 @@ export default async function ReportsPage({
   const params = await searchParams;
   const areaFilter = isValidAreaFilter(params.area) ? params.area : "all";
   const periodDays = params.period === "7d" ? 7 : params.period === "90d" ? 90 : 30;
-  const channelFilter = params.channel === "whatsapp" || params.channel === "instagram" ? params.channel : "all";
+  const channelFilter =
+    params.channel === "whatsapp" || params.channel === "instagram" || params.channel === "site"
+      ? params.channel
+      : "all";
   const sinceIso = new Date(Date.now() - periodDays * 86400_000).toISOString();
 
   const ctx = await getCrmContext();
@@ -184,6 +187,9 @@ export default async function ReportsPage({
   const convByChannel = [
     { label: "WhatsApp", value: convs.filter((c) => c.channel === "whatsapp").length, color: "#16a34a" },
     { label: "Instagram", value: convs.filter((c) => c.channel === "instagram").length, color: "#db2777" },
+    ...(convs.some((c) => c.channel === "site")
+      ? [{ label: "Site", value: convs.filter((c) => c.channel === "site").length, color: "#7c3aed" }]
+      : []),
   ];
 
   const convByArea = SERVICE_AREAS.map((ak) => ({

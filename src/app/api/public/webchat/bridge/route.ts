@@ -1,0 +1,88 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { admin } from "@/lib/supabase/admin";
+import { generateBridgeCode } from "@/lib/webchat/public-leads";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const BridgeSchema = z.object({
+  key: z.string().trim().min(8).max(120),
+  visitorId: z.string().trim().min(6).max(80),
+});
+
+export async function POST(req: NextRequest) {
+  let raw: unknown;
+  try {
+    raw = await req.json();
+  } catch {
+    return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
+  }
+
+  const parsed = BridgeSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Dados inválidos." }, { status: 400 });
+  }
+
+  const db = admin();
+  const { data: keyRow } = await db
+    .from("workspace_public_keys")
+    .select("workspace_id")
+    .eq("public_key", parsed.data.key)
+    .eq("is_active", true)
+    .maybeSingle();
+  if (!keyRow?.workspace_id) {
+    return NextResponse.json({ error: "Chave inválida." }, { status: 401 });
+  }
+
+  const wsId = String(keyRow.workspace_id);
+  const { data: cfg } = await db
+    .from("webchat_configs")
+    .select("whatsapp_number, whatsapp_bridge_enabled")
+    .eq("workspace_id", wsId)
+    .maybeSingle();
+
+  const waDigits = String(cfg?.whatsapp_number ?? "").replace(/\D/g, "");
+  if (!cfg?.whatsapp_bridge_enabled || !waDigits) {
+    return NextResponse.json({ error: "Ponte para WhatsApp não configurada." }, { status: 404 });
+  }
+
+  const { data: contact } = await db
+    .from("contacts")
+    .select("id")
+    .eq("workspace_id", wsId)
+    .eq("channel", "site")
+    .eq("username", `site_${parsed.data.visitorId}`)
+    .maybeSingle();
+  if (!contact?.id) {
+    return NextResponse.json({ error: "Envie uma mensagem antes de continuar no WhatsApp." }, { status: 400 });
+  }
+
+  const { data: conv } = await db
+    .from("conversations")
+    .select("id")
+    .eq("workspace_id", wsId)
+    .eq("contact_id", contact.id)
+    .maybeSingle();
+  if (!conv?.id) {
+    return NextResponse.json({ error: "Conversa não encontrada." }, { status: 404 });
+  }
+
+  const code = generateBridgeCode();
+  const expiresAt = new Date(Date.now() + 24 * 3600_000).toISOString();
+
+  await db.from("site_whatsapp_bridges").insert({
+    workspace_id: wsId,
+    code,
+    contact_id: contact.id,
+    conversation_id: conv.id,
+    expires_at: expiresAt,
+  });
+
+  const text = encodeURIComponent(`Olá! Estava conversando no site e gostaria de continuar por aqui. [REF:${code}]`);
+  return NextResponse.json({
+    ok: true,
+    code,
+    whatsappUrl: `https://wa.me/${waDigits}?text=${text}`,
+  });
+}

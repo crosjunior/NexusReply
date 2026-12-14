@@ -16,6 +16,8 @@ function isBypassedPrefix(path: string): boolean {
     path.startsWith("/portal/") ||
     path.startsWith("/kickoff") ||
     path.startsWith("/r/") ||
+    path === "/widget.js" ||
+    path === "/widget/chat" ||
     path === "/admin" ||
     path.startsWith("/admin/")
   );

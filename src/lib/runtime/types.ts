@@ -28,7 +28,7 @@ export interface WaAccountRow {
 export interface ContactRow {
   id: string;
   workspace_id: string;
-  channel?: "instagram" | "whatsapp";
+  channel?: "instagram" | "whatsapp" | "site";
   ig_account_id?: string | null;
   wa_account_id?: string | null;
   igsid?: string | null;
@@ -48,7 +48,7 @@ export interface ConversationRow {
   id: string;
   workspace_id: string;
   contact_id: string;
-  channel?: "instagram" | "whatsapp";
+  channel?: "instagram" | "whatsapp" | "site";
   ig_account_id?: string | null;
   wa_account_id?: string | null;
   empreendimento_id?: string | null;
@@ -76,7 +76,7 @@ export interface SessionRow {
 }
 
 export interface RunContext {
-  channel: "instagram" | "whatsapp";
+  channel: "instagram" | "whatsapp" | "site";
   account: IgAccountRow | WaAccountRow;
   token: string;
   contact: ContactRow;

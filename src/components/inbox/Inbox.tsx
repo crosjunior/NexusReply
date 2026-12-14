@@ -28,7 +28,7 @@ interface Conv {
   id: string;
   status: "bot" | "human" | "closed";
   bot_paused_until?: string | null;
-  channel?: "instagram" | "whatsapp";
+  channel?: "instagram" | "whatsapp" | "site";
   area?: string | null;
   queue_id?: string | null;
   conv_tags?: string[] | null;
@@ -42,7 +42,7 @@ interface Conv {
     phone_number?: string | null;
     email?: string | null;
     company?: string | null;
-    channel?: "instagram" | "whatsapp" | "manual";
+    channel?: "instagram" | "whatsapp" | "manual" | "site";
     profile_pic: string | null;
     tags: string[];
     last_interaction_at: string | null;
@@ -85,6 +85,7 @@ const CHANNEL_FILTERS = [
   { key: "all", label: "Todos" },
   { key: "whatsapp", label: "WhatsApp" },
   { key: "instagram", label: "Instagram" },
+  { key: "site", label: "Site" },
 ] as const;
 
 function timeAgo(iso: string) {
@@ -115,6 +116,10 @@ export function InstagramIcon({ className = "h-3.5 w-3.5" }: { className?: strin
 
 function isWaConversation(c: Conv) {
   return c.channel === "whatsapp" || c.contacts?.channel === "whatsapp";
+}
+
+function isSiteConversation(c: Conv) {
+  return c.channel === "site" || c.contacts?.channel === "site";
 }
 
 function formatBotPauseRemaining(iso: string | null | undefined): string | null {
@@ -355,8 +360,9 @@ export function Inbox({
     setQuickMsg(null);
     refreshCrmContext(active?.contacts?.id, active ? resolveConversationArea(active) : undefined);
   }, [active?.contacts?.id, active?.area, active?.conv_tags, refreshCrmContext, active]);
+  const isSite = active ? isSiteConversation(active) : false;
   const lastUser = active?.contacts?.last_interaction_at ? new Date(active.contacts.last_interaction_at).getTime() : 0;
-  const windowState = isWa
+  const windowState = isWa || isSite
     ? "open"
     : Date.now() - lastUser < 24 * 3600_000
       ? "open"
@@ -365,8 +371,11 @@ export function Inbox({
         : "closed";
 
   const channelTemplates = useMemo(
-    () => templates.filter((t) => t.channel === "all" || t.channel === (isWa ? "whatsapp" : "instagram")),
-    [templates, isWa],
+    () =>
+      templates.filter(
+        (t) => t.channel === "all" || (!isSite && t.channel === (isWa ? "whatsapp" : "instagram")),
+      ),
+    [templates, isWa, isSite],
   );
 
   function send() {

@@ -1,0 +1,183 @@
+import "server-only";
+import { admin } from "../supabase/admin";
+import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
+import { extractQualifyTags } from "../crm/qualification";
+import { runAutomations } from "../crm/automation-runner";
+import { isFeatureEnabled } from "../workspace/feature-keys";
+import { loadWorkspaceSettingsCached } from "../workspace/features";
+import { extractSiteBridgeCode } from "../webchat/public-leads";
+import { generateReply } from "./ai";
+import { isBotPaused, isContactOptedOut } from "./bot-control";
+import { loadHistory } from "./effects";
+
+export async function handleSiteAgentReply(opts: {
+  workspaceId: string;
+  contactId: string;
+  conversationId: string;
+  contactName?: string | null;
+  userMessage: string;
+}): Promise<{ reply: string | null; handoff: boolean }> {
+  const db = admin();
+  const wsSettings = await loadWorkspaceSettingsCached(opts.workspaceId);
+
+  const [{ data: contact }, { data: conv }] = await Promise.all([
+    db.from("contacts").select("id, name, opted_out_at").eq("id", opts.contactId).maybeSingle(),
+    db.from("conversations").select("id, status, bot_paused_until").eq("id", opts.conversationId).maybeSingle(),
+  ]);
+
+  if (!conv) return { reply: null, handoff: false };
+  if (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact as { opted_out_at?: string | null })) {
+    return { reply: null, handoff: false };
+  }
+  if (isFeatureEnabled(wsSettings, "bot_control_v2") && isBotPaused(conv)) {
+    return { reply: null, handoff: false };
+  }
+  if (conv.status !== "bot") {
+    return { reply: null, handoff: false };
+  }
+
+  const agent = await findActiveAgentForChannel(opts.workspaceId, "whatsapp", { area: "commercial" });
+  if (!agent) {
+    return {
+      reply: "Recebemos sua mensagem! Nossa equipe responderá por aqui em instantes.",
+      handoff: false,
+    };
+  }
+
+  if (matchesHandoffKeyword(agent, opts.userMessage)) {
+    const handoffMsg = "Certo! Estou transferindo seu atendimento para um especialista da equipe.";
+    await db
+      .from("conversations")
+      .update({ status: "human", unread_count: 1, human_handoff: true })
+      .eq("id", opts.conversationId)
+      .eq("workspace_id", opts.workspaceId);
+    await db.from("messages").insert({
+      workspace_id: opts.workspaceId,
+      conversation_id: opts.conversationId,
+      direction: "out",
+      source: "bot",
+      kind: "text",
+      text: handoffMsg,
+    });
+    await runAutomations(opts.workspaceId, "conversation_handoff", {
+      entityType: "conversation",
+      entityId: opts.conversationId,
+      data: { channel: "site", contact_id: opts.contactId, message_text: opts.userMessage },
+    });
+    return { reply: handoffMsg, handoff: true };
+  }
+
+  const history = await loadHistory(opts.conversationId);
+  if (history.at(-1)?.content !== opts.userMessage) {
+    history.push({ role: "user", content: opts.userMessage });
+  }
+
+  const prompt = await buildAgentPrompt(agent, opts.userMessage, {
+    contactName: opts.contactName || (contact?.name as string | null) || "Visitante",
+    hasHistory: history.length > 1,
+  });
+
+  let rawReply = await generateReply({
+    systemPrompt: prompt,
+    history,
+    channel: "whatsapp",
+    workspaceId: opts.workspaceId,
+    source: "site_webchat_agent",
+  });
+
+  // Sempre remove marcações ocultas antes de devolver ao visitante
+  rawReply = extractQualifyTags(rawReply).cleanText;
+  rawReply = rawReply
+    .replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "")
+    .replace(/\[\[SEND_IMAGE:[^\]]+\]\]/gi, "")
+    .replace(/\[\[OPEN_TICKET:[^\]]+\]\]/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  if (rawReply) {
+    const nowIso = new Date().toISOString();
+    await db.from("messages").insert({
+      workspace_id: opts.workspaceId,
+      conversation_id: opts.conversationId,
+      direction: "out",
+      source: "bot",
+      kind: "text",
+      text: rawReply,
+    });
+    await db
+      .from("conversations")
+      .update({ last_message_at: nowIso, last_message_preview: rawReply.slice(0, 140) })
+      .eq("id", opts.conversationId)
+      .eq("workspace_id", opts.workspaceId);
+  }
+
+  return { reply: rawReply || null, handoff: false };
+}
+
+/**
+ * Ponte Site -> WhatsApp: chamada em try/catch dentro de processWaEvent.
+ * Só age quando a mensagem traz um código `[REF:XXXXXX]` válido do mesmo workspace,
+ * copiando o histórico recente do webchat para a conversa WhatsApp e marcando `consumed_at`.
+ */
+export async function tryConsumeSiteWhatsappBridge(opts: {
+  workspaceId: string;
+  waContactId: string;
+  waConversationId: string;
+  inboundText: string | null | undefined;
+}): Promise<boolean> {
+  const code = extractSiteBridgeCode(opts.inboundText);
+  if (!code) return false;
+
+  const db = admin();
+  const { data: bridge, error } = await db
+    .from("site_whatsapp_bridges")
+    .select("id, contact_id, conversation_id, expires_at, consumed_at")
+    .eq("workspace_id", opts.workspaceId)
+    .eq("code", code)
+    .is("consumed_at", null)
+    .maybeSingle();
+
+  if (error || !bridge) return false;
+  if (Date.parse(String(bridge.expires_at)) < Date.now()) return false;
+
+  // Copia histórico recente da conversa do site como contexto na conversa WhatsApp
+  const { data: siteMsgs } = await db
+    .from("messages")
+    .select("direction, source, text, created_at")
+    .eq("conversation_id", bridge.conversation_id)
+    .order("created_at", { ascending: true })
+    .limit(12);
+
+  const summaryLines = (siteMsgs ?? [])
+    .filter((m) => typeof m.text === "string" && m.text.trim())
+    .map((m) => `${m.direction === "in" ? "Visitante" : "IA"}: ${String(m.text).slice(0, 200)}`);
+
+  if (summaryLines.length > 0) {
+    await db.from("messages").insert({
+      workspace_id: opts.workspaceId,
+      conversation_id: opts.waConversationId,
+      direction: "in",
+      source: "system",
+      kind: "system",
+      text: `[Histórico trazido do chat do site — código ${code}]\n${summaryLines.join("\n")}`.slice(0, 3000),
+    });
+  }
+
+  // Vincula deals abertos do contato do site ao contato WhatsApp quando existir
+  if (bridge.contact_id && bridge.contact_id !== opts.waContactId) {
+    await db
+      .from("deals")
+      .update({ contact_id: opts.waContactId, conversation_id: opts.waConversationId, updated_at: new Date().toISOString() })
+      .eq("workspace_id", opts.workspaceId)
+      .eq("contact_id", bridge.contact_id)
+      .eq("status", "open");
+  }
+
+  await db
+    .from("site_whatsapp_bridges")
+    .update({ consumed_at: new Date().toISOString() })
+    .eq("id", bridge.id)
+    .eq("workspace_id", opts.workspaceId);
+
+  return true;
+}

@@ -112,7 +112,8 @@ export async function executeEffects(
 
           let prompt = e.systemPrompt;
           try {
-            const agent = await findActiveAgentForChannel(ctx.account.workspace_id, ctx.channel);
+            const agentChannel = ctx.channel === "instagram" ? "instagram" : "whatsapp";
+            const agent = await findActiveAgentForChannel(ctx.account.workspace_id, agentChannel);
 
             if (agent) {
               prompt = await buildAgentPrompt(agent, e.userText || history.at(-1)?.content || "");
@@ -129,7 +130,7 @@ export async function executeEffects(
           text = await generateReply({
             systemPrompt: prompt,
             history,
-            channel: ctx.channel,
+            channel: ctx.channel === "instagram" ? "instagram" : "whatsapp",
             workspaceId: ctx.account.workspace_id,
             source: "flow_ai_reply",
           });
@@ -155,6 +156,13 @@ export async function executeEffects(
               source: "bot",
             });
           }
+        } else if (ctx.channel === "site") {
+          const outText = e.type === "ai_reply" ? text : e.message.text ?? "[mensagem]";
+          await recordOutbound(ctx, {
+            text: outText,
+            kind: "text",
+            source: "bot",
+          });
         } else {
           const igAcc = ctx.account as IgAccountRow;
           let message: Record<string, unknown>;

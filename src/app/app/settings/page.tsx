@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { EvolutionWhatsAppCard } from "@/components/settings/EvolutionWhatsAppCard";
 import { WhatsAppCard } from "@/components/settings/WhatsAppCard";
 import { CalendarConnectionsCard, type CalendarConnectionSummary } from "@/components/settings/CalendarConnectionsCard";
+import { WebchatConnectionCard } from "@/components/settings/WebchatConnectionCard";
 import { InstagramTestControls, type IgTestContact } from "@/components/settings/InstagramTestButton";
 import { ChannelRoutingCard, type RoutingChannelItem } from "@/components/settings/ChannelRoutingCard";
 import { resolveChannelRouting } from "@/lib/crm/areas";
@@ -214,6 +215,9 @@ export default async function SettingsPage({
           </p>
         </div>
       </div>
+
+      {/* 4. Webchat do Site e API Pública de Leads (P12) */}
+      <WebchatConnectionCard appUrl={env.appUrl} />
     </div>
   );
 }
