@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Clock, User, Building2, Kanban, Table2, TrendingUp, Search, AlertTriangle } from "lucide-react";
+import { Plus, Clock, User, Building2, Kanban, Table2, TrendingUp, Search, AlertTriangle, MessageSquare } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
+import { OriginBadge } from "@/components/crm/OriginBadge";
 import { moveDealStage, saveDeal, type DealInput } from "@/app/app/deals/actions";
 import { daysInStage, forecastByMonth, isStale, weightedValue, FIELD_LABELS } from "@/lib/crm/pipelines";
 import { fmtDate, fmtMoney } from "@/lib/crm/format";
@@ -37,7 +38,15 @@ export interface BoardDeal {
   stage_entered_at: string;
   created_at: string;
   lost_reason: string | null;
-  contacts: { name: string | null; username: string | null; phone_number: string | null } | null;
+  source?: string | null;
+  conversation_id?: string | null;
+  contacts: {
+    name: string | null;
+    username: string | null;
+    phone_number: string | null;
+    channel?: string | null;
+    origin?: string | null;
+  } | null;
   companies: { name: string; trade_name: string | null } | null;
 }
 
@@ -264,12 +273,31 @@ export function DealsBoard({
                         className={`cursor-grab rounded-lg border bg-white p-3 shadow-xs transition hover:shadow-md ${stale ? "border-red-300 ring-1 ring-red-200" : "border-zinc-200"} ${d.status !== "open" ? "opacity-75" : ""}`}
                       >
                         <Link href={`/app/deals/${d.id}`} className="block text-sm font-semibold leading-tight text-zinc-900 hover:text-brand-700">{d.title}</Link>
-                        <div className="mt-1 text-base font-bold text-emerald-700">{fmtMoney(d.value)}</div>
+                        <div className="mt-1 flex items-center justify-between gap-2">
+                          <span className="text-base font-bold text-emerald-700">{fmtMoney(d.value)}</span>
+                          {(d.source || d.contacts) && (
+                            <OriginBadge
+                              origin={d.contacts?.origin}
+                              channel={d.contacts?.channel}
+                              source={d.source}
+                              phoneNumber={d.contacts?.phone_number}
+                              compact
+                            />
+                          )}
+                        </div>
                         <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-zinc-500">
                           {d.contacts && <span className="flex items-center gap-1"><User className="h-3 w-3" />{d.contacts.name || d.contacts.username || d.contacts.phone_number}</span>}
                           {d.companies && <span className="flex items-center gap-1"><Building2 className="h-3 w-3" />{d.companies.trade_name || d.companies.name}</span>}
                           <span className={`flex items-center gap-1 ${stale ? "font-semibold text-red-600" : ""}`}><Clock className="h-3 w-3" />{days}d{stale ? " (parado)" : ""}</span>
                         </div>
+                        {d.conversation_id && (
+                          <Link
+                            href={`/app/inbox?conversation=${d.conversation_id}`}
+                            className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-brand-700 hover:underline"
+                          >
+                            <MessageSquare className="h-3 w-3" /> Abrir conversa
+                          </Link>
+                        )}
                         <label className="mt-2 block">
                           <span className="sr-only">Mover para etapa</span>
                           <select
@@ -312,7 +340,26 @@ export function DealsBoard({
                 const st = stageById.get(d.stage_id);
                 return (
                   <tr key={d.id} className="hover:bg-zinc-50/60">
-                    <td className="px-4 py-2.5"><Link href={`/app/deals/${d.id}`} className="font-medium hover:text-brand-700">{d.title}</Link><div className="text-[11px] text-zinc-500">{d.companies?.trade_name || d.companies?.name || d.contacts?.name || "—"}</div></td>
+                    <td className="px-4 py-2.5">
+                      <Link href={`/app/deals/${d.id}`} className="font-medium hover:text-brand-700">{d.title}</Link>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
+                        <span>{d.companies?.trade_name || d.companies?.name || d.contacts?.name || "—"}</span>
+                        {(d.source || d.contacts) && (
+                          <OriginBadge
+                            origin={d.contacts?.origin}
+                            channel={d.contacts?.channel}
+                            source={d.source}
+                            phoneNumber={d.contacts?.phone_number}
+                            compact
+                          />
+                        )}
+                        {d.conversation_id && (
+                          <Link href={`/app/inbox?conversation=${d.conversation_id}`} className="inline-flex items-center gap-0.5 text-brand-700 hover:underline">
+                            <MessageSquare className="h-3 w-3" /> Conversa
+                          </Link>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-4 py-2.5 text-xs"><span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: st?.color }} />{st?.name}</span></td>
                     <td className="px-4 py-2.5 font-mono text-xs">{fmtMoney(d.value)}</td>
                     <td className="hidden px-4 py-2.5 text-xs md:table-cell">{prob(d)}%</td>

@@ -118,12 +118,14 @@ export function Inbox({
   workspaceId,
   initialArea = "all",
   initialQueueId = null,
+  initialConversationId = null,
   queues = [],
   isAdmin = false,
 }: {
   workspaceId: string;
   initialArea?: ServiceArea | "all";
   initialQueueId?: string | null;
+  initialConversationId?: string | null;
   queues?: InboxQueue[];
   isAdmin?: boolean;
 }) {
@@ -134,7 +136,7 @@ export function Inbox({
   const [pageLimit, setPageLimit] = useState(30);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [channelFilter, setChannelFilter] = useState<(typeof CHANNEL_FILTERS)[number]["key"]>("all");
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(initialConversationId ?? null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -155,8 +157,11 @@ export function Inbox({
   useEffect(() => {
     setAreaFilter(initialArea);
     setQueueFilter(initialQueueId ?? "all");
-    setActiveId(null);
-  }, [initialArea, initialQueueId]);
+    const urlConv =
+      initialConversationId ??
+      (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("conversation") : null);
+    setActiveId(urlConv || null);
+  }, [initialArea, initialQueueId, initialConversationId]);
 
   const loadConvs = useCallback(async () => {
     const buildQuery = (withArea: boolean) => {
@@ -179,13 +184,32 @@ export function Inbox({
     };
 
     const res = await buildQuery(hasAreaColRef.current);
+    let list: Conv[];
     if (res.error && hasAreaColRef.current) {
       hasAreaColRef.current = false;
       const fallback = await buildQuery(false);
-      setConvs((fallback.data as unknown as Conv[]) ?? []);
-      return;
+      list = (fallback.data as unknown as Conv[]) ?? [];
+    } else {
+      list = (res.data as unknown as Conv[]) ?? [];
     }
-    setConvs((res.data as unknown as Conv[]) ?? []);
+
+    const targetId = activeRef.current;
+    if (targetId && !list.some((c) => c.id === targetId)) {
+      const cols = hasAreaColRef.current
+        ? "id, status, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)"
+        : "id, status, channel, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at)";
+      const { data: targeted } = await supabase
+        .from("conversations")
+        .select(cols)
+        .eq("workspace_id", workspaceId)
+        .eq("id", targetId)
+        .maybeSingle();
+      if (targeted) {
+        list = [targeted as unknown as Conv, ...list];
+      }
+    }
+
+    setConvs(list);
   }, [supabase, workspaceId, filter, queueFilter, pageLimit]);
 
   const loadMsgs = useCallback(

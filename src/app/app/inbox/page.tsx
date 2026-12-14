@@ -9,11 +9,12 @@ export const dynamic = "force-dynamic";
 export default async function InboxPage({
   searchParams,
 }: {
-  searchParams: Promise<{ area?: string; queue?: string }>;
+  searchParams: Promise<{ area?: string; queue?: string; conversation?: string }>;
 }) {
   const [{ workspaceId }, ctx, params] = await Promise.all([requireSession(), getCrmContext(), searchParams]);
   const initialArea = isValidAreaFilter(params.area) ? params.area : "all";
   const initialQueueId = params.queue || null;
+  const initialConversationId = params.conversation || null;
 
   const db = admin();
   let queues: InboxQueue[] = [];
@@ -39,6 +40,7 @@ export default async function InboxPage({
       workspaceId={workspaceId}
       initialArea={initialArea}
       initialQueueId={initialQueueId}
+      initialConversationId={initialConversationId}
       queues={queues}
       isAdmin={isAdminUser(ctx)}
     />

@@ -1,13 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Lock, Save, Sparkles } from "lucide-react";
-import { saveWorkspaceFeaturesAction } from "@/app/app/company/features-actions";
+import {
+  listWorkspacePipelinesForFeaturesAction,
+  saveWorkspaceFeaturesAction,
+  type FeaturePipelineOption,
+} from "@/app/app/company/features-actions";
 import {
   WORKSPACE_FEATURES,
+  getFeatureConfig,
   isFeatureEnabled,
   type WorkspaceFeatureKey,
 } from "@/lib/workspace/feature-keys";
+import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
 import { Badge } from "@/components/ui/page";
 import { Feedback } from "@/components/ui/Modal";
 
@@ -20,19 +26,58 @@ export function WorkspaceFeaturesTab({
   canEdit: boolean;
   isAdmin: boolean;
 }) {
+  const initialCfg = getFeatureConfig(initialSettings);
   const [features, setFeatures] = useState<Record<WorkspaceFeatureKey, boolean>>(() =>
     Object.fromEntries(
       WORKSPACE_FEATURES.map((f) => [f.key, isFeatureEnabled(initialSettings, f.key)]),
     ) as Record<WorkspaceFeatureKey, boolean>,
   );
+  const [autoDealPipelineId, setAutoDealPipelineId] = useState<string>(
+    initialCfg.auto_deal_pipeline_id ?? "",
+  );
+  const [autoDealAreas, setAutoDealAreas] = useState<ServiceArea[]>(() => {
+    const valid = initialCfg.auto_deal_areas.filter(
+      (a): a is ServiceArea => a === "commercial" || a === "relationship" || a === "public",
+    );
+    return valid.length > 0 ? valid : ["commercial"];
+  });
+  const [pipelines, setPipelines] = useState<FeaturePipelineOption[]>([]);
+  const [pipelinesLoaded, setPipelinesLoaded] = useState(false);
   const [pending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const hasAnyAvailable = WORKSPACE_FEATURES.some((f) => f.available);
+  const autoDealEnabled = Boolean(features.auto_deal_from_conversation);
+
+  useEffect(() => {
+    if (!autoDealEnabled || pipelinesLoaded) return;
+    let active = true;
+    listWorkspacePipelinesForFeaturesAction()
+      .then((res) => {
+        if (!active) return;
+        if (res.ok && res.data) setPipelines(res.data);
+        setPipelinesLoaded(true);
+      })
+      .catch(() => {
+        if (active) setPipelinesLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoDealEnabled, pipelinesLoaded]);
 
   function toggleFeature(key: WorkspaceFeatureKey, available: boolean, adminOnly: boolean) {
     if (!available || !canEdit || (adminOnly && !isAdmin)) return;
     setFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function toggleAutoDealArea(area: ServiceArea) {
+    if (!canEdit) return;
+    setAutoDealAreas((prev) => {
+      const has = prev.includes(area);
+      if (has && prev.length === 1) return prev; // mantém ao menos 1 área
+      return has ? prev.filter((a) => a !== area) : [...prev, area];
+    });
   }
 
   function handleSave() {
@@ -45,7 +90,13 @@ export function WorkspaceFeaturesTab({
     ) as Partial<Record<WorkspaceFeatureKey, boolean>>;
 
     startTransition(async () => {
-      const res = await saveWorkspaceFeaturesAction({ features: availablePayload });
+      const res = await saveWorkspaceFeaturesAction({
+        features: availablePayload,
+        feature_config: {
+          auto_deal_pipeline_id: autoDealPipelineId || null,
+          auto_deal_areas: autoDealAreas,
+        },
+      });
       if (!res.ok) {
         setFeedback({ ok: false, text: res.error });
         return;
@@ -95,54 +146,112 @@ export function WorkspaceFeaturesTab({
             const disabled = pending || !f.available || !canEdit || lockedByRole;
 
             return (
-              <div
-                key={f.key}
-                className="flex flex-col gap-3 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-zinc-900">{f.label}</span>
-                    <Badge className="bg-zinc-100 text-zinc-600">{f.package}</Badge>
-                    {!f.available ? (
-                      <Badge className="bg-amber-50 text-amber-700">Em breve</Badge>
-                    ) : enabled ? (
-                      <Badge className="bg-emerald-50 text-emerald-700">Ativo</Badge>
-                    ) : (
-                      <Badge className="bg-zinc-100 text-zinc-500">Desligado</Badge>
-                    )}
-                    {f.adminOnly && (
-                      <Badge className="bg-brand-50 text-brand-700">
-                        <Lock className="h-3 w-3" /> Administrador
-                      </Badge>
-                    )}
+              <div key={f.key} className="space-y-3 py-4 first:pt-1 last:pb-1">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-zinc-900">{f.label}</span>
+                      <Badge className="bg-zinc-100 text-zinc-600">{f.package}</Badge>
+                      {!f.available ? (
+                        <Badge className="bg-amber-50 text-amber-700">Em breve</Badge>
+                      ) : enabled ? (
+                        <Badge className="bg-emerald-50 text-emerald-700">Ativo</Badge>
+                      ) : (
+                        <Badge className="bg-zinc-100 text-zinc-500">Desligado</Badge>
+                      )}
+                      {f.adminOnly && (
+                        <Badge className="bg-brand-50 text-brand-700">
+                          <Lock className="h-3 w-3" /> Administrador
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-zinc-500">{f.description}</p>
                   </div>
-                  <p className="text-xs text-zinc-500">{f.description}</p>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={f.label}
+                      disabled={disabled}
+                      onClick={() => toggleFeature(f.key, f.available, f.adminOnly)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-50 ${
+                        enabled
+                          ? "border-brand-600 bg-brand-600"
+                          : "border-zinc-300 bg-zinc-200"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition ${
+                          enabled ? "translate-x-5" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                    <span className="w-16 text-xs font-medium text-zinc-600">
+                      {!f.available ? "Em breve" : enabled ? "Ligado" : "Desligado"}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enabled}
-                    aria-label={f.label}
-                    disabled={disabled}
-                    onClick={() => toggleFeature(f.key, f.available, f.adminOnly)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-50 ${
-                      enabled
-                        ? "border-brand-600 bg-brand-600"
-                        : "border-zinc-300 bg-zinc-200"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition ${
-                        enabled ? "translate-x-5" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                  <span className="w-16 text-xs font-medium text-zinc-600">
-                    {!f.available ? "Em breve" : enabled ? "Ligado" : "Desligado"}
-                  </span>
-                </div>
+                {f.key === "auto_deal_from_conversation" && f.available && enabled && (
+                  <div className="grid gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="auto-deal-pipeline"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Funil de destino
+                      </label>
+                      <select
+                        id="auto-deal-pipeline"
+                        className="input mt-1 bg-white text-xs"
+                        disabled={!canEdit || pending}
+                        value={autoDealPipelineId}
+                        onChange={(e) => setAutoDealPipelineId(e.target.value)}
+                      >
+                        <option value="">Funil padrão da empresa</option>
+                        {pipelines.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}{p.is_default ? " (Padrão)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Novos contatos vindos de conversa entram na primeira etapa deste funil.
+                      </p>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-semibold text-zinc-700">
+                        Áreas que geram card automático
+                      </span>
+                      <div className="mt-1.5 flex flex-wrap gap-3">
+                        {SERVICE_AREAS.map((ak) => {
+                          const checked = autoDealAreas.includes(ak);
+                          return (
+                            <label
+                              key={ak}
+                              className="flex cursor-pointer items-center gap-1.5 text-xs text-zinc-700"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!canEdit || pending}
+                                onChange={() => toggleAutoDealArea(ak)}
+                                className="rounded text-brand-600 focus:ring-brand-500"
+                              />
+                              <span>{AREA_META[ak].shortLabel}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Padrão: somente área Comercial.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

@@ -34,6 +34,7 @@ import { TagEditor } from "@/components/TagEditor";
 import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
 import type { DomainOwnershipOptions } from "@/lib/company/rules";
 import { WhatsAppIcon, InstagramIcon } from "@/components/inbox/Inbox";
+import { OriginBadge } from "@/components/crm/OriginBadge";
 import {
   type ActiveWaSender,
   type CrmContact,
@@ -564,11 +565,19 @@ export function ContactsManager({
                     <td className="px-4 py-3 text-xs font-mono text-zinc-700">{formatPhone(c.phone_number)}</td>
                     <td className="px-4 py-3">
                       <div className="space-y-1">
-                        {c.lead_source && (
-                          <span className="inline-block rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
-                            {c.lead_source}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          <OriginBadge
+                            origin={c.origin}
+                            channel={c.channel}
+                            igsid={c.igsid}
+                            phoneNumber={c.phone_number}
+                          />
+                          {c.lead_source && (
+                            <span className="inline-block rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
+                              {c.lead_source}
+                            </span>
+                          )}
+                        </div>
                         <TagEditor id={c.id} tags={c.tags ?? []} />
                       </div>
                     </td>

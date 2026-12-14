@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Briefcase, History } from "lucide-react";
+import { Briefcase, History, MessageSquare } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { loadMembers, memberName } from "@/lib/crm/members";
 import { PageHeader, Badge } from "@/components/ui/page";
+import { OriginBadge } from "@/components/crm/OriginBadge";
 import { DealEditor } from "@/components/crm/DealEditor";
 import { ActivitiesManager, type ActivityRow } from "@/components/crm/ActivitiesManager";
 import { daysInStage, weightedValue } from "@/lib/crm/pipelines";
@@ -17,13 +18,24 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
   const ctx = await getCrmContext();
   const db = admin();
 
-  const { data: deal } = await db
+  const withOrigin = await db
     .from("deals")
-    .select("*, contacts(id, name, username, phone_number, email), companies(id, name, trade_name)")
+    .select("*, contacts(id, name, username, phone_number, email, channel, origin), companies(id, name, trade_name)")
     .eq("id", id)
     .eq("workspace_id", ctx.workspaceId)
     .is("deleted_at", null)
     .maybeSingle();
+  const deal = withOrigin.error
+    ? (
+        await db
+          .from("deals")
+          .select("*, contacts(id, name, username, phone_number, email, channel), companies(id, name, trade_name)")
+          .eq("id", id)
+          .eq("workspace_id", ctx.workspaceId)
+          .is("deleted_at", null)
+          .maybeSingle()
+      ).data
+    : withOrigin.data;
   if (!deal) notFound();
 
   const [stagesRes, historyRes, actsRes, contactsRes, companiesRes, members, pipeRes] = await Promise.all([
@@ -44,7 +56,15 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
   const stage = stages.find((s) => s.id === deal.stage_id);
   const stageName = (sid?: string | null) => stages.find((s) => s.id === sid)?.name ?? "—";
   const probability = deal.probability ?? stage?.probability ?? 0;
-  const contact = deal.contacts as { id: string; name: string | null; username: string | null; phone_number: string | null; email: string | null } | null;
+  const contact = deal.contacts as {
+    id: string;
+    name: string | null;
+    username: string | null;
+    phone_number: string | null;
+    email: string | null;
+    channel?: string | null;
+    origin?: string | null;
+  } | null;
   const company = deal.companies as { id: string; name: string; trade_name: string | null } | null;
 
   return (
@@ -122,6 +142,28 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
             </div>
             {deal.lost_reason && <div className="rounded-md bg-red-50 p-2 text-xs text-red-700">Motivo da perda: {deal.lost_reason}{deal.competitor ? ` · Concorrente: ${deal.competitor}` : ""}</div>}
             <div className="flex justify-between"><span className="text-zinc-500">Responsável</span><span>{memberName(members, deal.owner_user_id)}</span></div>
+            {(deal.source || contact) && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">Origem</span>
+                <OriginBadge
+                  origin={contact?.origin}
+                  channel={contact?.channel}
+                  source={deal.source}
+                  phoneNumber={contact?.phone_number}
+                />
+              </div>
+            )}
+            {deal.conversation_id && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">Atendimento</span>
+                <Link
+                  href={`/app/inbox?conversation=${deal.conversation_id}`}
+                  className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" /> Abrir conversa
+                </Link>
+              </div>
+            )}
             {contact && <div className="flex justify-between gap-2"><span className="text-zinc-500">Contato</span><Link href={`/app/contacts/${contact.id}`} className="truncate text-brand-700 hover:underline">{contact.name || contact.username || contact.phone_number}</Link></div>}
             {company && <div className="flex justify-between gap-2"><span className="text-zinc-500">Empresa</span><Link href={`/app/crm/companies/${company.id}`} className="truncate text-brand-700 hover:underline">{company.trade_name || company.name}</Link></div>}
           </div>

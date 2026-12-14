@@ -9,7 +9,9 @@ const mockGetCrmContext = vi.fn();
 const mockIsAdminUser = vi.fn();
 const mockLogAudit = vi.fn();
 const mockInvalidateWorkspaceCache = vi.fn();
+const mockEnsureCrmDefaults = vi.fn();
 const mockMaybeSingle = vi.fn();
+const mockOrderResult = vi.fn();
 const mockUpdateEq = vi.fn();
 const mockListFactors = vi.fn();
 
@@ -28,6 +30,10 @@ vi.mock("@/lib/cache/server-ttl", () => ({
   invalidateWorkspaceCache: (...args: unknown[]) => mockInvalidateWorkspaceCache(...args),
 }));
 
+vi.mock("@/lib/crm/defaults", () => ({
+  ensureCrmDefaults: (...args: unknown[]) => mockEnsureCrmDefaults(...args),
+}));
+
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: {
@@ -40,21 +46,27 @@ vi.mock("@/lib/supabase/server", () => ({
 
 vi.mock("@/lib/supabase/admin", () => ({
   admin: () => ({
-    from: () => ({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: mockMaybeSingle,
+    from: () => {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        order: () => chain,
+        maybeSingle: mockMaybeSingle,
+        then: (resolve: (v: unknown) => unknown) => Promise.resolve(mockOrderResult()).then(resolve),
+        update: (payload: unknown) => ({
+          eq: (col: string, val: string) => mockUpdateEq(payload, col, val),
         }),
-      }),
-      update: (payload: unknown) => ({
-        eq: (col: string, val: string) => mockUpdateEq(payload, col, val),
-      }),
-    }),
+      };
+      return chain;
+    },
   }),
 }));
 
 import { WORKSPACE_FEATURE_MAP } from "@/lib/workspace/feature-keys";
-import { saveWorkspaceFeaturesAction } from "./features-actions";
+import {
+  listWorkspacePipelinesForFeaturesAction,
+  saveWorkspaceFeaturesAction,
+} from "./features-actions";
 
 describe("saveWorkspaceFeaturesAction", () => {
   beforeEach(() => {
@@ -81,6 +93,8 @@ describe("saveWorkspaceFeaturesAction", () => {
       error: null,
     });
     mockUpdateEq.mockResolvedValue({ error: null });
+    mockOrderResult.mockReturnValue({ data: [], error: null });
+    mockEnsureCrmDefaults.mockResolvedValue(undefined);
     mockListFactors.mockResolvedValue({ data: { totp: [] }, error: null });
   });
 
@@ -152,5 +166,31 @@ describe("saveWorkspaceFeaturesAction", () => {
     } finally {
       WORKSPACE_FEATURE_MAP.mfa_required_roles.available = false;
     }
+  });
+
+  it("lista funis do workspace e salva auto_deal_from_conversation com funil e áreas", async () => {
+    mockOrderResult.mockReturnValueOnce({
+      data: [
+        { id: "11111111-1111-4111-8111-111111111111", name: "Funil Comercial", is_default: true },
+      ],
+      error: null,
+    });
+    const listRes = await listWorkspacePipelinesForFeaturesAction();
+    expect(listRes.ok).toBe(true);
+    if (listRes.ok) {
+      expect(listRes.data).toEqual([
+        { id: "11111111-1111-4111-8111-111111111111", name: "Funil Comercial", is_default: true },
+      ]);
+    }
+    expect(mockEnsureCrmDefaults).toHaveBeenCalledWith("ws-1");
+
+    const saveRes = await saveWorkspaceFeaturesAction({
+      features: { auto_deal_from_conversation: true },
+      feature_config: {
+        auto_deal_pipeline_id: "11111111-1111-4111-8111-111111111111",
+        auto_deal_areas: ["commercial", "relationship"],
+      },
+    });
+    expect(saveRes.ok).toBe(true);
   });
 });

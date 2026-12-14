@@ -40,14 +40,27 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
           .order("position")
       : Promise.resolve({ data: [] }),
     current
-      ? db
-          .from("deals")
-          .select("id, title, value, recurring_value, probability, stage_id, status, contact_id, company_id, owner_user_id, expected_close_date, stage_entered_at, created_at, lost_reason, contacts(name, username, phone_number), companies(name, trade_name)")
-          .eq("workspace_id", ctx.workspaceId)
-          .eq("pipeline_id", current.id)
-          .is("deleted_at", null)
-          .order("created_at", { ascending: false })
-          .limit(250)
+      ? (async () => {
+          const baseCols =
+            "id, title, value, recurring_value, probability, stage_id, status, source, conversation_id, contact_id, company_id, owner_user_id, expected_close_date, stage_entered_at, created_at, lost_reason";
+          const withOrigin = await db
+            .from("deals")
+            .select(`${baseCols}, contacts(name, username, phone_number, channel, origin), companies(name, trade_name)`)
+            .eq("workspace_id", ctx.workspaceId)
+            .eq("pipeline_id", current.id)
+            .is("deleted_at", null)
+            .order("created_at", { ascending: false })
+            .limit(250);
+          if (!withOrigin.error) return withOrigin;
+          return db
+            .from("deals")
+            .select(`${baseCols}, contacts(name, username, phone_number, channel), companies(name, trade_name)`)
+            .eq("workspace_id", ctx.workspaceId)
+            .eq("pipeline_id", current.id)
+            .is("deleted_at", null)
+            .order("created_at", { ascending: false })
+            .limit(250);
+        })()
       : Promise.resolve({ data: [] }),
   ]);
 
