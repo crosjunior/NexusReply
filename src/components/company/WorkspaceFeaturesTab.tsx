@@ -45,6 +45,11 @@ export function WorkspaceFeaturesTab({
   const [optoutKeywordsText, setOptoutKeywordsText] = useState<string>(
     initialCfg.optout_keywords.join(", "),
   );
+  const [batchDelaySec, setBatchDelaySec] = useState<number>(initialCfg.message_batching_delay_sec);
+  const [batchMaxSec, setBatchMaxSec] = useState<number>(initialCfg.message_batching_max_sec);
+  const [transcriptionProvider, setTranscriptionProvider] = useState<"gemini" | "openai">(
+    initialCfg.transcription_provider,
+  );
   const [pipelines, setPipelines] = useState<FeaturePipelineOption[]>([]);
   const [pipelinesLoaded, setPipelinesLoaded] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -102,6 +107,13 @@ export function WorkspaceFeaturesTab({
     const safePauseHours = Number.isFinite(botPauseHours)
       ? Math.min(720, Math.max(1, Math.round(botPauseHours)))
       : 12;
+    const safeBatchDelay = Number.isFinite(batchDelaySec)
+      ? Math.min(60, Math.max(1, Math.round(batchDelaySec)))
+      : 8;
+    const safeBatchMaxRaw = Number.isFinite(batchMaxSec)
+      ? Math.min(300, Math.max(1, Math.round(batchMaxSec)))
+      : 30;
+    const safeBatchMax = Math.max(safeBatchDelay, safeBatchMaxRaw);
 
     startTransition(async () => {
       const res = await saveWorkspaceFeaturesAction({
@@ -111,6 +123,9 @@ export function WorkspaceFeaturesTab({
           auto_deal_areas: autoDealAreas,
           bot_pause_hours: safePauseHours,
           ...(parsedKeywords.length > 0 ? { optout_keywords: parsedKeywords } : {}),
+          message_batching_delay_sec: safeBatchDelay,
+          message_batching_max_sec: safeBatchMax,
+          transcription_provider: transcriptionProvider,
         },
       });
       if (!res.ok) {
@@ -321,6 +336,79 @@ export function WorkspaceFeaturesTab({
                     />
                     <p className="mt-1 text-[11px] text-zinc-500">
                       Quando o contato enviar um comando correspondente, o sistema registra a revogação de consentimento, envia uma única confirmação e bloqueia disparos automáticos futuros.
+                    </p>
+                  </div>
+                )}
+
+                {f.key === "message_batching" && f.available && enabled && (
+                  <div className="grid gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="batch-delay-sec"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Janela de espera inicial (segundos)
+                      </label>
+                      <input
+                        id="batch-delay-sec"
+                        type="number"
+                        min={1}
+                        max={60}
+                        className="input mt-1 bg-white text-xs"
+                        disabled={!canEdit || pending}
+                        value={batchDelaySec}
+                        onChange={(e) => setBatchDelaySec(Number(e.target.value) || 8)}
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Tempo aguardado após a última mensagem antes de responder (padrão: 8s).
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="batch-max-sec"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Limite máximo de agrupamento (segundos)
+                      </label>
+                      <input
+                        id="batch-max-sec"
+                        type="number"
+                        min={1}
+                        max={300}
+                        className="input mt-1 bg-white text-xs"
+                        disabled={!canEdit || pending}
+                        value={batchMaxSec}
+                        onChange={(e) => setBatchMaxSec(Number(e.target.value) || 30)}
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Teto máximo mesmo se o contato continuar digitando em sequência (padrão: 30s).
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {f.key === "audio_transcription" && f.available && enabled && (
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
+                    <label
+                      htmlFor="transcription-provider"
+                      className="block text-xs font-semibold text-zinc-700"
+                    >
+                      Provedor para transcrição de áudio
+                    </label>
+                    <select
+                      id="transcription-provider"
+                      className="input mt-1 bg-white text-xs sm:max-w-xs"
+                      disabled={!canEdit || pending}
+                      value={transcriptionProvider}
+                      onChange={(e) =>
+                        setTranscriptionProvider(e.target.value === "openai" ? "openai" : "gemini")
+                      }
+                    >
+                      <option value="gemini">Google Gemini (padrão multimodal)</option>
+                      <option value="openai">OpenAI Whisper</option>
+                    </select>
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      Transcreve áudios recebidos antes de acionar a IA. Se o provedor escolhido não tiver chave configurada, usa o outro disponível como fallback.
                     </p>
                   </div>
                 )}

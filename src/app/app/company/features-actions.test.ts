@@ -115,7 +115,7 @@ describe("saveWorkspaceFeaturesAction", () => {
     expect(resUnknown.ok).toBe(false);
 
     const resUnavailable = await saveWorkspaceFeaturesAction({
-      features: { message_batching: true },
+      features: { instagram_ai_agent: true },
     });
     expect(resUnavailable.ok).toBe(false);
     if (!resUnavailable.ok) expect(resUnavailable.error).toContain("ainda não está disponível");
@@ -123,8 +123,14 @@ describe("saveWorkspaceFeaturesAction", () => {
 
   it("preserva business_hours e channel_routing no read-modify-write quando recurso está disponível", async () => {
     const res = await saveWorkspaceFeaturesAction({
-      features: { bot_control_v2: true, optout_lgpd: true },
-      feature_config: { bot_pause_hours: 24, optout_keywords: ["SAIR", "DESCADASTRAR"] },
+      features: { bot_control_v2: true, optout_lgpd: true, message_batching: true, audio_transcription: true },
+      feature_config: {
+        bot_pause_hours: 24,
+        optout_keywords: ["SAIR", "DESCADASTRAR"],
+        message_batching_delay_sec: 10,
+        message_batching_max_sec: 45,
+        transcription_provider: "openai",
+      },
     });
 
     expect(res.ok).toBe(true);
@@ -139,7 +145,12 @@ describe("saveWorkspaceFeaturesAction", () => {
     expect(payload.settings.channel_routing).toEqual({ ch1: { area: "commercial" } });
     expect((payload.settings.features as Record<string, boolean>).bot_control_v2).toBe(true);
     expect((payload.settings.features as Record<string, boolean>).optout_lgpd).toBe(true);
+    expect((payload.settings.features as Record<string, boolean>).message_batching).toBe(true);
+    expect((payload.settings.features as Record<string, boolean>).audio_transcription).toBe(true);
     expect((payload.settings.feature_config as Record<string, unknown>).bot_pause_hours).toBe(24);
+    expect((payload.settings.feature_config as Record<string, unknown>).message_batching_delay_sec).toBe(10);
+    expect((payload.settings.feature_config as Record<string, unknown>).message_batching_max_sec).toBe(45);
+    expect((payload.settings.feature_config as Record<string, unknown>).transcription_provider).toBe("openai");
     expect((payload.settings.feature_config as Record<string, unknown>).optout_keywords).toEqual([
       "SAIR",
       "DESCADASTRAR",

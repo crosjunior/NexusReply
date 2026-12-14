@@ -73,7 +73,12 @@ export class EvolutionApiError extends Error {
   }
 }
 
-async function evoFetch<T>(endpoint: string, options: RequestInit = {}, cfg: EvolutionConfig = {}): Promise<T> {
+async function evoFetch<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  cfg: EvolutionConfig = {},
+  timeoutMs = 20_000,
+): Promise<T> {
   const baseUrl = (cfg.baseUrl || DEFAULT_EVOLUTION_URL).replace(/\/+$/, "");
   const apiKey = cfg.apiKey || DEFAULT_EVOLUTION_API_KEY;
   const res = await fetch(`${baseUrl}${endpoint}`, {
@@ -84,7 +89,7 @@ async function evoFetch<T>(endpoint: string, options: RequestInit = {}, cfg: Evo
       ...(options.headers || {}),
     },
     cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   const text = await res.text().catch(() => "");
@@ -341,6 +346,40 @@ export async function fetchEvolutionProfilePic(
     );
     return res.profilePictureUrl || null;
   } catch {
+    return null;
+  }
+}
+
+const MAX_EVOLUTION_AUDIO_BASE64_CHARS = 14_000_000; // ~10 MB em binário
+
+/** Baixa o conteúdo em base64 de uma mensagem de mídia via Evolution API v2 (timeout 15s). */
+export async function fetchEvolutionMediaBase64(
+  instanceName: string,
+  messageKey: { id: string; remoteJid: string; fromMe: boolean },
+  cfg: EvolutionConfig = {},
+): Promise<{ base64: string; mimetype?: string } | null> {
+  try {
+    const res = await evoFetch<{ base64?: string; mimetype?: string }>(
+      `/chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message: { key: messageKey },
+          convertToMp4: false,
+        }),
+      },
+      cfg,
+      15_000,
+    );
+    const raw = typeof res.base64 === "string" ? res.base64.trim() : "";
+    if (!raw) return null;
+    const cleanBase64 = raw.replace(/^data:[^;]+;base64,/, "");
+    if (!cleanBase64 || cleanBase64.length > MAX_EVOLUTION_AUDIO_BASE64_CHARS) {
+      return null;
+    }
+    return { base64: cleanBase64, mimetype: res.mimetype };
+  } catch (err) {
+    console.warn("[Evolution] Falha ao baixar mídia base64:", err);
     return null;
   }
 }

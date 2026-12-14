@@ -68,7 +68,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Agrupamento de mensagens seguidas",
     description: "Aguarda alguns segundos para consolidar mensagens enviadas em sequência antes de gerar uma única resposta da IA.",
     package: "P4",
-    available: false,
+    available: true,
     adminOnly: false,
   },
   {
@@ -76,7 +76,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Transcrição automática de áudio",
     description: "Converte áudios recebidos em texto para que o agente de IA compreenda e responda normalmente.",
     package: "P4",
-    available: false,
+    available: true,
     adminOnly: false,
   },
   {

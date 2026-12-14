@@ -7,16 +7,15 @@ import type { EngineEvent, EntryContext } from "../engine/types";
 import { getUserProfile, sendMessage } from "../instagram/api";
 import type { NormalizedEvent } from "../instagram/webhook";
 import { markWaRead } from "../whatsapp/api";
-import { markEvolutionRead } from "../whatsapp/evolution";
+import { fetchEvolutionMediaBase64, markEvolutionRead } from "../whatsapp/evolution";
 import type { NormalizedWaEvent } from "../whatsapp/webhook";
-import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
-import { createAppointment } from "../calendar/service";
-import { generateReply } from "./ai";
+import { findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
+import { transcribeAudio } from "../ai/transcribe";
 import { loadHistory, publicReply, recordOutbound } from "./effects";
 import { contextFor, latestSessionForFlow, latestWaitingSession, loadFlow, runSession } from "./sessions";
 import type { ContactRow, ConversationRow, FlowRow, IgAccountRow, RunContext, WaAccountRow } from "./types";
 import { enqueue } from "./jobs";
-import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
+import { isEvolutionAccount, waSendText } from "./wa-send";
 import { runAutomations } from "../crm/automation-runner";
 import { ensureAutoDealForContact } from "../crm/auto-deal";
 import { getFeatureConfig, isFeatureEnabled } from "../workspace/feature-keys";
@@ -28,14 +27,10 @@ import {
   isMissingP3ColumnError,
   matchesOptOutPhrase,
 } from "./bot-control";
+import { scheduleAiReplyBatch } from "./message-batching";
+import { runWaAiAttendanceReply } from "./wa-ai-reply";
 import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
-import { loadCustomerIdentityContext } from "../crm/customer-identity";
-import { classifyTicketQueue, parseOpenTicketTag } from "../crm/ticket-routing";
-import { createTicketRecord } from "../crm/tickets-server";
-import { notify } from "../crm/audit";
 import { classifyConversationTopic } from "../crm/agent-analytics";
-import { runCmsUnifiedAttendance } from "../cms/orchestrator";
-import { env } from "../env";
 
 const wsSettingsCache = new Map<string, { at: number; settings: Record<string, unknown> | null }>();
 async function loadWorkspaceSettings(workspaceId: string): Promise<Record<string, unknown> | null> {
@@ -858,11 +853,16 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     }
 
     const isPostback = !!ev.isButtonReply;
+    const isAudio = !isPostback && (ev.mediaType === "audio" || ev.text === "[áudio]");
     const inserted = await insertInbound(ctx, {
       mid: ev.mid,
       text: ev.text,
-      kind: isPostback ? "postback" : "text",
-      payload: isPostback ? { payload: ev.buttonPayload, title: ev.buttonTitle } : null,
+      kind: isPostback ? "postback" : isAudio ? "audio" : "text",
+      payload: isPostback
+        ? { payload: ev.buttonPayload, title: ev.buttonTitle }
+        : isAudio
+          ? { audioMimeType: ev.audioMimeType ?? null }
+          : null,
       direction: "in",
       source: "user",
       skipReopen: isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact),
@@ -883,7 +883,74 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       markWaRead(token, account.phone_number_id, ev.mid).catch(() => {});
     }
 
-    if (await handleInboundBotControlAndOptOut(ctx, wsSettings, ev.text)) return "done";
+    let effectiveText = ev.text;
+    const optedOutContact = isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact);
+
+    if (isAudio && !optedOutContact && isFeatureEnabled(wsSettings, "audio_transcription")) {
+      const cfg = getFeatureConfig(wsSettings);
+      let transcriptText: string | null = null;
+      try {
+        const instanceName = account.instance_name || account.phone_number_id.replace(/^evo:/, "");
+        const media =
+          isEvo && ev.waMessageKey
+            ? await fetchEvolutionMediaBase64(instanceName, ev.waMessageKey, {
+                baseUrl: account.api_url || undefined,
+                apiKey: token,
+              })
+            : null;
+        if (media?.base64) {
+          const tr = await transcribeAudio({
+            base64: media.base64,
+            mimeType: media.mimetype || ev.audioMimeType,
+            preferredProvider: cfg.transcription_provider,
+            workspaceId: account.workspace_id,
+            channel: "whatsapp",
+          });
+          if (tr.ok && tr.text) {
+            transcriptText = tr.text;
+            await db
+              .from("messages")
+              .update({
+                text: tr.text,
+                payload: {
+                  audioMimeType: media.mimetype || ev.audioMimeType || null,
+                  transcript: tr.text,
+                  transcription_provider: tr.provider,
+                  transcription_model: tr.model,
+                },
+              })
+              .eq("mid", ev.mid);
+            await db
+              .from("conversations")
+              .update({ last_message_preview: tr.text.slice(0, 120) })
+              .eq("id", conversation.id);
+          }
+        }
+      } catch (err) {
+        console.warn("[processWaEvent] falha isolada na transcrição de áudio:", err);
+      }
+
+      if (transcriptText) {
+        effectiveText = transcriptText;
+      } else {
+        const botActive =
+          conversation.status === "bot" &&
+          !(isFeatureEnabled(wsSettings, "bot_control_v2") && isBotPaused(conversation));
+        if (botActive) {
+          const fallbackMsg =
+            "Recebi seu áudio, mas não consegui transcrevê-lo agora. Pode me enviar por texto, por favor?";
+          try {
+            const mid = await waSendText(ctx, fallbackMsg);
+            await recordOutbound(ctx, { mid, text: fallbackMsg, kind: "text", source: "bot" });
+          } catch (sendErr) {
+            console.warn("[processWaEvent] falha ao pedir texto após erro de áudio:", sendErr);
+          }
+        }
+        return "done";
+      }
+    }
+
+    if (await handleInboundBotControlAndOptOut(ctx, wsSettings, effectiveText)) return "done";
 
     if (isPostback && ev.buttonPayload) {
       const pb = decodePayload(ev.buttonPayload);
@@ -900,23 +967,25 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     const waiting = await latestWaitingSession(contact.id);
     const triggers = await loadTriggers(account.workspace_id);
 
-    const kw = ev.text ? pickTrigger(triggers, "dm_keyword", ev.text) ?? pickTrigger(triggers, "wa_keyword" as any, ev.text) : null;
+    const kw = effectiveText
+      ? pickTrigger(triggers, "dm_keyword", effectiveText) ?? pickTrigger(triggers, "wa_keyword" as any, effectiveText)
+      : null;
     const waitingNeedsText = waiting && ["waiting_input", "waiting_ai", "waiting_any"].includes(waiting.status);
 
     if (waiting && (waitingNeedsText || !kw)) {
       const flow = await loadFlow(waiting.flow_id);
-      if (flow && (await runSession(ctx, flow, { type: "text", text: ev.text }, { session: waiting }))) return "done";
+      if (flow && (await runSession(ctx, flow, { type: "text", text: effectiveText }, { session: waiting }))) return "done";
     }
 
-    if (kw && (await startFlow(ctx, kw, { type: "dm", text: ev.text }))) return "done";
+    if (kw && (await startFlow(ctx, kw, { type: "dm", text: effectiveText }))) return "done";
 
     // Prioriza o Agente de IA ativo configurado para o canal/área (evita que default_reply genérico reinicie a conversa)
     const agent = await findActiveAgentForChannel(account.workspace_id, "whatsapp", {
       preferredAgentId: waRouting.agent_id,
       area: waRouting.area,
     });
-    if (ev.text) {
-      if (agent && matchesHandoffKeyword(agent, ev.text)) {
+    if (effectiveText) {
+      if (agent && matchesHandoffKeyword(agent, effectiveText)) {
         const handoffMsg =
           "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";
         const mid = await waSendText(ctx, handoffMsg);
@@ -938,7 +1007,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
               contact_id: contact.id,
               contact_name: contact.name,
               contact_phone: contact.phone_number,
-              message_text: ev.text,
+              message_text: effectiveText,
             },
           });
         } catch (err) {
@@ -947,189 +1016,37 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         return "done";
       }
 
+      if (isFeatureEnabled(wsSettings, "message_batching")) {
+        const cfg = getFeatureConfig(wsSettings);
+        const batch = await scheduleAiReplyBatch({
+          workspaceId: account.workspace_id,
+          conversationId: conversation.id,
+          contactId: contact.id,
+          channel: "whatsapp",
+          delaySec: cfg.message_batching_delay_sec,
+        });
+        if (!batch.fallbackImmediate) {
+          return "done";
+        }
+      }
+
       const history = await loadHistory(conversation.id);
-      const hasHistory = history.length > 1;
-      if (history.at(-1)?.content !== ev.text) history.push({ role: "user", content: ev.text });
-      const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
-
-      // Tenta primeiro o Orquestrador Unificado (multi-unidade + CMS + links rastreáveis + cache)
-      const cmsResult = await runCmsUnifiedAttendance({
-        workspaceId: account.workspace_id,
-        channel: "whatsapp",
-        userMessage: ev.text,
+      if (history.at(-1)?.content !== effectiveText) history.push({ role: "user", content: effectiveText });
+      const aiOutcome = await runWaAiAttendanceReply({
+        account,
+        contact,
+        conversation,
+        ctx,
+        waRouting,
+        agent,
+        userMessage: effectiveText,
         history,
-        conversationId: conversation.id,
-        sessionEmpreendimentoId: conversation.empreendimento_id ?? null,
-        baseAgent: agent,
-        contactContext: {
-          contactName: customerIdentity.contactName || contact.name,
-          contactPhone: customerIdentity.phoneNumber || contact.phone_number,
-          isKnownCustomer: customerIdentity.isKnownCustomer,
-          companyName: customerIdentity.companyName,
-          email: customerIdentity.email,
-          document: customerIdentity.document,
-          openTicketsCount: customerIdentity.openTicketsCount,
-          portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
-          queueNames: customerIdentity.queues.map((q) => q.name),
-        },
       });
-
-      if (!cmsResult.handled && !agent) {
-        // Sem empreendimentos CMS e sem agente ativo: cai para default_reply abaixo
-      } else {
-        let reply = "";
-        if (cmsResult.handled) {
-          reply = cmsResult.reply;
-        } else if (agent) {
-          let prompt = await buildAgentPrompt(agent, ev.text, {
-            contactName: customerIdentity.contactName || contact.name,
-            contactPhone: customerIdentity.phoneNumber || contact.phone_number,
-            hasHistory,
-            isKnownCustomer: customerIdentity.isKnownCustomer,
-            companyName: customerIdentity.companyName,
-            email: customerIdentity.email,
-            document: customerIdentity.document,
-            openTicketsCount: customerIdentity.openTicketsCount,
-            portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
-            queueNames: customerIdentity.queues.map((q) => q.name),
-          });
-          if (waRouting.areas.length > 1) {
-            prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (comercial = compra/locação/lead; relationship = cliente B2B/lojista/suporte/manutenção; public = visitante/dúvida geral/horários/eventos). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
-          }
-          reply = await generateReply({
-            systemPrompt: prompt,
-            history,
-            channel: "whatsapp",
-            workspaceId: account.workspace_id,
-            source: "whatsapp_agent",
-          });
-        }
-
-      // 0. Roteamento automático do Agente Orquestrador [[ROUTE:area]]
-      const routeMatch = reply.match(/\[\[ROUTE:(commercial|relationship|public)\]\]/i);
-      if (routeMatch) {
-        const targetArea = routeMatch[1].toLowerCase() as "commercial" | "relationship" | "public";
-        reply = reply.replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "");
-        await db
-          .from("conversations")
-          .update({ area: targetArea, conv_tags: applyAreaTag([], targetArea) })
-          .eq("id", conversation.id);
-      }
-
-      // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]]
-      const openTicketCmd = parseOpenTicketTag(reply);
-      if (openTicketCmd) {
-        const ticketRoute = classifyTicketQueue(
-          openTicketCmd.subject,
-          openTicketCmd.description,
-          customerIdentity.queues,
-        );
-        try {
-          const createdTicket = await createTicketRecord(
-            account.workspace_id,
-            {
-              subject: openTicketCmd.subject,
-              description: openTicketCmd.description || null,
-              category: ticketRoute.category,
-              impact: openTicketCmd.impact,
-              urgency: openTicketCmd.urgency,
-              channel: "whatsapp",
-              contactId: contact.id,
-              companyId: customerIdentity.companyId,
-              queueId: ticketRoute.queue?.id ?? null,
-              assigneeUserId: ticketRoute.queue?.responsible_user_id ?? null,
-              conversationId: conversation.id,
-              requesterName: customerIdentity.contactName || contact.name || contact.phone_number,
-              requesterEmail: customerIdentity.email,
-              type: "incident",
-            },
-            { source: "ai" },
-          );
-
-          const convPatch = {
-            queue_id: ticketRoute.queue?.id ?? null,
-            ticket_id: createdTicket.id,
-            conv_tags: applyAreaTag([], ticketRoute.area),
-          };
-          const { error: convAreaErr } = await db
-            .from("conversations")
-            .update({ ...convPatch, area: ticketRoute.area })
-            .eq("id", conversation.id);
-          if (convAreaErr) {
-            await db.from("conversations").update(convPatch).eq("id", conversation.id);
-          }
-
-          const queueLabel = ticketRoute.queue?.name || ticketRoute.category;
-          await notify(account.workspace_id, {
-            type: "new_ticket_ai",
-            title: `Novo chamado #${createdTicket.number} — ${queueLabel}`,
-            body: `${customerIdentity.companyName || customerIdentity.contactName || contact.phone_number}: ${openTicketCmd.subject}`,
-            link: `/app/tickets/${createdTicket.id}`,
-            severity: openTicketCmd.urgency === "critical" || openTicketCmd.urgency === "high" ? "critical" : "warning",
-            userId: ticketRoute.queue?.responsible_user_id ?? null,
-          });
-
-          const ticketNotice = `\n\n✅ *Chamado #${createdTicket.number} aberto com sucesso!*\n📌 Equipe direcionada: *${queueLabel}*`;
-          reply = `${openTicketCmd.cleanReply}${ticketNotice}`;
-        } catch (err) {
-          console.error("[processWaEvent] Falha ao abrir chamado pela IA:", err);
-          reply = openTicketCmd.cleanReply;
-        }
-      }
-
-      // 1. Processa agendamentos [[SCHEDULE:ISO|Título]] gerando link real de convite
-      const scheduleMatches = [...reply.matchAll(/\[\[SCHEDULE:([^|\]]+)(?:\|([^\]]*))?\]\]/g)];
-      for (const m of scheduleMatches) {
-        const isoStart = m[1].trim();
-        const title = (m[2] || `Reunião com ${contact.name || "Cliente"}`).trim();
-        try {
-          const appt = await createAppointment({
-            workspaceId: account.workspace_id,
-            contactId: contact.id,
-            title,
-            startTime: isoStart,
-          });
-          reply = reply.replace(m[0], appt.meeting_url || "");
-        } catch (err) {
-          console.error("[processWaEvent] Falha ao criar agendamento:", err);
-          reply = reply.replace(m[0], "");
-        }
-      }
-
-      // 2. Extrai fotos solicitadas [[SEND_IMAGE:URL|Legenda]]
-      const imageMatches = [...reply.matchAll(/\[\[SEND_IMAGE:(https?:\/\/[^|\]]+)(?:\|([^\]]*))?\]\]/g)];
-      for (const m of imageMatches) {
-        reply = reply.replace(m[0], "");
-      }
-      const cleanReply = reply.replace(/\n{3,}/g, "\n\n").trim();
-
-      if (cleanReply) {
-        const mid = await waSendText(ctx, cleanReply);
-        await recordOutbound(ctx, { mid, text: cleanReply, kind: "text", source: "bot" });
-      }
-
-      for (const m of imageMatches) {
-        const imageUrl = m[1].trim();
-        const caption = m[2]?.trim() || undefined;
-        try {
-          const imgMid = await waSendImage(ctx, imageUrl, caption);
-          await recordOutbound(ctx, {
-            mid: imgMid,
-            text: caption || "[foto]",
-            kind: "image",
-            payload: { imageUrl },
-            source: "bot",
-          });
-        } catch (err) {
-          console.error("[processWaEvent] Falha ao enviar imagem da base:", imageUrl, err);
-        }
-      }
-      return "done";
-      }
+      if (aiOutcome === "handled") return "done";
     }
 
     const def = pickTrigger(triggers, "default_reply", "") ?? pickTrigger(triggers, "wa_default" as any, "");
-    if (def && (await cooldownOk(contact.id, def)) && (await startFlow(ctx, def, { type: "dm", text: ev.text }))) {
+    if (def && (await cooldownOk(contact.id, def)) && (await startFlow(ctx, def, { type: "dm", text: effectiveText }))) {
       return "done";
     }
 

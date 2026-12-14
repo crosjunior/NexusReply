@@ -4,15 +4,25 @@ import { admin } from "../supabase/admin";
 import { knowledgeArchiveCutoff } from "../knowledge/limits";
 import { encrypt, decrypt } from "../crypto";
 import { refreshToken } from "../instagram/api";
-import { claimJobs, completeJob, failJob, type JobRow } from "./jobs";
+import { claimJobs, completeJob, enqueueDeduped, failJob, type JobRow } from "./jobs";
 import { processStoredEvent } from "./process-event";
 import { contextFor, loadFlow, runSession } from "./sessions";
-import { executeEffects } from "./effects";
+import { executeEffects, loadHistory } from "./effects";
 import type { Effect } from "../engine/types";
 import type { ContactRow, ConversationRow, IgAccountRow, SessionRow, WaAccountRow } from "./types";
 import { isBotPaused, isContactOptedOut, isMissingP3ColumnError } from "./bot-control";
-import { isFeatureEnabled } from "../workspace/feature-keys";
+import { getFeatureConfig, isFeatureEnabled } from "../workspace/feature-keys";
 import { isWorkspaceFeatureEnabled, loadWorkspaceSettingsCached } from "../workspace/features";
+import { findActiveAgentForChannel } from "../ai/agent-service";
+import { resolveChannelRouting } from "../crm/areas";
+import {
+  collapsePendingUserTurns,
+  computeBatchReschedule,
+  mergePendingUserMessages,
+  type AiReplyJobPayload,
+  type BatchMessageRow,
+} from "./message-batching";
+import { runWaAiAttendanceReply } from "./wa-ai-reply";
 
 async function loadCtxByContact(contactId: string) {
   const db = admin();
@@ -21,10 +31,10 @@ async function loadCtxByContact(contactId: string) {
 
   let { data: conversation, error: convErr } = await db
     .from("conversations")
-    .select("id, workspace_id, contact_id, status, bot_paused_until")
+    .select("id, workspace_id, contact_id, status, empreendimento_id, bot_paused_until")
     .eq("contact_id", contact.id)
     .single<ConversationRow>();
-  if (convErr && isMissingP3ColumnError(convErr)) {
+  if (convErr) {
     const legacy = await db
       .from("conversations")
       .select("id, workspace_id, contact_id, status")
@@ -108,6 +118,118 @@ export async function runJob(job: JobRow) {
     case "refresh_tokens":
       await refreshExpiringTokens();
       return;
+
+    case "ai_reply": {
+      await handleAiReplyJob(job.payload as unknown as AiReplyJobPayload);
+      return;
+    }
+  }
+}
+
+async function handleAiReplyJob(payload: AiReplyJobPayload) {
+  const db = admin();
+  const initialCtx = await loadCtxByContact(String(payload.contactId));
+  if (!initialCtx) return;
+
+  const lockKey =
+    initialCtx.channel === "whatsapp"
+      ? `contact:wa:${initialCtx.account.id}:${initialCtx.contact.phone_number || initialCtx.contact.wa_jid}`
+      : `contact:${initialCtx.account.id}:${initialCtx.contact.igsid}`;
+  const { data: locked } = await db.rpc("acquire_lock", { lock_key: lockKey, ttl_seconds: 60 });
+  if (!locked) {
+    // Reagenda brevemente se o contato ainda estiver sendo processado em paralelo
+    await enqueueDeduped(
+      "ai_reply",
+      payload as unknown as Record<string, unknown>,
+      new Date(Date.now() + 3_000),
+      `ai_reply:${payload.conversationId}`,
+    );
+    return;
+  }
+
+  try {
+    const ctx = await loadCtxByContact(String(payload.contactId));
+    if (!ctx) return;
+
+    let wsSettings: Record<string, unknown> = {};
+    try {
+      wsSettings = await loadWorkspaceSettingsCached(ctx.account.workspace_id);
+    } catch {
+      wsSettings = {};
+    }
+
+    if (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(ctx.contact)) return;
+    if (isFeatureEnabled(wsSettings, "bot_control_v2")) {
+      if (isBotPaused(ctx.conversation)) return;
+    } else if (ctx.conversation.status !== "bot") {
+      return;
+    }
+    if (ctx.conversation.status !== "bot") return;
+
+    const cfg = getFeatureConfig(wsSettings);
+    const { data: recentMsgs } = await db
+      .from("messages")
+      .select("direction, source, text, created_at")
+      .eq("conversation_id", ctx.conversation.id)
+      .order("created_at", { ascending: false })
+      .limit(30);
+
+    const pending = mergePendingUserMessages((recentMsgs ?? []) as BatchMessageRow[]);
+    if (!pending.mergedText) return;
+
+    const lastMs = pending.lastUserMessageAt ? Date.parse(pending.lastUserMessageAt) : null;
+    const resched = computeBatchReschedule({
+      firstQueuedAt: Number(payload.firstQueuedAt) || Date.now(),
+      lastUserMessageAt: lastMs !== null && !Number.isNaN(lastMs) ? lastMs : null,
+      scheduledFor: Number(payload.scheduledFor) || 0,
+      delaySec: cfg.message_batching_delay_sec,
+      maxSec: cfg.message_batching_max_sec,
+    });
+
+    if (resched.reschedule && resched.nextRunAt) {
+      await enqueueDeduped(
+        "ai_reply",
+        {
+          ...payload,
+          scheduledFor: Date.now(),
+        },
+        resched.nextRunAt,
+        `ai_reply:${ctx.conversation.id}`,
+      );
+      return;
+    }
+
+    if (ctx.channel === "whatsapp") {
+      const waAccount = ctx.account as WaAccountRow;
+      const waRouting = resolveChannelRouting(
+        waAccount as unknown as Record<string, unknown>,
+        wsSettings,
+        waAccount.id,
+      );
+      const agent = await findActiveAgentForChannel(waAccount.workspace_id, "whatsapp", {
+        preferredAgentId: waRouting.agent_id,
+        area: waRouting.area,
+      });
+      const history = collapsePendingUserTurns(await loadHistory(ctx.conversation.id), pending.mergedText);
+      const AI_REPLY_TIMEOUT_MS = 25_000;
+      await Promise.race([
+        runWaAiAttendanceReply({
+          account: waAccount,
+          contact: ctx.contact,
+          conversation: ctx.conversation,
+          ctx,
+          waRouting,
+          agent,
+          userMessage: pending.mergedText,
+          history,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("ai_reply timeout (25s)")), AI_REPLY_TIMEOUT_MS),
+        ),
+      ]);
+    }
+  } finally {
+    await db.rpc("release_lock", { lock_key: lockKey });
   }
 }
 

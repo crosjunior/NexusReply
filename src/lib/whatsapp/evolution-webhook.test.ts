@@ -72,4 +72,29 @@ describe("evolution-webhook", () => {
     });
     expect(events[0]).toMatchObject({ kind: "wa_message", fromMe: true, name: undefined });
   });
+
+  it("normalizes audioMessage preserving text='[áudio]'", () => {
+    const events = normalizeEvolutionWebhook({
+      event: "messages.upsert",
+      instance: "NexusReplay",
+      data: {
+        key: { id: "AUD1", fromMe: false, remoteJid: "553191456970@s.whatsapp.net" },
+        pushName: "Carlos",
+        message: { audioMessage: { mimetype: "audio/ogg; codecs=opus", seconds: 6, ptt: true } },
+      },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "wa_message",
+      mid: "AUD1",
+      text: "[áudio]",
+      mediaType: "audio",
+      audioMimeType: "audio/ogg; codecs=opus",
+      waMessageKey: {
+        id: "AUD1",
+        remoteJid: "553191456970@s.whatsapp.net",
+        fromMe: false,
+      },
+    });
+  });
 });
