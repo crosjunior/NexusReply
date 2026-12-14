@@ -115,37 +115,37 @@ describe("saveWorkspaceFeaturesAction", () => {
     expect(resUnknown.ok).toBe(false);
 
     const resUnavailable = await saveWorkspaceFeaturesAction({
-      features: { bot_control_v2: true },
+      features: { message_batching: true },
     });
     expect(resUnavailable.ok).toBe(false);
     if (!resUnavailable.ok) expect(resUnavailable.error).toContain("ainda não está disponível");
   });
 
   it("preserva business_hours e channel_routing no read-modify-write quando recurso está disponível", async () => {
-    WORKSPACE_FEATURE_MAP.bot_control_v2.available = true;
-    try {
-      const res = await saveWorkspaceFeaturesAction({
-        features: { bot_control_v2: true },
-        feature_config: { bot_pause_hours: 24 },
-      });
+    const res = await saveWorkspaceFeaturesAction({
+      features: { bot_control_v2: true, optout_lgpd: true },
+      feature_config: { bot_pause_hours: 24, optout_keywords: ["SAIR", "DESCADASTRAR"] },
+    });
 
-      expect(res.ok).toBe(true);
-      expect(mockUpdateEq).toHaveBeenCalledTimes(1);
-      const [payload] = mockUpdateEq.mock.calls[0] as [{ settings: Record<string, unknown> }];
-      expect(payload.settings.business_hours).toEqual({
-        start: "09:00",
-        end: "18:00",
-        days: [1, 2, 3, 4, 5],
-        holidays: [],
-      });
-      expect(payload.settings.channel_routing).toEqual({ ch1: { area: "commercial" } });
-      expect((payload.settings.features as Record<string, boolean>).bot_control_v2).toBe(true);
-      expect((payload.settings.feature_config as Record<string, unknown>).bot_pause_hours).toBe(24);
-      expect(mockLogAudit).toHaveBeenCalledTimes(1);
-      expect(mockInvalidateWorkspaceCache).toHaveBeenCalledWith("ws-1");
-    } finally {
-      WORKSPACE_FEATURE_MAP.bot_control_v2.available = false;
-    }
+    expect(res.ok).toBe(true);
+    expect(mockUpdateEq).toHaveBeenCalledTimes(1);
+    const [payload] = mockUpdateEq.mock.calls[0] as [{ settings: Record<string, unknown> }];
+    expect(payload.settings.business_hours).toEqual({
+      start: "09:00",
+      end: "18:00",
+      days: [1, 2, 3, 4, 5],
+      holidays: [],
+    });
+    expect(payload.settings.channel_routing).toEqual({ ch1: { area: "commercial" } });
+    expect((payload.settings.features as Record<string, boolean>).bot_control_v2).toBe(true);
+    expect((payload.settings.features as Record<string, boolean>).optout_lgpd).toBe(true);
+    expect((payload.settings.feature_config as Record<string, unknown>).bot_pause_hours).toBe(24);
+    expect((payload.settings.feature_config as Record<string, unknown>).optout_keywords).toEqual([
+      "SAIR",
+      "DESCADASTRAR",
+    ]);
+    expect(mockLogAudit).toHaveBeenCalledTimes(1);
+    expect(mockInvalidateWorkspaceCache).toHaveBeenCalledWith("ws-1");
   });
 
   it("exige fator TOTP verificado para ligar mfa_required_roles", async () => {
