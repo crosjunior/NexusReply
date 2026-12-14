@@ -13,6 +13,7 @@ import {
 import { crawlWebsiteRecursive } from "@/lib/knowledge/web-crawler";
 import { knowledgeArchiveCutoff, knowledgeLimitMessage, KNOWLEDGE_RESTORE_DAYS } from "@/lib/knowledge/limits";
 import type { DocumentSourceType } from "@/lib/knowledge/types";
+import { findTextMatches, type TextMatch } from "@/lib/knowledge/text-search";
 import {
   assertKnowledgeBaseCapacity,
   insertKnowledgeChunksOptimized,
@@ -734,6 +735,69 @@ export async function getKnowledgeDocumentContent(docId: string): Promise<{
     content: fromJson || fromChunks,
     updated_at: doc.updated_at as string,
   };
+}
+
+/** Pesquisa literal em todas as fontes de uma base: devolve arquivo, linha e trecho. */
+export async function searchKnowledgeBaseTextAction(input: {
+  baseId: string;
+  query: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  truncated?: boolean;
+  results: Array<{ docId: string; title: string; source_type: string; matches: TextMatch[] }>;
+}> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("knowledge", "R")) {
+    return { ok: false, error: "Seu perfil de acesso não permite consultar a base de conhecimento.", results: [] };
+  }
+  const query = input.query.trim();
+  if (query.length < 2) return { ok: false, error: "Digite ao menos 2 caracteres.", results: [] };
+
+  const { workspaceId } = await requireSession();
+  const db = admin();
+
+  // Mesmo texto exibido em "Visualizar": content_json.fullText ou, na falta dele, os chunks.
+  const { data: docs } = await db
+    .from("knowledge_documents")
+    .select("id, title, source_type, fullText:content_json->>fullText")
+    .eq("knowledge_base_id", input.baseId)
+    .eq("workspace_id", workspaceId)
+    .order("updated_at", { ascending: false });
+
+  const texts = new Map<string, string>();
+  for (const d of docs ?? []) {
+    if (d.fullText) texts.set(d.id as string, d.fullText as string);
+  }
+  const withoutText = (docs ?? []).filter((d) => !d.fullText).map((d) => d.id as string);
+  if (withoutText.length > 0) {
+    const { data: chunks } = await db
+      .from("knowledge_chunks")
+      .select("document_id, content")
+      .in("document_id", withoutText)
+      .eq("workspace_id", workspaceId)
+      .order("created_at", { ascending: true });
+    for (const c of chunks ?? []) {
+      const prev = texts.get(c.document_id as string);
+      texts.set(c.document_id as string, prev ? `${prev}\n\n${c.content}` : (c.content as string));
+    }
+  }
+
+  const MAX_TOTAL = 100;
+  let total = 0;
+  let truncated = false;
+  const results: Array<{ docId: string; title: string; source_type: string; matches: TextMatch[] }> = [];
+  for (const d of docs ?? []) {
+    if (total >= MAX_TOTAL) {
+      truncated = true;
+      break;
+    }
+    const matches = findTextMatches(texts.get(d.id as string) ?? "", query, Math.min(20, MAX_TOTAL - total));
+    if (matches.length === 0) continue;
+    total += matches.length;
+    results.push({ docId: d.id as string, title: d.title as string, source_type: d.source_type as string, matches });
+  }
+  return { ok: true, truncated, results };
 }
 
 export async function updateKnowledgeDocument(input: {

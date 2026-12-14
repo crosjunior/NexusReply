@@ -12,6 +12,7 @@ import { UniversalKnowledgeUploader } from "@/components/knowledge/UniversalKnow
 import { KnowledgeImageUploader } from "@/components/knowledge/KnowledgeImageUploader";
 import { KnowledgeDocumentList } from "@/components/knowledge/KnowledgeDocumentList";
 import { KnowledgeRefreshButton } from "@/components/knowledge/KnowledgeRefreshButton";
+import { KnowledgeSearchPanel } from "@/components/knowledge/KnowledgeSearchPanel";
 
 export default async function KnowledgeBaseDetailPage({
   params,
@@ -76,6 +77,9 @@ export default async function KnowledgeBaseDetailPage({
 
       {/* Upload de Fotos/Imagens para envio no WhatsApp */}
       <KnowledgeImageUploader baseId={base.id} limitReached={documents.length >= maxSources} />
+
+      {/* Pesquisa literal nas fontes da base */}
+      <KnowledgeSearchPanel baseId={base.id} limitReached={documents.length >= maxSources} />
 
       {/* Lista de Documentos Indexados */}
       <div className="space-y-4">
