@@ -11,6 +11,7 @@ const mockEnqueue = vi.fn();
 const mockIgSendMessage = vi.fn();
 const mockFetchEvoMedia = vi.fn();
 const mockTranscribeAudio = vi.fn();
+const mockGenerateReply = vi.fn().mockResolvedValue("Resposta IA");
 
 vi.mock("@/lib/supabase/admin", () => ({
   admin: () => ({
@@ -27,6 +28,11 @@ vi.mock("@/lib/crypto", () => ({
 vi.mock("@/lib/instagram/api", () => ({
   getUserProfile: vi.fn().mockResolvedValue({ username: "maria.ig", name: "Maria IG", profile_pic: null }),
   sendMessage: (...args: unknown[]) => mockIgSendMessage(...args),
+  typingOn: vi.fn().mockResolvedValue(undefined),
+  IgApiError: class extends Error {
+    isAuth = false;
+    isWindowClosed = false;
+  },
 }));
 
 vi.mock("@/lib/whatsapp/api", () => ({
@@ -59,7 +65,7 @@ vi.mock("@/lib/calendar/service", () => ({
 }));
 
 vi.mock("@/lib/runtime/ai", () => ({
-  generateReply: vi.fn().mockResolvedValue("Resposta IA"),
+  generateReply: (...args: unknown[]) => mockGenerateReply(...args),
 }));
 
 vi.mock("@/lib/runtime/effects", () => ({
@@ -1526,5 +1532,40 @@ describe("process-event com P4 LIGADO (message_batching e audio_transcription)",
     });
     expect(callsB.jobsInsert).toHaveLength(0);
     expect(waSendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("P5 OFF: Instagram DM aberta com instagram_ai_agent desligada não chama LLM nem sendMessage", async () => {
+    createSupabaseMock({
+      wsId: "ws-char-p5-ig-off",
+      settings: { features: { instagram_ai_agent: false } },
+      existingContact: {
+        id: "c-p5-char",
+        workspace_id: "ws-char-p5-ig-off",
+        igsid: "ig-p5-char",
+        window_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-p5-char",
+        workspace_id: "ws-char-p5-ig-off",
+        contact_id: "c-p5-char",
+        status: "bot",
+      },
+    });
+
+    const status = await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-p5-char",
+      mid: "ig-mid-p5-char-off",
+      text: "Oi, tem loja para alugar?",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+
+    expect(status).toBe("done");
+    expect(mockGenerateReply).not.toHaveBeenCalled();
+    expect(mockIgSendMessage).not.toHaveBeenCalled();
   });
 });
