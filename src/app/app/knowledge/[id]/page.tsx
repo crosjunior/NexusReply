@@ -83,7 +83,7 @@ export default async function KnowledgeBaseDetailPage({
           <div>
             <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
               <Database className="h-4 w-4 text-brand-600" />
-              Documentos Indexados ({documents.length} de {maxSources})
+              Documentos Indexados · {documents.length}/{maxSources} fontes usadas
             </h2>
             <span className="text-xs text-zinc-400">
               Clique em Visualizar ou Editar para atualizar informações
