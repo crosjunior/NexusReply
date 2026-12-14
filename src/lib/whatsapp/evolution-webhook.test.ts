@@ -88,6 +88,13 @@ describe("evolution-webhook", () => {
       kind: "wa_message",
       mid: "AUD1",
       text: "[áudio]",
+      mediaType: "audio",
+      audioMimeType: "audio/ogg; codecs=opus",
+      waMessageKey: {
+        id: "AUD1",
+        remoteJid: "553191456970@s.whatsapp.net",
+        fromMe: false,
+      },
     });
   });
 });

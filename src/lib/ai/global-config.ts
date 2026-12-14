@@ -76,3 +76,51 @@ export async function resolveActiveAiProvider(): Promise<ResolvedAiProvider | nu
   cached = { at: Date.now(), value: resolved };
   return resolved;
 }
+
+/**
+ * Resolve um provedor específico (ex.: `gemini` ou `openai` para transcrição de áudio)
+ * consultando primeiro `ai_provider_configs` habilitados e depois variáveis de ambiente.
+ */
+export async function resolveAiProviderById(providerId: AiProviderId): Promise<ResolvedAiProvider | null> {
+  try {
+    const { data, error } = await admin()
+      .from("ai_provider_configs")
+      .select("provider, api_key_enc, base_url, model, is_enabled")
+      .eq("provider", providerId)
+      .eq("is_enabled", true)
+      .not("api_key_enc", "is", null)
+      .maybeSingle();
+
+    if (!error && data?.api_key_enc) {
+      return {
+        provider: providerId,
+        apiKey: decrypt(data.api_key_enc),
+        model: data.model || AI_PROVIDER_MAP[providerId].defaultModel,
+        baseUrl: data.base_url,
+      };
+    }
+  } catch (err) {
+    console.warn(`[AI Config] Falha ao resolver provedor ${providerId}:`, err);
+  }
+
+  if (providerId === "gemini") {
+    const geminiKey = process.env.GEMINI_API_KEY?.trim();
+    if (geminiKey) {
+      return {
+        provider: "gemini",
+        apiKey: geminiKey,
+        model: process.env.GEMINI_MODEL?.trim() || AI_PROVIDER_MAP.gemini.defaultModel,
+        baseUrl: null,
+      };
+    }
+  } else if (providerId === "openai" && env.openaiKey?.trim()) {
+    return {
+      provider: "openai",
+      apiKey: env.openaiKey.trim(),
+      model: env.openaiModel,
+      baseUrl: env.openaiBaseUrl,
+    };
+  }
+
+  return null;
+}

@@ -76,7 +76,14 @@ function unwrap(message: Msg | null | undefined): Msg | null {
 /** Extrai texto (ou um rótulo) do conteúdo da mensagem. Retorna null para mensagens a ignorar. */
 export function extractContent(
   raw: Msg | null | undefined,
-): { text: string; isButtonReply?: boolean; buttonPayload?: string; buttonTitle?: string; media?: string } | null {
+): {
+  text: string;
+  isButtonReply?: boolean;
+  buttonPayload?: string;
+  buttonTitle?: string;
+  media?: string;
+  audioMimeType?: string;
+} | null {
   const m = unwrap(raw);
   if (!m) return null;
   if (m.reactionMessage || m.protocolMessage || m.pollUpdateMessage) return null;
@@ -105,7 +112,10 @@ export function extractContent(
   if (m.imageMessage) return { text: m.imageMessage.caption || "[imagem]", media: "image" };
   if (m.videoMessage) return { text: m.videoMessage.caption || "[vídeo]", media: "video" };
   if (m.documentMessage) return { text: m.documentMessage.caption || `[documento] ${m.documentMessage.fileName ?? ""}`.trim(), media: "document" };
-  if (m.audioMessage) return { text: "[áudio]", media: "audio" };
+  if (m.audioMessage) {
+    const mime = typeof m.audioMessage.mimetype === "string" ? m.audioMessage.mimetype : undefined;
+    return { text: "[áudio]", media: "audio", ...(mime ? { audioMimeType: mime } : {}) };
+  }
   if (m.stickerMessage) return { text: "[figurinha]", media: "sticker" };
   if (m.locationMessage) return { text: "[localização]", media: "location" };
   if (m.contactMessage || m.contactsArrayMessage) return { text: "[contato]", media: "contact" };
@@ -144,6 +154,17 @@ export function normalizeEvolutionWebhook(body: EvolutionWebhookBody): Normalize
       isButtonReply: content.isButtonReply,
       buttonPayload: content.buttonPayload,
       buttonTitle: content.buttonTitle,
+      ...(content.media ? { mediaType: content.media } : {}),
+      ...(content.audioMimeType ? { audioMimeType: content.audioMimeType } : {}),
+      ...(content.media && d.key.remoteJid
+        ? {
+            waMessageKey: {
+              id: d.key.id,
+              remoteJid: d.key.remoteJid,
+              fromMe: Boolean(d.key.fromMe),
+            },
+          }
+        : {}),
     });
   }
   return out;

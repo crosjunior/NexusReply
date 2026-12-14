@@ -23,6 +23,12 @@ export type NormalizedWaEvent =
       remoteJid?: string;
       /** Mensagem enviada pelo próprio número (celular/WhatsApp Web ou eco do bot) */
       fromMe?: boolean;
+      /** Tipo de mídia quando houver (ex.: "audio", "image", "document") */
+      mediaType?: string;
+      /** MIME type do áudio recebido (ex.: "audio/ogg; codecs=opus") */
+      audioMimeType?: string;
+      /** Chave completa da Evolution API para download da mídia sob demanda */
+      waMessageKey?: { id: string; remoteJid: string; fromMe: boolean };
     }
   | {
       kind: "ignored";
@@ -153,6 +159,7 @@ export function normalizeWaWebhook(body: { object?: string; entry?: RawWaEntry[]
             mid,
             timestamp,
             text: `[${m.type}]`,
+            ...(m.type === "audio" ? { mediaType: "audio" } : {}),
           });
         }
       }
