@@ -114,11 +114,16 @@ describe("saveWorkspaceFeaturesAction", () => {
     });
     expect(resUnknown.ok).toBe(false);
 
-    const resUnavailable = await saveWorkspaceFeaturesAction({
-      features: { instagram_ai_agent: true },
-    });
-    expect(resUnavailable.ok).toBe(false);
-    if (!resUnavailable.ok) expect(resUnavailable.error).toContain("ainda não está disponível");
+    WORKSPACE_FEATURE_MAP.instagram_ai_agent.available = false;
+    try {
+      const resUnavailable = await saveWorkspaceFeaturesAction({
+        features: { instagram_ai_agent: true },
+      });
+      expect(resUnavailable.ok).toBe(false);
+      if (!resUnavailable.ok) expect(resUnavailable.error).toContain("ainda não está disponível");
+    } finally {
+      WORKSPACE_FEATURE_MAP.instagram_ai_agent.available = true;
+    }
   });
 
   it("preserva business_hours e channel_routing no read-modify-write quando recurso está disponível", async () => {

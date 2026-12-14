@@ -11,6 +11,7 @@ const mockEnqueue = vi.fn();
 const mockIgSendMessage = vi.fn();
 const mockFetchEvoMedia = vi.fn();
 const mockTranscribeAudio = vi.fn();
+const mockGenerateReply = vi.fn().mockResolvedValue("Resposta IA");
 
 vi.mock("@/lib/supabase/admin", () => ({
   admin: () => ({
@@ -27,6 +28,11 @@ vi.mock("@/lib/crypto", () => ({
 vi.mock("@/lib/instagram/api", () => ({
   getUserProfile: vi.fn().mockResolvedValue({ username: "maria.ig", name: "Maria IG", profile_pic: null }),
   sendMessage: (...args: unknown[]) => mockIgSendMessage(...args),
+  typingOn: vi.fn().mockResolvedValue(undefined),
+  IgApiError: class extends Error {
+    isAuth = false;
+    isWindowClosed = false;
+  },
 }));
 
 vi.mock("@/lib/whatsapp/api", () => ({
@@ -59,7 +65,7 @@ vi.mock("@/lib/calendar/service", () => ({
 }));
 
 vi.mock("@/lib/runtime/ai", () => ({
-  generateReply: vi.fn().mockResolvedValue("Resposta IA"),
+  generateReply: (...args: unknown[]) => mockGenerateReply(...args),
 }));
 
 vi.mock("@/lib/runtime/effects", () => ({
@@ -150,7 +156,8 @@ import { NextRequest } from "next/server";
 import { findActiveAgentForChannel } from "@/lib/ai/agent-service";
 import { workspaceSettingsCache } from "@/lib/cache/server-ttl";
 import { ensureEvolutionAccount } from "@/lib/whatsapp/evolution-account";
-import { recordOutbound } from "@/lib/runtime/effects";
+import { publicReply, recordOutbound } from "@/lib/runtime/effects";
+import { loadFlow, runSession } from "@/lib/runtime/sessions";
 import { waSendText } from "@/lib/runtime/wa-send";
 import { processEvent, processWaEvent } from "./process-event";
 import { POST as evolutionPost } from "@/app/api/webhooks/evolution/route";
@@ -180,6 +187,7 @@ function createSupabaseMock(opts: {
   existingMessageByMid?: Record<string, { source: string }>;
   simulateMissingP3Columns?: boolean;
   failJobsInsert?: boolean;
+  triggers?: Array<Record<string, unknown>>;
 }) {
   const calls: TableCalls = {
     contactsInsert: [],
@@ -454,9 +462,16 @@ function createSupabaseMock(opts: {
       const chain = {
         select: () => chain,
         eq: () => chain,
-        then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve),
+        then: (resolve: (v: unknown) => unknown) =>
+          Promise.resolve({ data: opts.triggers ?? [], error: null }).then(resolve),
       };
       return chain;
+    }
+
+    if (table === "comment_replies") {
+      return {
+        insert: async () => ({ error: null }),
+      };
     }
 
     if (table === "webhook_events") {
@@ -1526,5 +1541,218 @@ describe("process-event com P4 LIGADO (message_batching e audio_transcription)",
     });
     expect(callsB.jobsInsert).toHaveLength(0);
     expect(waSendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("P5 OFF: Instagram DM aberta com instagram_ai_agent desligada não chama LLM nem sendMessage", async () => {
+    createSupabaseMock({
+      wsId: "ws-char-p5-ig-off",
+      settings: { features: { instagram_ai_agent: false } },
+      existingContact: {
+        id: "c-p5-char",
+        workspace_id: "ws-char-p5-ig-off",
+        igsid: "ig-p5-char",
+        window_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        tags: [],
+        fields: {},
+      },
+      existingConversation: {
+        id: "conv-p5-char",
+        workspace_id: "ws-char-p5-ig-off",
+        contact_id: "c-p5-char",
+        status: "bot",
+      },
+    });
+
+    const status = await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-p5-char",
+      mid: "ig-mid-p5-char-off",
+      text: "Oi, tem loja para alugar?",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+
+    expect(status).toBe("done");
+    expect(mockGenerateReply).not.toHaveBeenCalled();
+    expect(mockIgSendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("process-event com P5 LIGADO (instagram_ai_agent)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    workspaceSettingsCache.clear();
+    mockGenerateReply.mockResolvedValue("Olá! Posso te ajudar por aqui no Direct.");
+    mockIgSendMessage.mockResolvedValue({ message_id: "ig-sent-p5-1" });
+  });
+
+  it("fluxo/gatilho default_reply tem prioridade ESTRITA sobre o agente de IA do Instagram", async () => {
+    vi.mocked(loadFlow).mockResolvedValueOnce({ id: "flow-def", workspace_id: "ws-p5-prio", status: "published" } as never);
+    vi.mocked(runSession).mockResolvedValueOnce(true);
+    createSupabaseMock({
+      wsId: "ws-p5-prio",
+      settings: { features: { instagram_ai_agent: true } },
+      triggers: [
+        { id: "tr-def", flow_id: "flow-def", type: "default_reply", config: { cooldownHours: 0 }, priority: 1 },
+      ],
+      existingContact: {
+        id: "c-p5-prio",
+        workspace_id: "ws-p5-prio",
+        igsid: "ig-p5-prio",
+        window_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        tags: [],
+        fields: {},
+      },
+      existingConversation: { id: "conv-p5-prio", workspace_id: "ws-p5-prio", contact_id: "c-p5-prio", status: "bot" },
+    });
+
+    const st = await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-p5-prio",
+      mid: "ig-mid-p5-prio",
+      text: "Oi",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+
+    expect(st).toBe("done");
+    expect(runSession).toHaveBeenCalledTimes(1);
+    expect(mockGenerateReply).not.toHaveBeenCalled();
+    expect(mockIgSendMessage).not.toHaveBeenCalled();
+  });
+
+  it("DM aberta com instagram_ai_agent=true responde usando agente do canal instagram e comentários ficam intocados", async () => {
+    vi.mocked(findActiveAgentForChannel).mockResolvedValueOnce({
+      id: "ag-ig-1",
+      workspace_id: "ws-p5-on",
+      name: "Assistente IG",
+    } as never);
+    createSupabaseMock({
+      wsId: "ws-p5-on",
+      settings: { features: { instagram_ai_agent: true } },
+      existingContact: {
+        id: "c-p5-on",
+        workspace_id: "ws-p5-on",
+        igsid: "ig-p5-on",
+        window_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        tags: [],
+        fields: {},
+      },
+      existingConversation: { id: "conv-p5-on", workspace_id: "ws-p5-on", contact_id: "c-p5-on", status: "bot" },
+    });
+
+    const st = await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-p5-on",
+      mid: "ig-mid-p5-on",
+      text: "Vocês atendem sábado?",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+
+    expect(st).toBe("done");
+    expect(findActiveAgentForChannel).toHaveBeenCalledWith(
+      "ws-p5-on",
+      "instagram",
+      expect.any(Object),
+    );
+    expect(mockGenerateReply).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "instagram", source: "instagram_agent" }),
+    );
+    expect(mockIgSendMessage).toHaveBeenCalledTimes(1);
+
+    // Comentário continua usando handleComment sem chamar LLM
+    vi.clearAllMocks();
+    vi.mocked(loadFlow).mockResolvedValueOnce({ id: "flow-cmt", workspace_id: "ws-p5-cmt", status: "published" } as never);
+    vi.mocked(runSession).mockResolvedValueOnce(true);
+    createSupabaseMock({
+      wsId: "ws-p5-cmt",
+      settings: { features: { instagram_ai_agent: true } },
+      triggers: [
+        { id: "tr-cmt", flow_id: "flow-cmt", type: "comment_keyword", config: { keywords: ["eu quero"], publicReplies: ["Enviado!"] }, priority: 1 },
+      ],
+      existingContact: { id: "c-p5-cmt", workspace_id: "ws-p5-cmt", igsid: "ig-p5-cmt", tags: [], fields: {} },
+      existingConversation: { id: "conv-p5-cmt", workspace_id: "ws-p5-cmt", contact_id: "c-p5-cmt", status: "bot" },
+    });
+
+    await processEvent({
+      kind: "comment",
+      igUserId: "ig-biz-1",
+      commentId: "cmt-1",
+      text: "Eu quero!",
+      fromId: "ig-p5-cmt",
+      fromUsername: "lead_cmt",
+      timestamp: Date.now(),
+    });
+
+    expect(publicReply).toHaveBeenCalledTimes(1);
+    expect(mockGenerateReply).not.toHaveBeenCalled();
+  });
+
+  it("instagram_ai_agent + message_batching enfileira ai_reply com channel='instagram' e respeita isolamento ws-a vs ws-b", async () => {
+    vi.mocked(findActiveAgentForChannel).mockResolvedValue({
+      id: "ag-ig-b",
+      workspace_id: "ws-p5-batch",
+      name: "Assistente IG",
+    } as never);
+    const callsBatch = createSupabaseMock({
+      wsId: "ws-p5-batch",
+      settings: { features: { instagram_ai_agent: true, message_batching: true } },
+      existingContact: {
+        id: "c-p5-b",
+        workspace_id: "ws-p5-batch",
+        igsid: "ig-p5-b",
+        window_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        tags: [],
+        fields: {},
+      },
+      existingConversation: { id: "conv-p5-b", workspace_id: "ws-p5-batch", contact_id: "c-p5-b", status: "bot" },
+    });
+
+    await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-p5-b",
+      mid: "ig-mid-p5-b1",
+      text: "Oi",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+
+    expect(callsBatch.jobsInsert).toHaveLength(1);
+    expect(callsBatch.jobsInsert[0]).toMatchObject({
+      type: "ai_reply",
+      dedupe_key: "ai_reply:conv-p5-b",
+      payload: expect.objectContaining({ channel: "instagram" }),
+    });
+    expect(mockGenerateReply).not.toHaveBeenCalled();
+
+    // ws-b com flag desligada não chama LLM
+    createSupabaseMock({
+      wsId: "ws-p5-off-b",
+      settings: { features: { instagram_ai_agent: false } },
+      existingContact: {
+        id: "c-p5-off-b",
+        workspace_id: "ws-p5-off-b",
+        igsid: "ig-p5-off-b",
+        window_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        tags: [],
+        fields: {},
+      },
+      existingConversation: { id: "conv-p5-off-b", workspace_id: "ws-p5-off-b", contact_id: "c-p5-off-b", status: "bot" },
+    });
+    await processEvent({
+      kind: "message",
+      igUserId: "ig-biz-1",
+      senderId: "ig-p5-off-b",
+      mid: "ig-mid-p5-off-b",
+      text: "Oi ws-b",
+      isEcho: false,
+      timestamp: Date.now(),
+    });
+    expect(mockGenerateReply).not.toHaveBeenCalled();
   });
 });

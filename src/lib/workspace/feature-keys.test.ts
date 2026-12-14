@@ -8,10 +8,10 @@ import {
 } from "./feature-keys";
 
 describe("workspace feature-keys", () => {
-  it("nasce com todas as chaves desligadas por padrão e apenas P2, P3, P4 e P6 disponíveis nesta etapa", () => {
+  it("nasce com todas as chaves desligadas por padrão e todas as 7 chaves da evolução disponíveis", () => {
     expect(WORKSPACE_FEATURES.length).toBe(7);
     for (const f of WORKSPACE_FEATURES) {
-      expect(f.available).toBe(f.key !== "instagram_ai_agent");
+      expect(f.available).toBe(true);
       expect(isFeatureEnabled(undefined, f.key)).toBe(false);
       expect(isFeatureEnabled(null, f.key)).toBe(false);
       expect(isFeatureEnabled({}, f.key)).toBe(false);

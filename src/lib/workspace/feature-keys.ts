@@ -84,7 +84,7 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Agente de IA no Instagram Direct",
     description: "Permite que o agente de IA responda mensagens diretas do Instagram quando nenhum fluxo ou gatilho responder antes.",
     package: "P5",
-    available: false,
+    available: true,
     adminOnly: false,
   },
   {
