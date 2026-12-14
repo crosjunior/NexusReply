@@ -9,6 +9,8 @@ const mockEnsureAutoDeal = vi.fn();
 const mockAfter = vi.fn();
 const mockEnqueue = vi.fn();
 const mockIgSendMessage = vi.fn();
+const mockFetchEvoMedia = vi.fn();
+const mockTranscribeAudio = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
   admin: () => ({
@@ -34,6 +36,11 @@ vi.mock("@/lib/whatsapp/api", () => ({
 vi.mock("@/lib/whatsapp/evolution", () => ({
   DEFAULT_EVOLUTION_API_KEY: "test-evo-key",
   markEvolutionRead: vi.fn().mockResolvedValue(undefined),
+  fetchEvolutionMediaBase64: (...args: unknown[]) => mockFetchEvoMedia(...args),
+}));
+
+vi.mock("@/lib/ai/transcribe", () => ({
+  transcribeAudio: (...args: unknown[]) => mockTranscribeAudio(...args),
 }));
 
 vi.mock("@/lib/whatsapp/evolution-account", () => ({
@@ -75,9 +82,13 @@ vi.mock("@/lib/runtime/sessions", () => ({
   runSession: vi.fn().mockResolvedValue(false),
 }));
 
-vi.mock("@/lib/runtime/jobs", () => ({
-  enqueue: (...args: unknown[]) => mockEnqueue(...args),
-}));
+vi.mock("@/lib/runtime/jobs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/runtime/jobs")>();
+  return {
+    ...actual,
+    enqueue: (...args: unknown[]) => mockEnqueue(...args),
+  };
+});
 
 vi.mock("@/lib/runtime/wa-send", () => ({
   isEvolutionAccount: () => true,
@@ -153,6 +164,8 @@ interface TableCalls {
   conversationsUpsert: Record<string, unknown>[];
   conversationsUpdate: Record<string, unknown>[];
   messagesUpsert: Record<string, unknown>[];
+  messagesUpdate: Record<string, unknown>[];
+  jobsInsert: Record<string, unknown>[];
   privacyRequestsInsert: Record<string, unknown>[];
   flowSessionsCancelled: boolean;
   jobsCancelled: boolean;
@@ -166,6 +179,7 @@ function createSupabaseMock(opts: {
   existingConversation?: Record<string, unknown> | null;
   existingMessageByMid?: Record<string, { source: string }>;
   simulateMissingP3Columns?: boolean;
+  failJobsInsert?: boolean;
 }) {
   const calls: TableCalls = {
     contactsInsert: [],
@@ -175,6 +189,8 @@ function createSupabaseMock(opts: {
     conversationsUpsert: [],
     conversationsUpdate: [],
     messagesUpsert: [],
+    messagesUpdate: [],
+    jobsInsert: [],
     privacyRequestsInsert: [],
     flowSessionsCancelled: false,
     jobsCancelled: false,
@@ -371,6 +387,12 @@ function createSupabaseMock(opts: {
             select: async () => ({ data: isBotDuplicate ? [] : [{ id: "msg-1" }], error: null }),
           };
         },
+        update: (payload: Record<string, unknown>) => {
+          calls.messagesUpdate.push(payload);
+          return {
+            eq: async () => ({ error: null }),
+          };
+        },
       };
       return chain;
     }
@@ -399,6 +421,13 @@ function createSupabaseMock(opts: {
 
     if (table === "jobs") {
       return {
+        insert: async (payload: Record<string, unknown>) => {
+          if (opts.failJobsInsert) {
+            return { error: { message: "jobs table unavailable" } };
+          }
+          calls.jobsInsert.push(payload);
+          return { error: null };
+        },
         update: () => {
           calls.jobsCancelled = true;
           return {
@@ -1302,5 +1331,200 @@ describe("process-event com auto_deal_from_conversation LIGADA (P2)", () => {
     });
 
     expect(status).toBe("done");
+  });
+});
+
+describe("process-event com P4 LIGADO (message_batching e audio_transcription)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    workspaceSettingsCache.clear();
+  });
+
+  it("message_batching=true enfileira ai_reply deduplicado sem responder na hora; fallback imediato se fila falhar", async () => {
+    vi.mocked(findActiveAgentForChannel).mockResolvedValue({
+      id: "agent-p4",
+      workspace_id: "ws-p4-batch",
+      name: "Atendente",
+    } as never);
+
+    const callsOk = createSupabaseMock({
+      wsId: "ws-p4-batch",
+      settings: {
+        features: { message_batching: true },
+        feature_config: { message_batching_delay_sec: 8, message_batching_max_sec: 30 },
+      },
+      existingContact: { id: "c-p4-1", workspace_id: "ws-p4-batch", phone_number: "5511999997001", tags: [], fields: {} },
+      existingConversation: { id: "conv-p4-1", workspace_id: "ws-p4-batch", contact_id: "c-p4-1", status: "bot" },
+    });
+
+    const st1 = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999997001",
+      jid: "5511999997001@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p4-b1",
+      timestamp: Date.now(),
+      text: "Oi, queria saber dos imóveis",
+    });
+
+    expect(st1).toBe("done");
+    expect(callsOk.jobsInsert).toHaveLength(1);
+    expect(callsOk.jobsInsert[0]).toMatchObject({
+      type: "ai_reply",
+      dedupe_key: "ai_reply:conv-p4-1",
+    });
+    expect(waSendText).not.toHaveBeenCalled();
+
+    // Falha ao enfileirar -> fallback imediato garante que o lead receba resposta
+    createSupabaseMock({
+      wsId: "ws-p4-batch-fb",
+      settings: { features: { message_batching: true } },
+      existingContact: { id: "c-p4-2", workspace_id: "ws-p4-batch-fb", phone_number: "5511999997002", tags: [], fields: {} },
+      existingConversation: { id: "conv-p4-2", workspace_id: "ws-p4-batch-fb", contact_id: "c-p4-2", status: "bot" },
+      failJobsInsert: true,
+    });
+
+    const stFb = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999997002",
+      jid: "5511999997002@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p4-fb",
+      timestamp: Date.now(),
+      text: "Tem alguém aí?",
+    });
+
+    expect(stFb).toBe("done");
+    expect(waSendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("audio_transcription=true baixa áudio da Evolution, transcreve, atualiza mensagem e envia fallback amigável se falhar", async () => {
+    vi.mocked(findActiveAgentForChannel).mockResolvedValue({
+      id: "agent-p4-aud",
+      workspace_id: "ws-p4-audio",
+      name: "Atendente",
+    } as never);
+    mockFetchEvoMedia.mockResolvedValueOnce({ base64: "AAAA", mimetype: "audio/ogg" });
+    mockTranscribeAudio.mockResolvedValueOnce({
+      ok: true,
+      text: "Quero agendar uma visita amanhã",
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+    });
+
+    const calls = createSupabaseMock({
+      wsId: "ws-p4-audio",
+      settings: {
+        features: { audio_transcription: true, message_batching: false },
+        feature_config: { transcription_provider: "gemini" },
+      },
+      existingContact: { id: "c-p4-aud", workspace_id: "ws-p4-audio", phone_number: "5511999997003", tags: [], fields: {} },
+      existingConversation: { id: "conv-p4-aud", workspace_id: "ws-p4-audio", contact_id: "c-p4-aud", status: "bot" },
+    });
+
+    const st = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999997003",
+      jid: "5511999997003@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p4-aud-ok",
+      timestamp: Date.now(),
+      text: "[áudio]",
+      mediaType: "audio",
+      audioMimeType: "audio/ogg",
+      waMessageKey: { id: "wa-mid-p4-aud-ok", remoteJid: "5511999997003@s.whatsapp.net", fromMe: false },
+    });
+
+    expect(st).toBe("done");
+    expect(mockFetchEvoMedia).toHaveBeenCalledTimes(1);
+    expect(mockTranscribeAudio).toHaveBeenCalledTimes(1);
+    expect(calls.messagesUpdate[0]).toMatchObject({
+      text: "Quero agendar uma visita amanhã",
+    });
+    expect(waSendText).toHaveBeenCalledTimes(1);
+
+    // Falha no download/transcrição -> pede amigavelmente para enviar por texto
+    vi.clearAllMocks();
+    mockFetchEvoMedia.mockResolvedValueOnce(null);
+    createSupabaseMock({
+      wsId: "ws-p4-audio-fail",
+      settings: { features: { audio_transcription: true } },
+      existingContact: { id: "c-p4-aud-f", workspace_id: "ws-p4-audio-fail", phone_number: "5511999997004", tags: [], fields: {} },
+      existingConversation: { id: "conv-p4-aud-f", workspace_id: "ws-p4-audio-fail", contact_id: "c-p4-aud-f", status: "bot" },
+    });
+
+    const stFail = await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999997004",
+      jid: "5511999997004@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-p4-aud-fail",
+      timestamp: Date.now(),
+      text: "[áudio]",
+      mediaType: "audio",
+      waMessageKey: { id: "wa-mid-p4-aud-fail", remoteJid: "5511999997004@s.whatsapp.net", fromMe: false },
+    });
+
+    expect(stFail).toBe("done");
+    expect(waSendText).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining("enviar por texto"),
+    );
+  });
+
+  it("isolamento multi-tenant P4: ws-a com message_batching=true enfileira e ws-b com flag=false responde imediato", async () => {
+    vi.mocked(findActiveAgentForChannel).mockResolvedValue({
+      id: "agent-mt",
+      workspace_id: "ws-mt",
+      name: "Atendente",
+    } as never);
+
+    const callsA = createSupabaseMock({
+      wsId: "ws-a-p4",
+      settings: { features: { message_batching: true } },
+      existingContact: { id: "c-a", workspace_id: "ws-a-p4", phone_number: "5511999997005", tags: [], fields: {} },
+      existingConversation: { id: "conv-a", workspace_id: "ws-a-p4", contact_id: "c-a", status: "bot" },
+    });
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999997005",
+      jid: "5511999997005@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-wsa-p4",
+      timestamp: Date.now(),
+      text: "Oi ws-a",
+    });
+    expect(callsA.jobsInsert).toHaveLength(1);
+    expect(waSendText).not.toHaveBeenCalled();
+
+    const callsB = createSupabaseMock({
+      wsId: "ws-b-p4",
+      settings: { features: { message_batching: false } },
+      existingContact: { id: "c-b", workspace_id: "ws-b-p4", phone_number: "5511999997006", tags: [], fields: {} },
+      existingConversation: { id: "conv-b", workspace_id: "ws-b-p4", contact_id: "c-b", status: "bot" },
+    });
+    await processWaEvent({
+      kind: "wa_message",
+      provider: "evolution",
+      phoneNumberId: "evo:Inst1",
+      from: "5511999997006",
+      jid: "5511999997006@s.whatsapp.net",
+      fromMe: false,
+      mid: "wa-mid-wsb-p4",
+      timestamp: Date.now(),
+      text: "Oi ws-b",
+    });
+    expect(callsB.jobsInsert).toHaveLength(0);
+    expect(waSendText).toHaveBeenCalledTimes(1);
   });
 });
