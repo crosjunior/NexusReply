@@ -1,0 +1,217 @@
+# Operação, Monitoramento, Homologação e Deploy (P17)
+
+Documento operacional complementar ao [RUNBOOK.md](../RUNBOOK.md), seguindo as decisões aprovadas em [DECISOES.md](./DECISOES.md).
+
+---
+
+## 1. Diagnóstico de Disco (Somente Leitura)
+
+Execute na EC2 apenas comandos de leitura para identificar o que está consumindo espaço antes de qualquer limpeza:
+
+```bash
+# Uso geral de partições (meta após limpeza: < 70%)
+df -h
+
+# Uso do Docker (imagens, containers, volumes e build cache)
+docker system df -v
+
+# Listar imagens locais (conferir se replyflow:prev e replyflow:latest existem)
+docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedAt}}"
+
+# Maiores diretórios em /var, /opt e /home
+sudo du -h --max-depth=2 /var/lib/docker 2>/dev/null | sort -hr | head -n 20
+sudo du -sh /opt/replyflow /root/supabase /home/ec2-user/backups /var/log/* 2>/dev/null
+
+# Tamanho de logs de containers e journald
+sudo find /var/lib/docker/containers -name "*-json.log" -exec ls -lh {} + 2>/dev/null
+journalctl --disk-usage
+```
+
+---
+
+## 2. Proposta de Limpeza Segura (Meta: Disco < 70%)
+
+> **REGRA CRÍTICA:** **NUNCA** execute `docker volume prune` nem `docker system prune --volumes` — isso pode destruir os volumes de dados do PostgreSQL/Supabase.  
+> **Sempre preserve** a tag `replyflow:prev` para manter o rollback imediato operacional.
+
+Sequência recomendada após revisar o diagnóstico:
+
+```bash
+# 1. Confirmar que a tag de rollback replyflow:prev existe
+docker images replyflow
+
+# 2. Limpar apenas cache de build antigo do Docker (seguro, não remove volumes nem imagens em uso)
+docker builder prune -f
+
+# 3. Remover containers já parados (verifique antes com `docker ps -a`)
+docker container prune -f
+
+# 4. Remover apenas imagens sem tag (<none> / dangling), preservando replyflow:latest e replyflow:prev
+docker image prune -f
+
+# 5. Reduzir logs antigos do systemd journal mantendo últimos 7 dias
+sudo journalctl --vacuum-time=7d
+
+# 6. Verificar resultado no disco (meta < 70%)
+df -h
+```
+
+Se logs `*-json.log` estiverem muito grandes (ex.: > 1 GB), aplique a rotação de logs abaixo (seção 3) e recrie o container (`docker compose up -d`). Como medida emergencial pontual **sem** apagar o container em execução:
+
+```bash
+sudo truncate -s 0 /var/lib/docker/containers/<CONTAINER_ID>/<CONTAINER_ID>-json.log
+```
+
+---
+
+## 3. Proposta de Rotação de Logs para `docker-compose.yml` (Apenas Revisão)
+
+> **Nota:** o arquivo `docker-compose.yml` do repositório **não** foi alterado automaticamente. Aplique manualmente em revisão quando for atualizar a VPS.
+
+Trecho sugerido para os serviços `app` e `worker` em `docker-compose.yml`:
+
+```yaml
+services:
+  app:
+    # ... configuração existente ...
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  worker:
+    # ... configuração existente ...
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+```
+
+---
+
+## 4. Monitoramento Externo Gratuito e Teste de Parada do Worker
+
+### 4.1 Configuração do Alerta (Intervalo ≤ 5 min)
+
+O endpoint `GET /api/health` preserva o contrato HTTP `200` + `{ ok: true, db_ms, jobs_due, webhook_failed }` (sem derrubar o `HEALTHCHECK` do container `app` caso o worker pare) e adiciona os campos:
+
+- `worker_ok`: `true` (tick recente), `false` (tick ausente ou acima de `WORKER_HEARTBEAT_STALE_SECONDS`, padrão `120`s) ou `null` (migration `0023` ainda não aplicada).
+- `worker_last_tick_at`: timestamp ISO do último tick registrado em `public.worker_heartbeats`.
+- `worker_age_s`: idade em segundos desde o último tick.
+
+**Opção padrão recomendada (custo zero): UptimeRobot (plano Free) ou Healthchecks.io**
+
+1. **UptimeRobot (Keyword Monitor, intervalo 5 min):**
+   - URL: `https://<SEU-DOMINIO>/api/health`
+   - Monitor Type: **Keyword**
+   - Keyword: `"worker_ok":true` (Alert When: *Keyword Not Exists*)
+   - Assim, tanto queda do `app` (HTTP 5xx/timeout) quanto parada do `worker` (`"worker_ok":false`) geram alerta por e-mail em ≤ 5 minutos.
+2. **Healthchecks.io (plano Free, alternativo):**
+   - Criar check com período de `2m` e grace `3m` (alerta ≤ 5 min).
+   - Agendar um ping simples na EC2 via cron (`* * * * *`) que só envia sucesso para `https://hc-ping.com/<UUID>` quando `/api/health` retornar `"ok":true` e `"worker_ok":true`.
+3. **Alternativa futura (AWS CloudWatch):**
+   - Publicar métrica customizada ou alarme de Route 53 Health Check / Lambda sintética a cada 1–5 min com envio via SNS.
+
+### 4.2 Teste de Parada do Worker (Homologação / Validação)
+
+Execute em janela controlada para comprovar o disparo do alerta em ≤ 5 min:
+
+```bash
+cd /opt/replyflow
+
+# 1. Confirmar estado saudável inicial
+curl -s http://127.0.0.1:3001/api/health
+# Esperado: "ok":true ... "worker_ok":true
+
+# 2. Parar apenas o worker (a aplicação web continua respondendo 200)
+docker compose stop worker
+
+# 3. Aguardar > 120s (WORKER_HEARTBEAT_STALE_SECONDS) e confirmar worker_ok:false
+sleep 130
+curl -s http://127.0.0.1:3001/api/health
+# Esperado: "ok":true ... "worker_ok":false
+
+# 4. Aguardar o ciclo do monitor externo (≤ 5 min) e confirmar recebimento do alerta
+
+# 5. Subir novamente o worker e validar recuperação
+docker compose start worker
+sleep 10
+curl -s http://127.0.0.1:3001/api/health
+# Esperado: "worker_ok":true
+```
+
+---
+
+## 5. Estratégia de Homologação
+
+Conforme decisão aprovada (custo zero após limpeza de disco):
+
+1. **Ambiente de homologação inicial (mesma stack):**
+   - Criar um **workspace isolado de homologação** (ex.: `"Empresa Teste Homologação"`).
+   - Conectar **exclusivamente** um número WhatsApp (instância Evolution separada) e/ou conta Instagram de **teste**, nunca utilizando leads, grupos ou canais reais de produção.
+   - Todas as novas chaves em `workspaces.settings.features` permanecem desligadas em produção e são validadas primeiro apenas no workspace de homologação.
+   - Verificar também no Supabase Auth (`.env` do GoTrue em `/root/supabase/docker`) se `GOTRUE_MFA_TOTP_ENROLL_ENABLED=true` e `GOTRUE_MFA_TOTP_VERIFY_ENABLED=true` estão ativos antes de testar P6.
+2. **Evolução futura (segunda stack isolada):**
+   - Quando houver margem de disco/RAM ou segunda instância, provisionar banco Supabase e containers `app`/`worker` separados apontando para subdomínio `homolog.<dominio>` com `.env` independente.
+
+---
+
+## 6. Checklist de Deploy Seguro
+
+Siga esta ordem em toda atualização:
+
+1. **Backup prévio:** executar `/home/ec2-user/scripts/backup-replyflow.sh` e confirmar geração do `.sql.gz`.
+2. **Aplicar migrations antes do código novo:** revisar o arquivo `supabase/migrations/NNNN_nome.sql` (e manter `NNNN_nome.rollback.sql` pronto) e aplicar no banco em homologação/produção.
+3. **Preservar imagem de rollback:**
+   ```bash
+   docker tag replyflow:latest replyflow:prev
+   ```
+4. **Build e subida controlada:**
+   ```bash
+   cd /opt/replyflow
+   git pull origin evolucao/integracao   # ou main conforme branch de deploy
+   docker compose build app
+   docker compose up -d app worker
+   ```
+5. **Validar saúde:**
+   ```bash
+   sleep 5
+   curl -fsS http://127.0.0.1:3001/api/health
+   # Conferir ok:true, db_ms, worker_ok:true
+   ```
+6. **Smoke pós-deploy:** validar rotas públicas (`/`, `/login`, `/api/health`) e testar 1 fluxo no workspace de homologação com contato de teste.
+7. **Plano de Rollback (se houver erro):**
+   - Desligar a chave de recurso afetada no workspace (`Administração da Empresa → Recursos e IA`).
+   - Reverter container para `replyflow:prev`:
+     ```bash
+     docker tag replyflow:prev replyflow:latest
+     docker compose up -d app worker
+     ```
+   - Se necessário desfazer a migration, revisar e aplicar o arquivo `NNNN_nome.rollback.sql`.
+
+---
+
+## 7. Roteiro de Treinamento do Time Comercial e Atendimento
+
+Guia genérico aplicável a qualquer empresa cadastrada na plataforma:
+
+### 7.1 Inbox Omnichannel (`/app/inbox`)
+- **Filtros:** use as abas de Área (*Comercial*, *Relacionamento B2B*, *Visitantes*), Canal (*WhatsApp*, *Instagram*) e Status (*Todas*, *Humano*, *Bot*, *Fechadas*).
+- **Assumir e devolver ao bot:** ao responder diretamente pela caixa de texto na Inbox, a conversa passa automaticamente para o modo **Humano** (bot pausado). Use o botão **Devolver ao bot** quando encerrar a intervenção humana e quiser que o agente de IA volte a atender.
+- **Painel lateral (Contexto CRM 360°):** visualize telefone, e-mail, empresa, score do lead, negócios vinculados e chamados abertos sem sair da conversa.
+
+### 7.2 Comandos Rápidos (`#off` e `#on`) *(quando módulo P3 ativado na empresa)*
+- **`#off`:** pausa o atendimento automático da IA por tempo indeterminado naquela conversa (funciona pela Inbox — sem enviar o comando ao cliente — ou pelo celular conectado).
+- **`#on`:** encerra a pausa e devolve a conversa imediatamente para o agente de IA.
+- **Resposta pelo celular conectado:** ao responder manualmente pelo WhatsApp Web/celular, o agente pausa automaticamente pelo prazo configurado da empresa (padrão 12h) para evitar respostas simultâneas.
+
+### 7.3 Funis e Negócios (`/app/deals`)
+- **Visualização Kanban / Tabela / Previsão:** acompanhe negócios abertos por etapa, valor total, valor ponderado e alertas de cartões parados acima do limite de dias da etapa.
+- **Movimentação de etapas:** arraste o cartão no Kanban ou selecione a etapa no seletor do cartão. Etapas com campos obrigatórios (ex.: Valor, Data estimada de fechamento) exibem aviso claro se faltar preenchimento; retrocessos e perdas exigem motivo para alimentação dos relatórios.
+- **Detalhe do negócio (`/app/deals/[id]`):** registre notas, tarefas/atividades e acompanhe o histórico completo de mudanças de etapa e valor.
+
+### 7.4 Agenda e Reuniões (`/app/settings` e Inbox/Negócio)
+- **Conexão da agenda:** conecte a agenda corporativa em **Conexões e canais** (`/app/settings`).
+- **Agendamento pelo atendimento:** quando o agente confirma interesse em reunião, o sistema gera o convite com base nos horários disponíveis configurados para a empresa e vincula o compromisso ao contato.

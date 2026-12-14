@@ -10,7 +10,7 @@ async function handle(req: NextRequest) {
   if (req.headers.get("authorization") !== `Bearer ${env.cronSecret}`) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
-  const result = await tick(45_000);
+  const result = await tick(45_000, { workerId: "cron" });
   return NextResponse.json(result);
 }
 

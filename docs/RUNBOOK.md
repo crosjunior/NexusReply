@@ -2,6 +2,8 @@
 
 Este documento contém os procedimentos operacionais para manutenção, diagnóstico e recuperação do ReplyFlow na VPS AWS.
 
+> **Evolução P17 (Operação, Disco, Heartbeat, Homologação e Treinamento):** consulte também [docs/evolucao/OPERACAO.md](./evolucao/OPERACAO.md) e [docs/evolucao/DECISOES.md](./evolucao/DECISOES.md).
+
 ---
 
 ## 1. Localização e Arquitetura
