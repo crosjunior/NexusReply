@@ -1,10 +1,19 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { Sparkles, CheckCircle2, ArrowRight, ShieldCheck, Mail, Lock, Building2 } from "lucide-react";
+import { shouldChallengeMfa } from "@/lib/crm/mfa";
+import { Sparkles, CheckCircle2, ShieldCheck, Mail, Lock, Building2, KeyRound } from "lucide-react";
+
+function fireAuthAudit(payload: { event: string; email?: string; reason?: string }) {
+  fetch("/api/auth/audit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
 
 function LoginForm() {
   const params = useSearchParams();
@@ -16,6 +25,34 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [msg, setMsg] = useState<{ type: "error" | "info"; text: string } | null>(null);
+  const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaLoading, setMfaLoading] = useState(false);
+
+  const rawNext = params.get("next") ?? "/app";
+  const safeNext = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/app";
+
+  useEffect(() => {
+    if (params.get("mfa") !== "1") return;
+    let active = true;
+    (async () => {
+      try {
+        const supabase = createClient();
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (!shouldChallengeMfa(aal)) return;
+        const { data: factors } = await supabase.auth.mfa.listFactors();
+        const totpId = factors?.totp?.[0]?.id;
+        if (active && totpId) {
+          setMfaFactorId(totpId);
+        }
+      } catch {
+        // Ignora erro de verificação inicial
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [params]);
 
   async function handleGoogleLogin() {
     setGoogleLoading(true);
@@ -62,13 +99,147 @@ function LoginForm() {
       }
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        setLoading(false);
+        fireAuthAudit({ event: "login_failed", email, reason: "invalid_credentials" });
+        return setMsg({ type: "error", text: "E-mail ou senha incorretos." });
+      }
+
+      try {
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (shouldChallengeMfa(aal)) {
+          const { data: factors } = await supabase.auth.mfa.listFactors();
+          const totpId = factors?.totp?.[0]?.id;
+          if (totpId) {
+            setLoading(false);
+            setMfaFactorId(totpId);
+            return;
+          }
+        }
+      } catch {
+        // Fallback seguro: nunca bloqueia login se consulta AAL falhar sem fator ativo
+      }
+
       setLoading(false);
-      if (error) return setMsg({ type: "error", text: "E-mail ou senha incorretos." });
+      fireAuthAudit({ event: "login_success", email });
     }
 
-    const next = params.get("next") ?? "/app";
-    router.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/app");
+    router.replace(safeNext);
     router.refresh();
+  }
+
+  async function submitMfa(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mfaFactorId) return;
+    const code = mfaCode.replace(/\s+/g, "").trim();
+    if (!code) return;
+    setMfaLoading(true);
+    setMsg(null);
+
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.mfa.challengeAndVerify({
+        factorId: mfaFactorId,
+        code,
+      });
+      setMfaLoading(false);
+      if (error) {
+        fireAuthAudit({ event: "mfa_failed", email });
+        setMsg({ type: "error", text: "Código inválido ou expirado. Confira seu autenticador e tente novamente." });
+        return;
+      }
+
+      fireAuthAudit({ event: "mfa_verified", email });
+      fireAuthAudit({ event: "login_success", email });
+      router.replace(safeNext);
+      router.refresh();
+    } catch {
+      setMfaLoading(false);
+      setMsg({ type: "error", text: "Não foi possível validar o código agora. Tente novamente." });
+    }
+  }
+
+  async function cancelMfa() {
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    } catch {
+      // ignore
+    }
+    setMfaFactorId(null);
+    setMfaCode("");
+    setMsg(null);
+  }
+
+  if (mfaFactorId) {
+    return (
+      <div className="flex min-h-screen flex-col justify-center bg-gradient-to-br from-zinc-50 via-white to-brand-50/20 px-4 py-12 sm:px-6 lg:px-8">
+        <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
+          <Link href="/" className="inline-block">
+            <div className="text-3xl font-extrabold tracking-tight text-zinc-900">
+              <span className="text-brand-600">Nexus</span>Reply
+            </div>
+          </Link>
+        </div>
+
+        <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md">
+          <div className="card p-6 sm:p-8 shadow-xl border border-zinc-200/80 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-base font-bold text-zinc-900">Verificação em duas etapas (MFA)</h1>
+                <p className="text-xs text-zinc-500">Digite o código de 6 dígitos do seu aplicativo autenticador.</p>
+              </div>
+            </div>
+
+            <form onSubmit={submitMfa} className="space-y-4">
+              <div>
+                <label className="label flex items-center gap-1.5" htmlFor="mfa-code-input">
+                  <KeyRound className="h-3.5 w-3.5 text-zinc-500" />
+                  Código do autenticador
+                </label>
+                <input
+                  id="mfa-code-input"
+                  className="input text-center font-mono text-lg tracking-widest"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="000000"
+                />
+              </div>
+
+              {msg && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
+                  {msg.text}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn-primary w-full py-2.5 text-sm font-semibold shadow-md"
+                disabled={mfaLoading || mfaCode.length < 6}
+              >
+                {mfaLoading ? "Verificando…" : "Confirmar e acessar"}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={cancelMfa}
+              className="btn-ghost w-full text-xs text-zinc-500"
+            >
+              Voltar para outro login
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (

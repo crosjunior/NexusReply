@@ -9,11 +9,15 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { TopBar } from "@/components/layout/TopBar";
 import { NAV_GROUPS } from "@/components/layout/nav-config";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
+import { hasVerifiedTotpFactor, shouldRequireMfaEnrollment } from "@/lib/crm/mfa";
+import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
+import { MfaRequiredGate } from "@/components/company/MfaRequiredGate";
 import { buildBrandCssVars } from "@/lib/brand/theme";
 import type { CSSProperties } from "react";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const {
+    supabase,
     workspaceName,
     user,
     workspace,
@@ -22,6 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     accessProfile,
     memberEmail,
     brand,
+    settings,
     accessibleCompanies,
     isReadOnlyGroupViewer,
   } = await requireSession();
@@ -91,6 +96,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .filter((i) => !i.superAdminOnly && (!i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C")))
     .map((i) => i.href);
 
+  // Checagem de MFA obrigatório no workspace (custo zero quando chave desligada)
+  let needsMfaEnrollment = false;
+  if (isFeatureEnabled(settings, "mfa_required_roles")) {
+    try {
+      const { data: factors } = await supabase.auth.mfa.listFactors();
+      needsMfaEnrollment = shouldRequireMfaEnrollment(settings, profile, hasVerifiedTotpFactor(factors));
+    } catch {
+      needsMfaEnrollment = false;
+    }
+  }
+
   const brandObj = (brand as { primary_color?: string; secondary_color?: string; logo_url?: string } | null) ?? {};
   const brandColor = brandObj.primary_color || null;
   const brandLogoUrl = brandObj.logo_url || null;
@@ -152,7 +168,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         )}
 
-        <div className="flex-1">{children}</div>
+        <div className="flex-1">{needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}</div>
       </main>
 
       <MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} />

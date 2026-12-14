@@ -1,7 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { shouldChallengeMfa } from "@/lib/crm/mfa";
 
-/** Renova a sessão do Supabase apenas quando próxima de expirar e protege /app. */
+/** Renova a sessão do Supabase apenas quando próxima de expirar, protege /app e aplica desafio AAL2 quando houver MFA ativo. */
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(
@@ -35,6 +36,16 @@ export async function proxy(request: NextRequest) {
     }
   }
 
+  let needsMfaChallenge = false;
+  if (hasUser) {
+    try {
+      const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      needsMfaChallenge = shouldChallengeMfa(aal);
+    } catch {
+      needsMfaChallenge = false;
+    }
+  }
+
   const path = request.nextUrl.pathname;
   if (!hasUser && path.startsWith("/app")) {
     const url = request.nextUrl.clone();
@@ -42,7 +53,14 @@ export async function proxy(request: NextRequest) {
     url.searchParams.set("next", path);
     return NextResponse.redirect(url);
   }
-  if (hasUser && path === "/login") {
+  if (hasUser && needsMfaChallenge && path.startsWith("/app")) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    url.searchParams.set("mfa", "1");
+    url.searchParams.set("next", path);
+    return NextResponse.redirect(url);
+  }
+  if (hasUser && !needsMfaChallenge && path === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = "/app";
     return NextResponse.redirect(url);
