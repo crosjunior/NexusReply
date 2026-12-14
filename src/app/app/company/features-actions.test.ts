@@ -1,0 +1,156 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+}));
+
+const mockAssertCan = vi.fn();
+const mockGetCrmContext = vi.fn();
+const mockIsAdminUser = vi.fn();
+const mockLogAudit = vi.fn();
+const mockInvalidateWorkspaceCache = vi.fn();
+const mockMaybeSingle = vi.fn();
+const mockUpdateEq = vi.fn();
+const mockListFactors = vi.fn();
+
+vi.mock("@/lib/crm/context", () => ({
+  getCrmContext: (...args: unknown[]) => mockGetCrmContext(...args),
+  assertCan: (...args: unknown[]) => mockAssertCan(...args),
+  isAdminUser: (...args: unknown[]) => mockIsAdminUser(...args),
+  fail: (err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+}));
+
+vi.mock("@/lib/crm/audit", () => ({
+  logAudit: (...args: unknown[]) => mockLogAudit(...args),
+}));
+
+vi.mock("@/lib/cache/server-ttl", () => ({
+  invalidateWorkspaceCache: (...args: unknown[]) => mockInvalidateWorkspaceCache(...args),
+}));
+
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({
+    auth: {
+      mfa: {
+        listFactors: () => mockListFactors(),
+      },
+    },
+  }),
+}));
+
+vi.mock("@/lib/supabase/admin", () => ({
+  admin: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: mockMaybeSingle,
+        }),
+      }),
+      update: (payload: unknown) => ({
+        eq: (col: string, val: string) => mockUpdateEq(payload, col, val),
+      }),
+    }),
+  }),
+}));
+
+import { WORKSPACE_FEATURE_MAP } from "@/lib/workspace/feature-keys";
+import { saveWorkspaceFeaturesAction } from "./features-actions";
+
+describe("saveWorkspaceFeaturesAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAssertCan.mockReset();
+    mockGetCrmContext.mockResolvedValue({
+      userId: "u1",
+      userEmail: "admin@empresa.com",
+      workspaceId: "ws-1",
+      profile: "administrador",
+      isSuperAdmin: false,
+      isReadOnlyGroupViewer: false,
+      can: () => true,
+    });
+    mockIsAdminUser.mockReturnValue(true);
+    mockMaybeSingle.mockResolvedValue({
+      data: {
+        settings: {
+          business_hours: { start: "09:00", end: "18:00", days: [1, 2, 3, 4, 5], holidays: [] },
+          channel_routing: { ch1: { area: "commercial" } },
+          features: {},
+        },
+      },
+      error: null,
+    });
+    mockUpdateEq.mockResolvedValue({ error: null });
+    mockListFactors.mockResolvedValue({ data: { totp: [] }, error: null });
+  });
+
+  it("bloqueia quando usuário não tem permissão company_profile U", async () => {
+    mockAssertCan.mockImplementation(() => {
+      throw new Error("Seu perfil de acesso não permite esta ação.");
+    });
+
+    const res = await saveWorkspaceFeaturesAction({ features: {} });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain("não permite");
+  });
+
+  it("rejeita chave desconhecida ou recurso ainda indisponível (available=false)", async () => {
+    const resUnknown = await saveWorkspaceFeaturesAction({
+      features: { unknown_flag: true } as never,
+    });
+    expect(resUnknown.ok).toBe(false);
+
+    const resUnavailable = await saveWorkspaceFeaturesAction({
+      features: { bot_control_v2: true },
+    });
+    expect(resUnavailable.ok).toBe(false);
+    if (!resUnavailable.ok) expect(resUnavailable.error).toContain("ainda não está disponível");
+  });
+
+  it("preserva business_hours e channel_routing no read-modify-write quando recurso está disponível", async () => {
+    WORKSPACE_FEATURE_MAP.bot_control_v2.available = true;
+    try {
+      const res = await saveWorkspaceFeaturesAction({
+        features: { bot_control_v2: true },
+        feature_config: { bot_pause_hours: 24 },
+      });
+
+      expect(res.ok).toBe(true);
+      expect(mockUpdateEq).toHaveBeenCalledTimes(1);
+      const [payload] = mockUpdateEq.mock.calls[0] as [{ settings: Record<string, unknown> }];
+      expect(payload.settings.business_hours).toEqual({
+        start: "09:00",
+        end: "18:00",
+        days: [1, 2, 3, 4, 5],
+        holidays: [],
+      });
+      expect(payload.settings.channel_routing).toEqual({ ch1: { area: "commercial" } });
+      expect((payload.settings.features as Record<string, boolean>).bot_control_v2).toBe(true);
+      expect((payload.settings.feature_config as Record<string, unknown>).bot_pause_hours).toBe(24);
+      expect(mockLogAudit).toHaveBeenCalledTimes(1);
+      expect(mockInvalidateWorkspaceCache).toHaveBeenCalledWith("ws-1");
+    } finally {
+      WORKSPACE_FEATURE_MAP.bot_control_v2.available = false;
+    }
+  });
+
+  it("exige fator TOTP verificado para ligar mfa_required_roles", async () => {
+    WORKSPACE_FEATURE_MAP.mfa_required_roles.available = true;
+    try {
+      mockListFactors.mockResolvedValueOnce({ data: { totp: [] }, error: null });
+      const resFail = await saveWorkspaceFeaturesAction({
+        features: { mfa_required_roles: true },
+      });
+      expect(resFail.ok).toBe(false);
+      if (!resFail.ok) expect(resFail.error).toContain("TOTP");
+
+      mockListFactors.mockResolvedValueOnce({ data: { totp: [{ id: "f1", status: "verified" }] }, error: null });
+      const resOk = await saveWorkspaceFeaturesAction({
+        features: { mfa_required_roles: true },
+      });
+      expect(resOk.ok).toBe(true);
+    } finally {
+      WORKSPACE_FEATURE_MAP.mfa_required_roles.available = false;
+    }
+  });
+});
