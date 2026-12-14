@@ -1,0 +1,172 @@
+export type WorkspaceFeatureKey =
+  | "auto_deal_from_conversation"
+  | "bot_control_v2"
+  | "optout_lgpd"
+  | "message_batching"
+  | "audio_transcription"
+  | "instagram_ai_agent"
+  | "mfa_required_roles";
+
+export interface WorkspaceFeatureMeta {
+  key: WorkspaceFeatureKey;
+  label: string;
+  description: string;
+  package: string;
+  available: boolean;
+  adminOnly: boolean;
+}
+
+export interface WorkspaceFeatureConfig {
+  auto_deal_pipeline_id: string | null;
+  auto_deal_areas: string[];
+  bot_pause_hours: number;
+  optout_keywords: string[];
+  message_batching_delay_sec: number;
+  message_batching_max_sec: number;
+  transcription_provider: "gemini" | "openai";
+  mfa_required_profiles: "all" | "admins_and_managers";
+}
+
+export const DEFAULT_FEATURE_CONFIG: WorkspaceFeatureConfig = {
+  auto_deal_pipeline_id: null,
+  auto_deal_areas: ["commercial"],
+  bot_pause_hours: 12,
+  optout_keywords: ["SAIR", "PARAR", "CANCELAR", "NÃO QUERO MAIS RECEBER"],
+  message_batching_delay_sec: 8,
+  message_batching_max_sec: 30,
+  transcription_provider: "gemini",
+  mfa_required_profiles: "all",
+};
+
+export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
+  {
+    key: "auto_deal_from_conversation",
+    label: "Card automático no funil",
+    description: "Cria automaticamente um negócio na etapa inicial do funil quando um novo contato inicia conversa.",
+    package: "P2",
+    available: false,
+    adminOnly: false,
+  },
+  {
+    key: "bot_control_v2",
+    label: "Pausa automática e comandos #off/#on",
+    description: "Pausa o agente automaticamente quando a equipe responde pelo celular conectado e habilita comandos #off e #on.",
+    package: "P3",
+    available: false,
+    adminOnly: false,
+  },
+  {
+    key: "optout_lgpd",
+    label: "Opt-out LGPD automático",
+    description: "Reconhece solicitações de saída do contato, registra a revogação de consentimento e interrompe disparos automáticos.",
+    package: "P3",
+    available: false,
+    adminOnly: false,
+  },
+  {
+    key: "message_batching",
+    label: "Agrupamento de mensagens seguidas",
+    description: "Aguarda alguns segundos para consolidar mensagens enviadas em sequência antes de gerar uma única resposta da IA.",
+    package: "P4",
+    available: false,
+    adminOnly: false,
+  },
+  {
+    key: "audio_transcription",
+    label: "Transcrição automática de áudio",
+    description: "Converte áudios recebidos em texto para que o agente de IA compreenda e responda normalmente.",
+    package: "P4",
+    available: false,
+    adminOnly: false,
+  },
+  {
+    key: "instagram_ai_agent",
+    label: "Agente de IA no Instagram Direct",
+    description: "Permite que o agente de IA responda mensagens diretas do Instagram quando nenhum fluxo ou gatilho responder antes.",
+    package: "P5",
+    available: false,
+    adminOnly: false,
+  },
+  {
+    key: "mfa_required_roles",
+    label: "Exigir MFA (TOTP) no acesso à empresa",
+    description: "Exige verificação em duas etapas por aplicativo autenticador para os usuários deste workspace.",
+    package: "P6",
+    available: false,
+    adminOnly: true,
+  },
+];
+
+export const WORKSPACE_FEATURE_MAP: Record<WorkspaceFeatureKey, WorkspaceFeatureMeta> = Object.fromEntries(
+  WORKSPACE_FEATURES.map((f) => [f.key, f]),
+) as Record<WorkspaceFeatureKey, WorkspaceFeatureMeta>;
+
+export function isWorkspaceFeatureKey(value: string): value is WorkspaceFeatureKey {
+  return Object.prototype.hasOwnProperty.call(WORKSPACE_FEATURE_MAP, value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Retorna true somente quando `settings.features[key] === true`. Padrão sempre desligado. */
+export function isFeatureEnabled(
+  settings: Record<string, unknown> | null | undefined,
+  key: WorkspaceFeatureKey,
+): boolean {
+  if (!isPlainObject(settings)) return false;
+  const features = settings.features;
+  if (!isPlainObject(features)) return false;
+  return features[key] === true;
+}
+
+function positiveInt(value: unknown, fallback: number, min = 1, max = 10_000): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  const n = Math.round(value);
+  if (n < min || n > max) return fallback;
+  return n;
+}
+
+function stringList(value: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const clean = value
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return clean.length > 0 ? Array.from(new Set(clean)) : [...fallback];
+}
+
+/** Lê `settings.feature_config` aplicando defaults seguros caso algum campo esteja ausente ou inválido. */
+export function getFeatureConfig(settings: Record<string, unknown> | null | undefined): WorkspaceFeatureConfig {
+  const raw = isPlainObject(settings) && isPlainObject(settings.feature_config) ? settings.feature_config : {};
+
+  const pipelineId =
+    typeof raw.auto_deal_pipeline_id === "string" && raw.auto_deal_pipeline_id.trim().length > 0
+      ? raw.auto_deal_pipeline_id.trim()
+      : DEFAULT_FEATURE_CONFIG.auto_deal_pipeline_id;
+
+  const delaySec = positiveInt(raw.message_batching_delay_sec, DEFAULT_FEATURE_CONFIG.message_batching_delay_sec, 1, 60);
+  const maxSecRaw = positiveInt(raw.message_batching_max_sec, DEFAULT_FEATURE_CONFIG.message_batching_max_sec, 1, 300);
+  const maxSec = maxSecRaw >= delaySec ? maxSecRaw : Math.max(delaySec, DEFAULT_FEATURE_CONFIG.message_batching_max_sec);
+
+  const transcriptionProvider =
+    raw.transcription_provider === "openai" || raw.transcription_provider === "gemini"
+      ? raw.transcription_provider
+      : DEFAULT_FEATURE_CONFIG.transcription_provider;
+
+  const mfaRequiredProfiles =
+    raw.mfa_required_profiles === "all" || raw.mfa_required_profiles === "admins_and_managers"
+      ? raw.mfa_required_profiles
+      : DEFAULT_FEATURE_CONFIG.mfa_required_profiles;
+
+  return {
+    auto_deal_pipeline_id: pipelineId,
+    auto_deal_areas: stringList(raw.auto_deal_areas, DEFAULT_FEATURE_CONFIG.auto_deal_areas),
+    bot_pause_hours: positiveInt(raw.bot_pause_hours, DEFAULT_FEATURE_CONFIG.bot_pause_hours, 1, 720),
+    optout_keywords: stringList(raw.optout_keywords, DEFAULT_FEATURE_CONFIG.optout_keywords),
+    message_batching_delay_sec: delaySec,
+    message_batching_max_sec: maxSec,
+    transcription_provider: transcriptionProvider,
+    mfa_required_profiles: mfaRequiredProfiles,
+  };
+}
