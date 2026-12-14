@@ -419,7 +419,7 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
               .update({
                 text: tr.text,
                 payload: {
-                  attachments: ev.attachments,
+                  attachments: ev.kind === "message" ? ev.attachments : undefined,
                   transcript: tr.text,
                   transcription_provider: tr.provider,
                   transcription_model: tr.model,

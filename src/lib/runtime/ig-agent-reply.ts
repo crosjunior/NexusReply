@@ -149,7 +149,7 @@ export async function handleInstagramAiReply(opts: {
   ctx: RunContext;
   token: string;
   wsSettings: Record<string, unknown> | null;
-  igRouting: { agent_id: string | null; area: ServiceArea; areas: ServiceArea[] };
+  igRouting: { agent_id?: string | null; area: ServiceArea; areas: ServiceArea[] };
   userMessage: string;
   historyOverride?: { role: "user" | "assistant"; content: string }[];
 }): Promise<InstagramAiReplyOutcome> {
