@@ -180,7 +180,7 @@ export async function buildAgentPrompt(
 
   const queuesList = context?.queueNames?.length
     ? context.queueNames.join(", ")
-    : "Elétrica, Hidráulica & Encanamento, Bombeiros & Segurança, Manutenção Predial, Logística & Docas, Relacionamento Lojistas (B2B)";
+    : "Comercial, Suporte, Financeiro, Relacionamento B2B, Atendimento Geral";
 
   return `Você é ${agent.name}, assistente virtual inteligente, simpática, acolhedora e consultiva.
 Data/hora atual (Brasília): ${nowBr}

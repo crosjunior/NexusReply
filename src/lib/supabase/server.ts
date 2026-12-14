@@ -13,6 +13,7 @@ import {
   type AccessibleCompany,
   type CompanyAccessLevel,
 } from "../company/rules";
+import { isPlatformSuperAdmin } from "../platform/super-admin";
 
 /** Cliente com a sessão do usuário (respeita RLS). Usar em Server Components/Actions/Route Handlers. */
 export async function createClient() {
@@ -75,7 +76,7 @@ export const getSessionContext = cache(async () => {
 
   if (!user) return null;
 
-  const isSuperAdmin = user.email?.toLowerCase() === "carlos@conexaoagil.com.br";
+  const isSuperAdmin = isPlatformSuperAdmin(user.email);
   const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
   const requestedSlug = normalizeCompanySlug(headerStore.get("x-tenant-slug"));
   const requestedWorkspaceId = cookieStore.get(ACTIVE_COMPANY_COOKIE)?.value?.trim() || "";

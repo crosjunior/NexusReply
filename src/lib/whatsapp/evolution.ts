@@ -10,9 +10,7 @@ export const DEFAULT_EVOLUTION_API_KEY =
 
 export const DEFAULT_INSTANCE_NAME = process.env.EVOLUTION_INSTANCE_NAME || "NexusReplay";
 export const DEFAULT_PHONE_NUMBER = process.env.EVOLUTION_PHONE_NUMBER || "5534953309898";
-export const DEFAULT_MANAGER_URL =
-  process.env.EVOLUTION_MANAGER_URL ||
-  "https://evol.nexusia.work/manager/instance/1fe77663-64a4-412e-b088-06b84486a74c/dashboard";
+export const DEFAULT_MANAGER_URL = process.env.EVOLUTION_MANAGER_URL || "";
 
 /** URL pública que a Evolution API chama ao receber mensagens. */
 export function evolutionWebhookUrl() {

@@ -14,6 +14,7 @@ import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { MfaRequiredGate } from "@/components/company/MfaRequiredGate";
 import { buildBrandCssVars } from "@/lib/brand/theme";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
+import { getPlatformSupportEmail } from "@/lib/platform/super-admin";
 import { loadUserProfile } from "@/lib/company/multi-company";
 import type { CompanyRoleMemberOption } from "@/components/layout/UserMenuModals";
 import type { CSSProperties } from "react";
@@ -35,6 +36,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     isReadOnlyGroupViewer,
   } = await requireSession();
 
+  const supportEmail = getPlatformSupportEmail();
+
   // Se o usuário estiver bloqueado pelo administrador
   if (workspace.isBlocked) {
     return (
@@ -51,7 +54,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             ID: {workspace.id}
           </div>
           <p className="mt-4 text-xs text-zinc-500">
-            Para reativar seu acesso, entre em contato com <span className="font-semibold text-zinc-800">carlos@conexaoagil.com.br</span>
+            Para reativar seu acesso, entre em contato com{" "}
+            <span className="font-semibold text-zinc-800">{supportEmail || "o administrador da plataforma"}</span>
           </p>
           <form action={signOut} className="mt-6">
             <button className="btn-secondary w-full">Sair da Conta</button>
@@ -193,12 +197,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 </>
               )}
             </div>
-            <a
-              href="mailto:carlos@conexaoagil.com.br?subject=Upgrade%20NexusReply%20-%20Plano%20VIP"
-              className="ml-3 shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-800 shadow-xs hover:bg-zinc-100 border border-zinc-200"
-            >
-              Liberar Ilimitado
-            </a>
+            {supportEmail && (
+              <a
+                href={`mailto:${supportEmail}?subject=${encodeURIComponent(`Upgrade ${platformBrand.appName} - Plano VIP`)}`}
+                className="ml-3 shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-800 shadow-xs hover:bg-zinc-100 border border-zinc-200"
+              >
+                Liberar Ilimitado
+              </a>
+            )}
           </div>
         )}
 

@@ -19,6 +19,7 @@ import {
   type WorkspaceGroupType,
 } from "./rules";
 import { normalizeCompanySlug } from "./slug";
+import { isPlatformSuperAdmin } from "../platform/super-admin";
 
 type WorkspaceRowSummary = {
   id?: string;
@@ -186,7 +187,7 @@ export async function listAccessibleCompaniesForUser(
   }
 
   // SuperAdmin também enxerga empresas ativas recém-criadas caso haja troca explícita (até 40)
-  if (isSuperAdmin && userEmail?.toLowerCase() === "carlos@conexaoagil.com.br") {
+  if (isSuperAdmin && isPlatformSuperAdmin(userEmail)) {
     const allWsRes = await db
       .from("workspaces")
       .select("id, name, trade_name, slug, cnpj, is_active")

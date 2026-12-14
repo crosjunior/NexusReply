@@ -231,7 +231,7 @@ export function UserProfileTab({
         <Field label="Empresa principal">
           <input
             className="input w-full"
-            placeholder="Ex.: Grupo Mendes"
+            placeholder="Ex.: Holding Alfa"
             value={form.company_name}
             onChange={(e) => setForm({ ...form, company_name: e.target.value })}
           />
@@ -586,7 +586,7 @@ export function CompanyGroupsTab({
             <Field label="Nome Fantasia *">
               <input
                 className="input w-full"
-                placeholder="Ex.: Shopping Villamar"
+                placeholder="Ex.: Unidade Sul"
                 value={newComp.trade_name}
                 onChange={(e) => setNewComp({ ...newComp, trade_name: e.target.value, name: e.target.value })}
               />
@@ -609,7 +609,7 @@ export function CompanyGroupsTab({
             <Field label="Segmento">
               <input
                 className="input w-full"
-                placeholder="Ex.: Shopping Center"
+                placeholder="Ex.: Varejo / Serviços"
                 value={newComp.segment}
                 onChange={(e) => setNewComp({ ...newComp, segment: e.target.value })}
               />
@@ -706,7 +706,7 @@ export function CompanyGroupsTab({
             <Field label="Nome do Grupo / Workspace *">
               <input
                 className="input w-full"
-                placeholder="Ex.: Grupo Mendes"
+                placeholder="Ex.: Holding Alfa"
                 value={newGroup.name}
                 onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
               />
@@ -748,7 +748,7 @@ export function CompanyGroupsTab({
               <Field label="Razão Social">
                 <input
                   className="input w-full"
-                  placeholder="Ex.: GMendes Participações Ltda."
+                  placeholder="Ex.: Alfa Participações Ltda."
                   value={newGroup.legal_name}
                   onChange={(e) => setNewGroup({ ...newGroup, legal_name: e.target.value })}
                 />

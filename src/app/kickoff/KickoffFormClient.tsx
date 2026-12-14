@@ -1,17 +1,26 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import {
-  KICKOFF_QUESTIONS,
-  KICKOFF_SECTIONS,
-  type KickoffQuestion,
-} from "@/lib/kickoff/villamar-questions";
+import { KICKOFF_QUESTIONS, KICKOFF_SECTIONS } from "@/lib/kickoff/questions";
+import { DEFAULT_KICKOFF_PROJECT_SLUG, type KickoffQuestion } from "@/lib/kickoff/types";
 import { submitKickoffResponseAction } from "./actions";
 
-const STORAGE_KEY = "gm_villamar_kickoff_form_v2";
 const TOTAL_SECTIONS = KICKOFF_SECTIONS.length;
 
-export function KickoffFormClient() {
+export function KickoffFormClient({
+  projectSlug = DEFAULT_KICKOFF_PROJECT_SLUG,
+  projectLabel = "",
+  platformName = "NexusReply",
+  platformLogoUrl = null,
+}: {
+  projectSlug?: string;
+  projectLabel?: string;
+  platformName?: string;
+  platformLogoUrl?: string | null;
+}) {
+  const storageKey = `nx_kickoff_form_v2_${projectSlug}`;
+  const headingSuffix = projectLabel ? ` — ${projectLabel}` : "";
+  const brandLine = projectLabel ? `${projectLabel} • ${platformName}` : platformName;
   const [currentSection, setCurrentSection] = useState(1);
   const [showAllMode, setShowAllMode] = useState(false);
 
@@ -39,7 +48,7 @@ export function KickoffFormClient() {
   // Carrega rascunho do localStorage
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(storageKey);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed.name) setName(parsed.name);
@@ -53,19 +62,19 @@ export function KickoffFormClient() {
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [storageKey]);
 
   // Salva rascunho automaticamente
   useEffect(() => {
     try {
       localStorage.setItem(
-        STORAGE_KEY,
+        storageKey,
         JSON.stringify({ name, role, email, phone, answers, comboRadio, comboText, otherText }),
       );
     } catch {
       /* ignore */
     }
-  }, [name, role, email, phone, answers, comboRadio, comboText, otherText]);
+  }, [storageKey, name, role, email, phone, answers, comboRadio, comboText, otherText]);
 
   function setAnswer(qid: string, val: string) {
     setAnswers((prev) => ({ ...prev, [qid]: val }));
@@ -157,6 +166,7 @@ export function KickoffFormClient() {
 
     start(async () => {
       const res = await submitKickoffResponseAction({
+        projectSlug,
         name,
         email,
         role,
@@ -184,7 +194,7 @@ export function KickoffFormClient() {
     setOtherText({});
     setErrors({});
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(storageKey);
     } catch {
       /* ignore */
     }
@@ -192,7 +202,7 @@ export function KickoffFormClient() {
   }
 
   function copySummary() {
-    let text = `*FORMULÁRIO DE KICKOFF E ALINHAMENTO — SHOPPING VILLAMAR*\nGrupo Mendes | Conexão Ágil\n\n`;
+    let text = `*FORMULÁRIO DE KICKOFF E ALINHAMENTO${headingSuffix.toUpperCase()}*\n${brandLine}\n\n`;
     text += `Nome: ${name}\nCargo/Área: ${role}\nE-mail: ${email}\nTelefone/WhatsApp: ${phone}\n`;
     let lastSec = "";
     for (const q of KICKOFF_QUESTIONS) {
@@ -216,13 +226,14 @@ export function KickoffFormClient() {
       ...KICKOFF_QUESTIONS.map((q) => [q.sectionTitle, `${q.num}. ${q.label}`, getEffectiveAnswer(q)]),
     ];
     const csv = "\uFEFF" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
-    downloadBlob(csv, "kickoff-shopping-villamar.csv", "text/csv;charset=utf-8;");
+    downloadBlob(csv, `kickoff-${projectSlug}.csv`, "text/csv;charset=utf-8;");
   }
 
   function downloadJson() {
     const payload = {
-      projeto: "Kickoff e Alinhamento — Shopping Villamar",
-      empresa: "Grupo Mendes | Conexão Ágil",
+      projeto: `Kickoff e Alinhamento${headingSuffix}`,
+      projetoSlug: projectSlug,
+      plataforma: platformName,
       respondente: { name, role, email, phone },
       geradoEm: new Date().toISOString(),
       respostas: KICKOFF_QUESTIONS.map((q) => ({
@@ -232,7 +243,7 @@ export function KickoffFormClient() {
         resposta: getEffectiveAnswer(q),
       })),
     };
-    downloadBlob(JSON.stringify(payload, null, 2), "kickoff-shopping-villamar.json", "application/json");
+    downloadBlob(JSON.stringify(payload, null, 2), `kickoff-${projectSlug}.json`, "application/json");
   }
 
   function downloadBlob(content: string, filename: string, mime: string) {
@@ -255,8 +266,12 @@ export function KickoffFormClient() {
           <div className="h-2.5 bg-gradient-to-r from-[#0f2c59] via-[#0f2c59] to-[#0ea5e9]" />
           <div className="p-6 sm:p-7">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center rounded-full bg-[#e0f2fe] px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#0f2c59]">
-                Grupo Mendes • Conexão Ágil
+              <span className="inline-flex items-center gap-2 rounded-full bg-[#e0f2fe] px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#0f2c59]">
+                {platformLogoUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={platformLogoUrl} alt={platformName} className="h-4 w-4 rounded object-contain" />
+                )}
+                {brandLine}
               </span>
               {!submitted && (
                 <button
@@ -274,10 +289,10 @@ export function KickoffFormClient() {
             </div>
 
             <h1 className="text-2xl font-extrabold tracking-tight text-[#0f2c59] sm:text-3xl">
-              Formulário de Kickoff e Alinhamento — Shopping Villamar
+              Formulário de Kickoff e Alinhamento{headingSuffix}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Projeto Agentes de IA &amp; Funil Comercial Digital • Grupo Mendes | Conexão Ágil
+              Projeto Agentes de IA &amp; Funil Comercial Digital • {brandLine}
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3.5 text-xs">
@@ -306,7 +321,7 @@ export function KickoffFormClient() {
                 <span className="inline-flex items-center rounded-full bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-700">
                   ✓ Respostas enviadas e registradas com sucesso!
                 </span>
-                <h2 className="mt-3 text-xl font-bold text-[#0f2c59]">Alinhamento de Kickoff — Shopping Villamar</h2>
+                <h2 className="mt-3 text-xl font-bold text-[#0f2c59]">Alinhamento de Kickoff{headingSuffix}</h2>
                 <p className="mt-1 text-sm text-slate-600">
                   Obrigado pela participação, <strong>{name}</strong>. Suas definições já estão disponíveis no painel do Administrador Global.
                 </p>
@@ -407,7 +422,7 @@ export function KickoffFormClient() {
                               required
                               value={email}
                               onChange={(e) => { setEmail(e.target.value); setErrors((p) => ({ ...p, id_email: false })); }}
-                              placeholder="nome@grupomendes.com.br"
+                              placeholder="nome@suaempresa.com.br"
                               className="mt-2 w-full rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-[#0ea5e9] focus:bg-white focus:outline-none"
                             />
                           </div>

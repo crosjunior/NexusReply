@@ -37,7 +37,7 @@ export function detectEmpreendimentoInText<
       } else if (normMsg.includes(c)) {
         maxUnitScore = Math.max(maxUnitScore, 60 + c.length);
       } else {
-        // Casamento por tokens significativos (ex.: "praiamar", "brisamar", "villamar")
+        // Casamento por tokens significativos (ex.: apelidos ou nome principal da unidade)
         const cTokens = c.split(" ").filter((t) => t.length >= 4 && !["shopping", "unidade", "edificio", "centro"].includes(t));
         for (const ct of cTokens) {
           if (normMsg.includes(ct)) {

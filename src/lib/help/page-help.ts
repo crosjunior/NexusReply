@@ -41,7 +41,7 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
       return {
         title: "Atendimento B2B (Relacionamento)",
         module: "Relacionamento",
-        whatItDoes: "Gerencia atendimentos de pós-venda, lojistas, condôminos e clientes B2B com histórico, fila operacional e chamados.",
+        whatItDoes: "Gerencia atendimentos de pós-venda, clientes, parceiros e contas B2B com histórico, fila operacional e chamados.",
         objective: "Resolver demandas recorrentes e operacionais (ex.: manutenção, elétrica, hidráulica, bombeiros, logística) dentro do SLA.",
         requiredInfo: [
           "Selecione a conversa na lista à esquerda para responder como equipe ou devolver ao bot.",
@@ -129,7 +129,7 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
     return {
       title: "Clientes (Contas B2B)",
       module: "Comercial",
-      whatItDoes: "Cadastro de clientes, lojistas e contas corporativas com CNPJ, segmento, porte, contatos vinculados e domínio por empresa ou Workspace.",
+      whatItDoes: "Cadastro de clientes, parceiros e contas corporativas com CNPJ, segmento, porte, contatos vinculados e domínio por empresa ou Workspace.",
       objective: "Organizar o relacionamento B2B por conta e compartilhar clientes estratégicos entre empresas selecionadas ou todo o Workspace quando necessário.",
       requiredInfo: [
         "Empresa dona (obrigatória), razão social/nome fantasia, CNPJ, segmento e dados de contato.",
@@ -325,7 +325,7 @@ export function getPageHelp(pathname: string, search?: string | null): PageHelpC
 
   if (pathname === "/app/admin/kickoff") {
     return {
-      title: "Respostas de Kickoff — Shopping Villamar",
+      title: "Respostas de Kickoff",
       module: "Administração Global",
       whatItDoes: "Exibe todas as respostas enviadas pelo formulário público de Kickoff (/kickoff) com nome, cargo, e-mail, telefone e questionário completo.",
       objective: "Centralizar o alinhamento dos profissionais do projeto e exportar individualmente ou em lote para Markdown (.md).",

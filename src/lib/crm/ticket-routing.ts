@@ -87,10 +87,11 @@ const ROUTING_RULES: RoutingRule[] = [
     key: "relacionamento",
     category: "Relacionamento B2B",
     defaultArea: "relationship",
-    queueMatchers: ["relacionamento", "lojista", "b2b"],
+    queueMatchers: ["relacionamento", "b2b", "cliente", "suporte", "lojista"],
     keywords: [
-      "boleto", "fatura", "contrato", "aditivo", "lojista", "condomino",
-      "condomínio", "condominio", "cobranca", "cobrança", "nota fiscal", "autorizacao", "autorização",
+      "boleto", "fatura", "contrato", "aditivo", "cliente b2b", "parceiro", "suporte",
+      "cobranca", "cobrança", "nota fiscal", "autorizacao", "autorização", "lojista", "condomino",
+      "condomínio", "condominio",
     ],
   },
   {

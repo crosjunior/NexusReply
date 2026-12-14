@@ -44,7 +44,7 @@ export function CmsOverviewClient({
 
   const [nome, setNome] = useState("");
   const [slug, setSlug] = useState("");
-  const [tipo, setTipo] = useState("shopping");
+  const [tipo, setTipo] = useState("unidade");
   const [apelidos, setApelidos] = useState("");
   const [jsonRaw, setJsonRaw] = useState("");
 
@@ -130,7 +130,7 @@ export function CmsOverviewClient({
           <Building2 className="mx-auto h-10 w-10 text-zinc-300" />
           <h3 className="mt-3 text-base font-semibold text-zinc-900">Nenhum empreendimento cadastrado</h3>
           <p className="mt-1 text-xs text-zinc-500">
-            Cadastre suas unidades (ex.: 4 shoppings ou unidades de negócio) para conectar Landing Pages e Agentes na mesma fonte de dados.
+            Cadastre suas unidades de negócio para conectar Landing Pages e Agentes na mesma fonte de dados.
           </p>
         </div>
       ) : (
@@ -228,7 +228,7 @@ export function CmsOverviewClient({
               className="input w-full text-sm"
               value={nome}
               onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Shopping Villamar"
+              placeholder="Ex.: Unidade Centro"
             />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -237,11 +237,12 @@ export function CmsOverviewClient({
                 className="input w-full text-sm"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
-                placeholder="shopping-villamar"
+                placeholder="unidade-centro"
               />
             </Field>
             <Field label="Tipo de Negócio">
               <select className="input w-full text-sm" value={tipo} onChange={(e) => setTipo(e.target.value)}>
+                <option value="unidade">Unidade / Empresa</option>
                 <option value="shopping">Shopping Center</option>
                 <option value="predio_comercial">Prédio / Condomínio Comercial</option>
                 <option value="clinica">Clínica / Saúde</option>
@@ -250,12 +251,12 @@ export function CmsOverviewClient({
               </select>
             </Field>
           </div>
-          <Field label="Apelidos de Busca (separados por vírgula)" hint="Ex.: villamar, villa mar, shopping do centro">
+          <Field label="Apelidos de Busca (separados por vírgula)" hint="Ex.: centro, matriz, unidade principal">
             <input
               className="input w-full text-sm"
               value={apelidos}
               onChange={(e) => setApelidos(e.target.value)}
-              placeholder="villamar, villa mar"
+              placeholder="centro, matriz"
             />
           </Field>
         </div>

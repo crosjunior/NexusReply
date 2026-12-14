@@ -73,6 +73,12 @@ describe("busca lexical e ranqueamento da base de conhecimento", () => {
     const scoreGeneric = rankKnowledgeChunk(genericChunk, "tem a loja luz da lua?", 0.5);
     expect(scoreStore).toBeGreaterThan(scoreGeneric + 10);
   });
+
+  it("suporta stopwords extras configuradas por workspace", () => {
+    const parsed = extractKnowledgeSearchTerms("tem clínica dermatologia centro?", ["clínica"]);
+    expect(parsed.phrase).toBe("dermatologia centro");
+    expect(parsed.terms).toEqual(["dermatologia", "centro"]);
+  });
 });
 
 describe("caracterização P1 — tipos, chunking, limites e ranqueamento", () => {

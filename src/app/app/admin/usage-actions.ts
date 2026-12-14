@@ -3,9 +3,10 @@
 import { requireSession } from "@/lib/supabase/server";
 import { currentMonthKey } from "@/lib/ai/pricing";
 import { getAiUsageDetailPage, type AiUsageDetailPage } from "@/lib/ai/usage";
+import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 
 function ensureSuperAdmin(email?: string | null, isSuperAdmin?: boolean) {
-  if (!isSuperAdmin || email?.toLowerCase() !== "carlos@conexaoagil.com.br") {
+  if (!isSuperAdmin || !isPlatformSuperAdmin(email)) {
     throw new Error("Acesso não autorizado. Apenas o Administrador Global pode consultar o consumo de tokens.");
   }
 }
