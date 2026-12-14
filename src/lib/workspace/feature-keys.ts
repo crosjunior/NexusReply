@@ -5,7 +5,8 @@ export type WorkspaceFeatureKey =
   | "message_batching"
   | "audio_transcription"
   | "instagram_ai_agent"
-  | "mfa_required_roles";
+  | "mfa_required_roles"
+  | "proposals";
 
 export interface WorkspaceFeatureMeta {
   key: WorkspaceFeatureKey;
@@ -94,6 +95,14 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     package: "P6",
     available: true,
     adminOnly: true,
+  },
+  {
+    key: "proposals",
+    label: "Propostas comerciais em PDF",
+    description: "Gera propostas comerciais numeradas e versionadas em PDF a partir do catálogo e permite envio direto pelo WhatsApp.",
+    package: "P11",
+    available: true,
+    adminOnly: false,
   },
 ];
 

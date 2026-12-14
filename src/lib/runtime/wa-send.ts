@@ -1,6 +1,11 @@
 import "server-only";
-import { sendWaMessage, sendWaText } from "../whatsapp/api";
-import { sendEvolutionImage, sendEvolutionText, type EvolutionConfig } from "../whatsapp/evolution";
+import { sendWaDocument, sendWaMessage, sendWaText } from "../whatsapp/api";
+import {
+  sendEvolutionDocument,
+  sendEvolutionImage,
+  sendEvolutionText,
+  type EvolutionConfig,
+} from "../whatsapp/evolution";
 import type { OutboundMessage } from "../engine/types";
 import type { RunContext, WaAccountRow } from "./types";
 
@@ -90,4 +95,59 @@ export async function waSendMessage(
   }
   const sent = await sendWaMessage(ctx.token, acc.phone_number_id, ctx.contact.phone_number ?? "", message, flowId, nodeId);
   return sent.message_id;
+}
+
+/**
+ * Envia um documento (ex.: PDF de proposta) no WhatsApp (Evolution API ou Cloud API)
+ * e registra o envio em `messages` via `recordOutbound` com `kind: "document"`.
+ */
+export async function waSendDocument(
+  ctx: RunContext,
+  opts: {
+    url: string;
+    filename: string;
+    caption?: string;
+    mimetype?: string;
+    source?: "bot" | "agent" | "system";
+    record?: boolean;
+  },
+): Promise<string | undefined> {
+  const acc = ctx.account as WaAccountRow;
+  let mid: string | undefined;
+
+  if (isEvolutionAccount(acc)) {
+    const { instance, cfg } = evoTarget(acc, ctx.token);
+    const sent = await sendEvolutionDocument(
+      instance,
+      evoRecipient(ctx),
+      {
+        url: opts.url,
+        filename: opts.filename,
+        caption: opts.caption,
+        mimetype: opts.mimetype ?? "application/pdf",
+      },
+      cfg,
+    );
+    mid = sent.key?.id;
+  } else {
+    const sent = await sendWaDocument(ctx.token, acc.phone_number_id, ctx.contact.phone_number ?? "", {
+      url: opts.url,
+      filename: opts.filename,
+      caption: opts.caption,
+    });
+    mid = sent.messages?.[0]?.id;
+  }
+
+  if (opts.record !== false) {
+    const { recordOutbound } = await import("./effects");
+    await recordOutbound(ctx, {
+      mid,
+      text: opts.caption || `[documento] ${opts.filename}`,
+      kind: "document",
+      payload: { filename: opts.filename, url: opts.url, mimetype: opts.mimetype ?? "application/pdf" },
+      source: opts.source ?? "agent",
+    });
+  }
+
+  return mid;
 }
