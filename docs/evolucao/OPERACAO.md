@@ -215,3 +215,46 @@ Guia genérico aplicável a qualquer empresa cadastrada na plataforma:
 ### 7.4 Agenda e Reuniões (`/app/settings` e Inbox/Negócio)
 - **Conexão da agenda:** conecte a agenda corporativa em **Conexões e canais** (`/app/settings`).
 - **Agendamento pelo atendimento:** quando o agente confirma interesse em reunião, o sistema gera o convite com base nos horários disponíveis configurados para a empresa e vincula o compromisso ao contato.
+
+---
+
+## 8. MFA (TOTP) no Supabase Auth Self-Hosted e Recuperação
+
+O módulo de autenticação em duas etapas (MFA TOTP) usa nativamente o Supabase Auth (GoTrue). Antes de exigir MFA por workspace, confirme que o serviço de autenticação está com TOTP habilitado.
+
+### 8.1 Variáveis obrigatórias no GoTrue (Supabase Self-Hosted)
+
+No `.env` / `docker-compose` do Supabase Auth (container `auth` / GoTrue), verifique:
+
+```env
+GOTRUE_MFA_TOTP_ENROLL_ENABLED=true
+GOTRUE_MFA_TOTP_VERIFY_ENABLED=true
+```
+
+Se estiverem ausentes ou `false`, a tela **Meu Perfil e MFA** (`/app/company?aba=user_profile`) exibirá uma mensagem amigável informando que o MFA não está habilitado no servidor de autenticação, sem quebrar o login dos usuários.
+
+### 8.2 Recuperação administrativa via UI
+
+Outro usuário com perfil **`administrador`** no mesmo workspace pode remover fatores TOTP de um membro bloqueado (ex.: perda de celular) em **Administração da Empresa → LGPD & Auditoria → Política de MFA**, clicando em **Resetar MFA**. Toda redefinição registra evento `mfa_reset` em `audit_logs`.
+
+### 8.3 Recuperação administrativa via CLI (emergência / único admin trancado)
+
+Caso o único administrador do workspace tenha perdido o autenticador, execute via Node/TS com as credenciais `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` (nunca exponha a chave em código versionado):
+
+```bash
+node -e '
+const { createClient } = require("@supabase/supabase-js");
+const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+(async () => {
+  const userId = process.argv[1];
+  const { data } = await sb.auth.admin.mfa.listFactors({ userId });
+  for (const f of data?.factors ?? []) {
+    await sb.auth.admin.mfa.deleteFactor({ id: f.id, userId });
+    console.log("Removido fator:", f.id, f.factor_type);
+  }
+})();
+' <USER_UUID>
+```
+
+Após remover os fatores, o usuário volta a autenticar em AAL1 e pode cadastrar um novo autenticador em `/app/company?aba=user_profile`.
+

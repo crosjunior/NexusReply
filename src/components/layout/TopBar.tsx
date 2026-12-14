@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Bell, Search, LogOut, CheckCheck, HelpCircle, X, CheckCircle2, Lightbulb, Building2, Eye } from "lucide-react";
+import { Bell, Search, LogOut, CheckCheck, HelpCircle, X, CheckCircle2, Lightbulb, Building2, Eye, ShieldCheck } from "lucide-react";
 import { listNotifications, markNotificationsRead, type NotificationItem } from "@/app/app/notifications-actions";
 import { switchActiveCompanyAction } from "@/app/app/company/multi-company-actions";
 import { accessLevelLabel, type AccessibleCompany } from "@/lib/company/rules";
@@ -139,6 +139,16 @@ export function TopBar({
             Somente leitura
           </span>
         )}
+
+        <Link
+          href="/app/company?aba=user_profile"
+          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+          title="Meu Perfil e MFA"
+          aria-label="Meu Perfil e MFA"
+        >
+          <ShieldCheck className="h-4 w-4" />
+          <span className="hidden md:inline">Segurança</span>
+        </Link>
 
         <button
           type="button"

@@ -12,7 +12,8 @@ export type AccessProfile =
   | "supervisor"
   | "coordenador"
   | "analista"
-  | "atendente";
+  | "atendente"
+  | "visualizador";
 
 export type Action = "A" | "C" | "R" | "U" | "D" | "P" | "E";
 export type Scope = "ALL" | "T" | "O" | "CT" | "NONE";
@@ -25,6 +26,7 @@ export const PROFILES: { key: AccessProfile; name: string; description: string; 
   { key: "coordenador", name: "Coordenador", description: "Coordenação de rotinas, distribuição e validações", scope: "Equipes, carteiras ou processos coordenados" },
   { key: "analista", name: "Analista", description: "Execução técnica/analítica, cadastro e relatórios", scope: "Registros próprios, compartilhados e da equipe" },
   { key: "atendente", name: "Atendente", description: "Atendimento e atualização das demandas recebidas", scope: "Conversas, contatos e chamados próprios ou da fila" },
+  { key: "visualizador", name: "Visualizador", description: "Consulta somente leitura aos módulos operacionais, sem edição ou exportação", scope: "Leitura geral (sem segredos, auditoria ou alterações)" },
 ];
 
 export type Resource =
@@ -94,35 +96,35 @@ export const RESOURCE_LABELS: Record<Resource, { label: string; group: string }>
 type Grant = string;
 
 const M: Record<Resource, Record<AccessProfile, Grant>> = {
-  company_profile: { administrador: "ACRU:ALL", diretor: "R:ALL", gestor: "R:T", supervisor: "R:T", coordenador: "R:T", analista: "R:O", atendente: "R:O" },
-  brand: { administrador: "ACRUP:ALL", diretor: "RP:CT", gestor: "R:CT", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:ALL", atendente: "" },
-  teams: { administrador: "ACRUD:ALL", diretor: "R:ALL", gestor: "ACRU:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "R:T", atendente: "R:O" },
-  users: { administrador: "ACRUD:ALL", diretor: "R:ALL", gestor: "CRU:CT", supervisor: "RU:T", coordenador: "RU:T", analista: "R:O", atendente: "R:O" },
-  profiles: { administrador: "ACRUDP:CT", diretor: "R:ALL", gestor: "R:T", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:O", atendente: "" },
-  plan: { administrador: "AR:ALL", diretor: "R:ALL", gestor: "R:CT", supervisor: "R:CT", coordenador: "R:CT", analista: "R:CT", atendente: "" },
-  security: { administrador: "ACRUP:CT", diretor: "RP:CT", gestor: "R:CT", supervisor: "", coordenador: "", analista: "R:O", atendente: "R:O" },
-  privacy: { administrador: "ACRUP:CT", diretor: "RP:CT", gestor: "R:T", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:CT", atendente: "" },
-  audit: { administrador: "RE:CT", diretor: "RE:CT", gestor: "RE:CT", supervisor: "R:CT", coordenador: "R:CT", analista: "R:CT", atendente: "" },
-  contacts: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O" },
-  companies: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:O" },
-  deals: { administrador: "ACRUDE:ALL", diretor: "REP:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:CT" },
-  pipelines: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "R:ALL", atendente: "R:ALL" },
-  products: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "RU:T", coordenador: "RU:T", analista: "RU:T", atendente: "R:ALL" },
-  activities: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O" },
-  imports: { administrador: "ACRUE:CT", diretor: "RE:CT", gestor: "CRUE:CT", supervisor: "CRU:CT", coordenador: "CRU:CT", analista: "CRU:CT", atendente: "" },
-  exports: { administrador: "ACRE:CT", diretor: "REP:CT", gestor: "CRE:CT", supervisor: "E:CT", coordenador: "E:CT", analista: "E:CT", atendente: "" },
-  channels: { administrador: "ACRUDP:CT", diretor: "R:ALL", gestor: "ACRU:CT", supervisor: "RU:T", coordenador: "RU:T", analista: "R:T", atendente: "R:ALL" },
-  conversations: { administrador: "ACRUDE:ALL", diretor: "RE:CT", gestor: "ARUE:T", supervisor: "ARU:T", coordenador: "ARU:T", analista: "RU:T", atendente: "RU:T" },
-  tickets: { administrador: "ACRUDE:CT", diretor: "RE:CT", gestor: "ACRUE:T", supervisor: "ACRU:T", coordenador: "ACRU:T", analista: "CRU:T", atendente: "CRU:T" },
-  sla: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUDP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "R:T", atendente: "R:T" },
-  knowledge: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:T" },
-  flows: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:CT", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:ALL" },
-  agents: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:CT", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:ALL" },
-  automations: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:O" },
-  lead_intelligence: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "R:T", coordenador: "R:T", analista: "RU:T", atendente: "R:O" },
-  custom_fields: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "RU:T", atendente: "R:ALL" },
-  reports: { administrador: "ACRUE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRUE:T", coordenador: "CRUE:T", analista: "CRUE:T", atendente: "R:O" },
-  cms: { administrador: "ACRUDP:ALL", diretor: "RP:ALL", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:T" },
+  company_profile: { administrador: "ACRU:ALL", diretor: "R:ALL", gestor: "R:T", supervisor: "R:T", coordenador: "R:T", analista: "R:O", atendente: "R:O", visualizador: "R:ALL" },
+  brand: { administrador: "ACRUP:ALL", diretor: "RP:CT", gestor: "R:CT", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:ALL", atendente: "", visualizador: "" },
+  teams: { administrador: "ACRUD:ALL", diretor: "R:ALL", gestor: "ACRU:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "R:T", atendente: "R:O", visualizador: "R:ALL" },
+  users: { administrador: "ACRUD:ALL", diretor: "R:ALL", gestor: "CRU:CT", supervisor: "RU:T", coordenador: "RU:T", analista: "R:O", atendente: "R:O", visualizador: "" },
+  profiles: { administrador: "ACRUDP:CT", diretor: "R:ALL", gestor: "R:T", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:O", atendente: "", visualizador: "" },
+  plan: { administrador: "AR:ALL", diretor: "R:ALL", gestor: "R:CT", supervisor: "R:CT", coordenador: "R:CT", analista: "R:CT", atendente: "", visualizador: "" },
+  security: { administrador: "ACRUP:CT", diretor: "RP:CT", gestor: "R:CT", supervisor: "", coordenador: "", analista: "R:O", atendente: "R:O", visualizador: "" },
+  privacy: { administrador: "ACRUP:CT", diretor: "RP:CT", gestor: "R:T", supervisor: "R:ALL", coordenador: "R:ALL", analista: "R:CT", atendente: "", visualizador: "" },
+  audit: { administrador: "RE:CT", diretor: "RE:CT", gestor: "RE:CT", supervisor: "R:CT", coordenador: "R:CT", analista: "R:CT", atendente: "", visualizador: "" },
+  contacts: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O", visualizador: "R:ALL" },
+  companies: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:O", visualizador: "R:ALL" },
+  deals: { administrador: "ACRUDE:ALL", diretor: "REP:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "RU:CT", visualizador: "R:ALL" },
+  pipelines: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "R:ALL", atendente: "R:ALL", visualizador: "R:ALL" },
+  products: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "RU:T", coordenador: "RU:T", analista: "RU:T", atendente: "R:ALL", visualizador: "R:ALL" },
+  activities: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "CRU:O", visualizador: "R:ALL" },
+  imports: { administrador: "ACRUE:CT", diretor: "RE:CT", gestor: "CRUE:CT", supervisor: "CRU:CT", coordenador: "CRU:CT", analista: "CRU:CT", atendente: "", visualizador: "R:ALL" },
+  exports: { administrador: "ACRE:CT", diretor: "REP:CT", gestor: "CRE:CT", supervisor: "E:CT", coordenador: "E:CT", analista: "E:CT", atendente: "", visualizador: "" },
+  channels: { administrador: "ACRUDP:CT", diretor: "R:ALL", gestor: "ACRU:CT", supervisor: "RU:T", coordenador: "RU:T", analista: "R:T", atendente: "R:ALL", visualizador: "R:ALL" },
+  conversations: { administrador: "ACRUDE:ALL", diretor: "RE:CT", gestor: "ARUE:T", supervisor: "ARU:T", coordenador: "ARU:T", analista: "RU:T", atendente: "RU:T", visualizador: "R:ALL" },
+  tickets: { administrador: "ACRUDE:CT", diretor: "RE:CT", gestor: "ACRUE:T", supervisor: "ACRU:T", coordenador: "ACRU:T", analista: "CRU:T", atendente: "CRU:T", visualizador: "R:ALL" },
+  sla: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUDP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "R:T", atendente: "R:T", visualizador: "R:ALL" },
+  knowledge: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:T", visualizador: "R:ALL" },
+  flows: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:CT", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:ALL", visualizador: "R:ALL" },
+  agents: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:CT", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:ALL", visualizador: "R:ALL" },
+  automations: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:O", visualizador: "R:ALL" },
+  lead_intelligence: { administrador: "ACRUDP:CT", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "R:T", coordenador: "R:T", analista: "RU:T", atendente: "R:O", visualizador: "R:ALL" },
+  custom_fields: { administrador: "ACRUDP:ALL", diretor: "RP:CT", gestor: "ACRUP:T", supervisor: "RU:T", coordenador: "RU:T", analista: "RU:T", atendente: "R:ALL", visualizador: "R:ALL" },
+  reports: { administrador: "ACRUDE:ALL", diretor: "RE:ALL", gestor: "ACRUE:T", supervisor: "CRUE:T", coordenador: "CRUE:T", analista: "CRUE:T", atendente: "R:O", visualizador: "R:ALL" },
+  cms: { administrador: "ACRUDP:ALL", diretor: "RP:ALL", gestor: "ACRUP:T", supervisor: "CRU:T", coordenador: "CRU:T", analista: "CRU:T", atendente: "R:T", visualizador: "R:ALL" },
 };
 
 export const ALL_RESOURCES = Object.keys(M) as Resource[];

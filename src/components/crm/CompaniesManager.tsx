@@ -6,6 +6,7 @@ import { Plus, Pencil, Archive, Search, Building2, Download } from "lucide-react
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/page";
 import { archiveCompany, saveCompany, type CompanyInput } from "@/app/app/crm/actions";
+import { logExportAuditAction } from "@/app/app/company/audit-actions";
 import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
 import { formatOwnershipBadge, type DomainOwnershipOptions, type DomainVisibilityScope } from "@/lib/company/rules";
 import { fmtMoney } from "@/lib/crm/format";
@@ -49,12 +50,14 @@ export function CompaniesManager({
   canCreate,
   canEdit,
   canDelete,
+  canExport = false,
   ownershipOptions,
 }: {
   initial: CompanyRow[];
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  canExport?: boolean;
   ownershipOptions?: DomainOwnershipOptions;
 }) {
   const [items, setItems] = useState<CompanyRow[]>(initial);
@@ -177,6 +180,7 @@ export function CompaniesManager({
   }
 
   function exportCsv() {
+    if (!canExport) return;
     const csv = toCsv(
       ["Razão social", "Nome fantasia", "CNPJ", "Segmento", "Porte", "Site", "Telefone", "E-mail", "Contatos", "Pipeline aberto"],
       filtered.map((c) => [c.name, c.trade_name, c.cnpj, c.segment, c.size, c.website, c.phone, c.email, c.contacts_count, c.open_pipeline]),
@@ -186,6 +190,7 @@ export function CompaniesManager({
     a.href = URL.createObjectURL(blob);
     a.download = `clientes-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
+    void logExportAuditAction({ entity: "companies", count: filtered.length, format: "CSV" });
   }
 
   return (
@@ -201,9 +206,11 @@ export function CompaniesManager({
             <option key={s}>{s}</option>
           ))}
         </select>
-        <button type="button" onClick={exportCsv} className="btn-secondary">
-          <Download className="h-4 w-4" /> Exportar
-        </button>
+        {canExport && (
+          <button type="button" onClick={exportCsv} className="btn-secondary">
+            <Download className="h-4 w-4" /> Exportar
+          </button>
+        )}
         {canCreate && (
           <button type="button" onClick={openNew} className="btn-primary">
             <Plus className="h-4 w-4" /> Novo cliente

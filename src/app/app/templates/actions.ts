@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { getCrmContext } from "@/lib/crm/context";
 
 export interface MessageTemplateRow {
   id: string;
@@ -19,6 +20,8 @@ export async function listMessageTemplates(): Promise<{
   templates: MessageTemplateRow[];
   migrationPending: boolean;
 }> {
+  const ctx = await getCrmContext();
+  if (!ctx.can("conversations", "R")) return { templates: [], migrationPending: false };
   const { workspaceId } = await requireSession();
   const { data, error } = await admin()
     .from("message_templates")
@@ -39,6 +42,10 @@ export async function saveMessageTemplateAction(input: {
   channel: "all" | "whatsapp" | "instagram";
   content: string;
 }) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("conversations", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite editar templates." };
+  }
   const { workspaceId } = await requireSession();
   const name = input.name.trim();
   const content = input.content.trim();
@@ -85,6 +92,10 @@ export async function saveMessageTemplateAction(input: {
 }
 
 export async function deleteMessageTemplateAction(id: string) {
+  const ctx = await getCrmContext();
+  if (!ctx.can("conversations", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite excluir templates." };
+  }
   const { workspaceId } = await requireSession();
   const { error } = await admin()
     .from("message_templates")
@@ -100,6 +111,10 @@ export async function deleteMessageTemplateAction(id: string) {
 }
 
 export async function seedStarterTemplatesAction() {
+  const ctx = await getCrmContext();
+  if (!ctx.can("conversations", "U")) {
+    return { ok: false, error: "Seu perfil de acesso não permite criar templates iniciais." };
+  }
   const { workspaceId } = await requireSession();
   const starters = [
     {

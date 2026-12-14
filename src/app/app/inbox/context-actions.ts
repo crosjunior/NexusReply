@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
 import { assertAdminForDelete, assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { applyAreaTag, type ServiceArea } from "@/lib/crm/areas";
 import { saveDeal } from "@/app/app/deals/actions";
@@ -91,16 +92,22 @@ export async function quickDealFromInbox(input: {
   contactId: string;
   conversationId: string;
 }): Promise<ActionResult<{ id: string }>> {
-  const res = await saveDeal({
-    title: input.title,
-    value: input.value,
-    pipeline_id: input.pipelineId,
-    contact_id: input.contactId,
-    conversation_id: input.conversationId,
-    source: "inbox",
-  });
-  if (res.ok) revalidatePath("/app/inbox");
-  return res;
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "deals", "C");
+    const res = await saveDeal({
+      title: input.title,
+      value: input.value,
+      pipeline_id: input.pipelineId,
+      contact_id: input.contactId,
+      conversation_id: input.conversationId,
+      source: "inbox",
+    });
+    if (res.ok) revalidatePath("/app/inbox");
+    return res;
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 export async function quickTicketFromInbox(input: {
@@ -186,6 +193,16 @@ export async function updateConversationRouting(input: {
       });
     }
 
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "transfer",
+      entity: "conversation",
+      entityId: input.conversationId,
+      summary: `Conversa transferida para área "${input.area}"${input.queueId ? ` (fila ${input.queueId})` : ""}`,
+      after: { area: input.area, queueId: input.queueId ?? null, promoteToLead: !!input.promoteToLead },
+    });
+
     revalidatePath("/app/inbox");
     return { ok: true };
   } catch (err) {
@@ -221,6 +238,15 @@ export async function archiveConversationAction(conversationId: string, archived
       .eq("workspace_id", ctx.workspaceId);
 
     if (error) throw error;
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: archived ? "archive" : "restore",
+      entity: "conversation",
+      entityId: conversationId,
+      summary: archived ? "Conversa arquivada" : "Conversa restaurada",
+    });
+
     revalidatePath("/app/inbox");
     return { ok: true };
   } catch (err) {
@@ -242,6 +268,16 @@ export async function deleteConversationAction(conversationId: string): Promise<
       .eq("workspace_id", ctx.workspaceId);
 
     if (error) throw error;
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "delete",
+      entity: "conversation",
+      entityId: conversationId,
+      summary: "Conversa excluída",
+      severity: "warning",
+    });
+
     revalidatePath("/app/inbox");
     return { ok: true };
   } catch (err) {

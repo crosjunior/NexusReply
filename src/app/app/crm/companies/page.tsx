@@ -104,6 +104,7 @@ export default async function CompaniesPage() {
         canCreate={ctx.can("companies", "C")}
         canEdit={canEditActive}
         canDelete={canDeleteActive}
+        canExport={ctx.can("exports", "E")}
         ownershipOptions={ownershipOptions}
       />
     </div>

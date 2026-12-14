@@ -18,7 +18,12 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function CompanyAdminPage() {
+export default async function CompanyAdminPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ aba?: string; mfa_enroll?: string }>;
+}) {
+  const sp = (await searchParams) ?? {};
   const ctx = await getCrmContext();
   await ensureCrmDefaults(ctx.workspaceId);
   const db = admin();
@@ -88,6 +93,10 @@ export default async function CompanyAdminPage() {
         isCompanyAdmin={isCompanyAdmin}
         userProfile={userProfile}
         groupsData={groupsData}
+        initialTab={sp.aba}
+        autoHighlightMfa={sp.mfa_enroll === "1"}
+        currentUserId={ctx.userId}
+        canViewAudit={ctx.can("audit", "R")}
       />
     </div>
   );

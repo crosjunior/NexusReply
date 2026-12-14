@@ -7,6 +7,7 @@ import { Plus, Search, Table2, LayoutGrid, AlertTriangle, ShieldCheck, PauseCirc
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/page";
 import { createTicket } from "@/app/app/tickets/actions";
+import { logExportAuditAction } from "@/app/app/company/audit-actions";
 import {
   computePriority,
   evaluateSla,
@@ -90,6 +91,7 @@ export function TicketsManager({
   members,
   currentUserId,
   canCreate,
+  canExport = false,
   defaults,
 }: {
   initial: TicketRow[];
@@ -100,6 +102,7 @@ export function TicketsManager({
   members: Opt[];
   currentUserId: string;
   canCreate: boolean;
+  canExport?: boolean;
   defaults?: { contactId?: string; conversationId?: string; subject?: string };
 }) {
   const router = useRouter();
@@ -180,6 +183,7 @@ export function TicketsManager({
   }
 
   function exportCsv() {
+    if (!canExport) return;
     const csv = toCsv(
       ["Número", "Assunto", "Prioridade", "Status", "Categoria", "Solicitante", "Responsável", "Criado em", "Prazo resolução", "SLA violado"],
       filtered.map((t) => [t.number, t.subject, t.priority, STATUS_LABELS[t.status], t.category, t.contacts?.name, memberName.get(t.assignee_user_id ?? "") ?? "", t.created_at, t.resolution_due_at, t.sla_breached ? "sim" : "não"]),
@@ -189,6 +193,7 @@ export function TicketsManager({
     a.href = URL.createObjectURL(blob);
     a.download = `chamados-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
+    void logExportAuditAction({ entity: "tickets", count: filtered.length, format: "CSV" });
   }
 
   const counts = {
@@ -218,7 +223,9 @@ export function TicketsManager({
           <button type="button" title="Lista" onClick={() => setView("list")} className={`rounded-md px-2.5 py-1.5 ${view === "list" ? "bg-white shadow-xs" : "text-zinc-600"}`}><Table2 className="h-4 w-4" /></button>
           <button type="button" title="Quadro" onClick={() => setView("board")} className={`rounded-md px-2.5 py-1.5 ${view === "board" ? "bg-white shadow-xs" : "text-zinc-600"}`}><LayoutGrid className="h-4 w-4" /></button>
         </div>
-        <button type="button" className="btn-secondary" onClick={exportCsv}><Download className="h-4 w-4" /> Exportar</button>
+        {canExport && (
+          <button type="button" className="btn-secondary" onClick={exportCsv}><Download className="h-4 w-4" /> Exportar</button>
+        )}
         {canCreate && <button type="button" className="btn-primary" onClick={() => { setMsg(null); setOpen(true); }}><Plus className="h-4 w-4" /> Novo chamado</button>}
       </div>
 
