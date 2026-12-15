@@ -14,6 +14,7 @@ import {
   type QualificationCriterion,
 } from "./qualification";
 import { assignRoundRobin } from "./round-robin";
+import { refreshContactLeadScore } from "./lead-scoring-realtime";
 
 /** Carrega configuração de qualificação do workspace ou retorna defaults de exemplo. */
 export async function loadQualificationConfig(workspaceId: string): Promise<QualificationConfig> {
@@ -229,6 +230,12 @@ export async function processQualificationTurn(
           console.warn("[qualification] falha ao atualizar deals.qualification_score:", upDeal.error.message);
         }
       }
+
+      try {
+        await refreshContactLeadScore(input.workspaceId, input.contactId);
+      } catch {
+        // isolado
+      }
     }
 
     const isCritical = isCriticalHandoffMessage(input.userMessage);
@@ -360,6 +367,12 @@ export async function processQualificationTurn(
           critical: criticalRouted,
         },
       });
+    }
+
+    try {
+      await refreshContactLeadScore(input.workspaceId, input.contactId);
+    } catch {
+      // isolado
     }
 
     return {

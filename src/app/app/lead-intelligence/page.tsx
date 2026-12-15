@@ -16,7 +16,7 @@ export default async function LeadIntelligencePage() {
   await ensureLeadScoringModel(ctx.workspaceId);
   const db = admin();
 
-  const [modelsRes, contactsRes, latestScoresRes] = await Promise.all([
+  const [modelsRes, contactsRes, latestScoresRes, qualRes] = await Promise.all([
     db
       .from("lead_scoring_models")
       .select("id, name, version, status, weights, rules, top_bucket_percent, conversion_definition, prohibited_fields, notes, published_at, created_at")
@@ -24,10 +24,11 @@ export default async function LeadIntelligencePage() {
       .order("version", { ascending: false }),
     db
       .from("contacts")
-      .select("id, name, username, phone_number, email, channel, score, score_details")
+      .select("id, name, username, phone_number, email, channel, score, score_details, last_interaction_at")
       .eq("workspace_id", ctx.workspaceId)
       .is("deleted_at", null)
       .order("score", { ascending: false, nullsFirst: false })
+      .order("last_interaction_at", { ascending: false, nullsFirst: false })
       .limit(200),
     db
       .from("lead_scores")
@@ -35,6 +36,16 @@ export default async function LeadIntelligencePage() {
       .eq("workspace_id", ctx.workspaceId)
       .order("scored_at", { ascending: false })
       .limit(400),
+    db
+      .from("qualification_responses")
+      .select("contact_id, score, summary")
+      .eq("workspace_id", ctx.workspaceId)
+      .order("updated_at", { ascending: false })
+      .limit(400)
+      .then(
+        (res) => (res.error ? { data: [] as { contact_id: string; score: number | null; summary: string | null }[] } : res),
+        () => ({ data: [] as { contact_id: string; score: number | null; summary: string | null }[] }),
+      ),
   ]);
 
   const reasonByContact = new Map<string, { reasons: RankedContactRow["reasons"]; recommended_action: string | null }>();
@@ -48,8 +59,20 @@ export default async function LeadIntelligencePage() {
     }
   }
 
+  const qualByContact = new Map<string, { score: number | null; summary: string | null }>();
+  for (const q of qualRes.data ?? []) {
+    const cid = q.contact_id as string;
+    if (cid && !qualByContact.has(cid)) {
+      qualByContact.set(cid, {
+        score: typeof q.score === "number" ? q.score : null,
+        summary: (q.summary as string | null) ?? null,
+      });
+    }
+  }
+
   const leads: RankedContactRow[] = (contactsRes.data ?? []).map((c) => {
     const extra = reasonByContact.get(c.id as string);
+    const qual = qualByContact.get(c.id as string);
     return {
       id: c.id as string,
       name: (c.name as string) ?? null,
@@ -59,6 +82,9 @@ export default async function LeadIntelligencePage() {
       channel: (c.channel as string) ?? "manual",
       score: (c.score as number) ?? null,
       score_details: (c.score_details as RankedContactRow["score_details"]) ?? null,
+      last_interaction_at: (c.last_interaction_at as string | null) ?? null,
+      qualification_score: qual?.score ?? null,
+      qualification_summary: qual?.summary ?? null,
       reasons: extra?.reasons ?? [],
       recommended_action: extra?.recommended_action ?? null,
     };

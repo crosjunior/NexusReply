@@ -7,6 +7,7 @@ import { logAudit, notify } from "@/lib/crm/audit";
 import { buildLeadFeatures } from "@/lib/crm/lead-features";
 import { findProhibitedRules, rankLeads, scoreLead, validateWeights, type ScoringRule, type ScoringWeights } from "@/lib/crm/lead-scoring";
 import { ensureLeadScoringModel } from "@/lib/crm/defaults";
+import { clearActiveScoringModelCache } from "@/lib/crm/lead-scoring-realtime";
 
 export interface ModelInput {
   name: string;
@@ -115,6 +116,7 @@ export async function publishModel(modelId: string): Promise<ActionResult> {
     if (wErr) return { ok: false, error: wErr };
     await db.from("lead_scoring_models").update({ status: "archived" }).eq("workspace_id", ctx.workspaceId).eq("status", "active");
     await db.from("lead_scoring_models").update({ status: "active", published_at: new Date().toISOString() }).eq("id", modelId);
+    clearActiveScoringModelCache(ctx.workspaceId);
     await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "publish", entity: "lead_scoring_model", entityId: modelId, summary: `Modelo v${m.version} promovido para produção`, severity: "warning" });
     revalidatePath("/app/lead-intelligence");
     return { ok: true };

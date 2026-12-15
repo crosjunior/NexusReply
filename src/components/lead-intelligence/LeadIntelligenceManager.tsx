@@ -71,9 +71,29 @@ export interface RankedContactRow {
     model_version?: number;
     scored_at?: string;
   } | null;
+  last_interaction_at?: string | null;
+  qualification_score?: number | null;
+  qualification_summary?: string | null;
   reasons: { label: string; points: number; dimension: Dimension }[];
   recommended_action: string | null;
 }
+
+type ChannelFilter = "all" | "whatsapp" | "instagram" | "site" | "manual";
+
+const CHANNEL_META: Record<Exclude<ChannelFilter, "all">, { label: string; cls: string }> = {
+  whatsapp: { label: "WhatsApp", cls: "bg-emerald-50 text-emerald-700" },
+  instagram: { label: "Instagram", cls: "bg-pink-50 text-pink-700" },
+  site: { label: "Site", cls: "bg-sky-50 text-sky-700" },
+  manual: { label: "Manual", cls: "bg-zinc-100 text-zinc-600" },
+};
+
+const CHANNEL_FILTERS: { id: ChannelFilter; label: string }[] = [
+  { id: "all", label: "Todos" },
+  { id: "whatsapp", label: "WhatsApp" },
+  { id: "instagram", label: "Instagram" },
+  { id: "site", label: "Site" },
+  { id: "manual", label: "Manual" },
+];
 
 interface EvalComparison {
   candidate: {
@@ -143,6 +163,7 @@ export function LeadIntelligenceManager({
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [search, setSearch] = useState("");
   const [onlyTop, setOnlyTop] = useState(false);
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>("all");
 
   const activeModel = models.find((m) => m.status === "active") ?? models[0];
   const draftModel = models.find((m) => m.status === "draft") ?? null;
@@ -160,14 +181,29 @@ export function LeadIntelligenceManager({
   const weightErr = validateWeights(weights);
   const weightSum = (weights.propensity || 0) + (weights.value || 0) + (weights.urgency || 0) + (weights.fit || 0);
 
+  const channelCounts = CHANNEL_FILTERS.reduce(
+    (acc, opt) => {
+      acc[opt.id] =
+        opt.id === "all"
+          ? leads.length
+          : leads.filter((l) => (l.channel || "manual").toLowerCase() === opt.id).length;
+      return acc;
+    },
+    {} as Record<ChannelFilter, number>,
+  );
+
   const filteredLeads = leads.filter((l) => {
+    const ch = (l.channel || "manual").toLowerCase();
+    if (channelFilter !== "all" && ch !== channelFilter) return false;
     if (onlyTop && !l.score_details?.top) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
-    return [l.name, l.username, l.phone_number, l.email, l.recommended_action].some((v) =>
+    return [l.name, l.username, l.phone_number, l.email, l.channel, l.recommended_action].some((v) =>
       (v ?? "").toLowerCase().includes(q),
     );
   });
+
+  const hasUnscoredLeads = leads.some((l) => l.score === null);
 
   const topCount = leads.filter((l) => l.score_details?.top).length;
   const avgScore = leads.length ? Math.round(leads.reduce((s, l) => s + (l.score ?? 0), 0) / leads.length) : 0;
@@ -334,6 +370,41 @@ export function LeadIntelligenceManager({
 
       {tab === "ranking" && (
         <div className="space-y-4">
+          {hasUnscoredLeads && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+              <span>
+                Novas conversas passam a ser pontuadas automaticamente. Existem contatos históricos ainda pendentes de avaliação inicial.
+              </span>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleRecalculate}
+                  disabled={pending}
+                  className="font-semibold text-amber-950 underline hover:no-underline"
+                >
+                  Recalcular scores agora
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CHANNEL_FILTERS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setChannelFilter(opt.id)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  channelFilter === opt.id
+                    ? "bg-brand-600 text-white"
+                    : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                }`}
+              >
+                {opt.label} ({channelCounts[opt.id] ?? 0})
+              </button>
+            ))}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <input
               className="input max-w-sm text-sm"
@@ -363,9 +434,17 @@ export function LeadIntelligenceManager({
             <div className="space-y-2.5">
               {filteredLeads.map((l, idx) => {
                 const displayName = l.name || (l.username ? `@${l.username}` : l.phone_number) || "Contato";
-                const rank = l.score_details?.rank ?? idx + 1;
+                const rank = idx + 1;
                 const prop = Math.round((l.score_details?.propensity ?? 0) * 100);
                 const conf = l.score_details?.confidence ?? "baixa";
+                const chKey = (l.channel || "manual").toLowerCase() as Exclude<ChannelFilter, "all">;
+                const chMeta = CHANNEL_META[chKey] ?? { label: l.channel || "Manual", cls: "bg-zinc-100 text-zinc-600" };
+                const contactDetails = [
+                  [l.phone_number, l.email].filter(Boolean).join(" · ") || "Sem telefone/e-mail cadastrado",
+                  l.last_interaction_at ? `Última interação: ${fmtDateTime(l.last_interaction_at)}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
                 return (
                   <div key={l.id} className="card p-4 transition hover:border-zinc-300">
                     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -383,12 +462,15 @@ export function LeadIntelligenceManager({
                             </Badge>
                           )}
                           <Badge className={CONFIDENCE_CLS[conf] ?? "bg-zinc-100 text-zinc-600"}>Confiança {conf}</Badge>
-                          <Badge className="bg-zinc-100 text-zinc-600">{l.channel}</Badge>
+                          <Badge className={chMeta.cls}>{chMeta.label}</Badge>
+                          {l.qualification_score != null && (
+                            <Badge className="bg-indigo-50 text-indigo-700">
+                              Qualificação IA: {l.qualification_score}/100
+                            </Badge>
+                          )}
                         </div>
 
-                        <p className="text-xs text-zinc-500">
-                          {[l.phone_number, l.email].filter(Boolean).join(" · ") || "Sem telefone/e-mail cadastrado"}
-                        </p>
+                        <p className="text-xs text-zinc-500">{contactDetails}</p>
 
                         {l.reasons.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 pt-1">

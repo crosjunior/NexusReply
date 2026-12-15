@@ -6,6 +6,7 @@ const mockFrom = vi.fn();
 const mockRpc = vi.fn();
 const mockRunAutomations = vi.fn();
 const mockEnsureAutoDeal = vi.fn();
+const mockRefreshLeadScore = vi.fn().mockResolvedValue({ scored: true, priority: 50 });
 const mockAfter = vi.fn();
 const mockEnqueue = vi.fn();
 const mockIgSendMessage = vi.fn();
@@ -108,6 +109,10 @@ vi.mock("@/lib/crm/automation-runner", () => ({
 
 vi.mock("@/lib/crm/auto-deal", () => ({
   ensureAutoDealForContact: (...args: unknown[]) => mockEnsureAutoDeal(...args),
+}));
+
+vi.mock("@/lib/crm/lead-scoring-realtime", () => ({
+  refreshContactLeadScore: (...args: unknown[]) => mockRefreshLeadScore(...args),
 }));
 
 vi.mock("@/lib/crm/customer-identity", () => ({
@@ -1258,9 +1263,10 @@ describe("process-event com auto_deal_from_conversation LIGADA (P2)", () => {
         contactName: "Carlos Lead",
       }),
     );
+    expect(mockRefreshLeadScore).toHaveBeenCalledWith("ws-p2-wa-on", "contact-new-1");
   });
 
-  it("WhatsApp contato já existente: NÃO dispara contact_created nem ensureAutoDealForContact", async () => {
+  it("WhatsApp contato já existente: NÃO dispara contact_created, mas chama ensureAutoDealForContact e refreshContactLeadScore", async () => {
     createSupabaseMock({
       wsId: "ws-p2-wa-existing",
       settings: { features: { auto_deal_from_conversation: true } },
@@ -1294,7 +1300,16 @@ describe("process-event com auto_deal_from_conversation LIGADA (P2)", () => {
 
     expect(status).toBe("done");
     expect(mockRunAutomations).not.toHaveBeenCalled();
-    expect(mockEnsureAutoDeal).not.toHaveBeenCalled();
+    expect(mockEnsureAutoDeal).toHaveBeenCalledTimes(1);
+    expect(mockEnsureAutoDeal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "ws-p2-wa-existing",
+        contactId: "contact-old-1",
+        conversationId: "conv-old-1",
+        channel: "whatsapp",
+      }),
+    );
+    expect(mockRefreshLeadScore).toHaveBeenCalledWith("ws-p2-wa-existing", "contact-old-1");
   });
 
   it("Instagram contato novo (DM): grava origin='instagram' e dispara contact_created + ensureAutoDealForContact", async () => {
@@ -1324,6 +1339,7 @@ describe("process-event com auto_deal_from_conversation LIGADA (P2)", () => {
         channel: "instagram",
       }),
     );
+    expect(mockRefreshLeadScore).toHaveBeenCalledWith("ws-p2-ig-on", "contact-ig-1");
   });
 
   it("falha em ensureAutoDealForContact é isolada e não derruba processWaEvent", async () => {

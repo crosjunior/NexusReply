@@ -128,6 +128,7 @@ export async function runWaAiAttendanceReply(opts: {
   if (routeMatch) {
     const targetArea = routeMatch[1].toLowerCase() as "commercial" | "relationship" | "public";
     reply = reply.replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "");
+    (conversation as { area?: string | null }).area = targetArea;
     await db
       .from("conversations")
       .update({ area: targetArea, conv_tags: applyAreaTag([], targetArea) })

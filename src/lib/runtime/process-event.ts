@@ -18,6 +18,7 @@ import { enqueue } from "./jobs";
 import { isEvolutionAccount, waSendText } from "./wa-send";
 import { runAutomations } from "../crm/automation-runner";
 import { ensureAutoDealForContact } from "../crm/auto-deal";
+import { refreshContactLeadScore } from "../crm/lead-scoring-realtime";
 import { getFeatureConfig, isFeatureEnabled } from "../workspace/feature-keys";
 import {
   classifyOutgoingEcho,
@@ -562,29 +563,36 @@ export async function processEvent(ev: NormalizedEvent): Promise<"done" | "ignor
 
     if (
       outcome === "done" &&
-      isNewContact &&
       ev.kind !== "comment" &&
-      !(ev.kind === "message" && ev.isEcho) &&
-      isFeatureEnabled(wsSettings, "auto_deal_from_conversation")
+      !(ev.kind === "message" && ev.isEcho)
     ) {
+      if (isFeatureEnabled(wsSettings, "auto_deal_from_conversation")) {
+        try {
+          if (isNewContact) {
+            await runAutomations(
+              account.workspace_id,
+              "contact_created",
+              contact as unknown as Record<string, unknown>,
+              { entityType: "contact", entityId: contact.id },
+            );
+          }
+          await ensureAutoDealForContact({
+            workspaceId: account.workspace_id,
+            contactId: contact.id,
+            conversationId: conversation.id,
+            channel: "instagram",
+            area: (conversation as { area?: string | null }).area ?? igRouting.area,
+            contactName: contact.name || contact.username,
+            settings: wsSettings,
+          });
+        } catch (err) {
+          console.error("[processEvent] Falha isolada em auto-deal/contact_created:", err);
+        }
+      }
       try {
-        await runAutomations(
-          account.workspace_id,
-          "contact_created",
-          contact as unknown as Record<string, unknown>,
-          { entityType: "contact", entityId: contact.id },
-        );
-        await ensureAutoDealForContact({
-          workspaceId: account.workspace_id,
-          contactId: contact.id,
-          conversationId: conversation.id,
-          channel: "instagram",
-          area: (conversation as { area?: string | null }).area ?? igRouting.area,
-          contactName: contact.name || contact.username,
-          settings: wsSettings,
-        });
+        await refreshContactLeadScore(account.workspace_id, contact.id);
       } catch (err) {
-        console.error("[processEvent] Falha isolada em auto-deal/contact_created:", err);
+        console.warn("[processEvent] Falha isolada em refreshContactLeadScore:", err);
       }
     }
 
@@ -1228,30 +1236,34 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     return "done";
     })();
 
-    if (
-      outcome === "done" &&
-      isNewContact &&
-      !ev.fromMe &&
-      isFeatureEnabled(wsSettings, "auto_deal_from_conversation")
-    ) {
+    if (outcome === "done" && !ev.fromMe) {
+      if (isFeatureEnabled(wsSettings, "auto_deal_from_conversation")) {
+        try {
+          if (isNewContact) {
+            await runAutomations(
+              account.workspace_id,
+              "contact_created",
+              contact as unknown as Record<string, unknown>,
+              { entityType: "contact", entityId: contact.id },
+            );
+          }
+          await ensureAutoDealForContact({
+            workspaceId: account.workspace_id,
+            contactId: contact.id,
+            conversationId: conversation.id,
+            channel: "whatsapp",
+            area: (conversation as { area?: string | null }).area ?? waRouting.area,
+            contactName: contact.name || contact.phone_number,
+            settings: wsSettings,
+          });
+        } catch (err) {
+          console.error("[processWaEvent] Falha isolada em auto-deal/contact_created:", err);
+        }
+      }
       try {
-        await runAutomations(
-          account.workspace_id,
-          "contact_created",
-          contact as unknown as Record<string, unknown>,
-          { entityType: "contact", entityId: contact.id },
-        );
-        await ensureAutoDealForContact({
-          workspaceId: account.workspace_id,
-          contactId: contact.id,
-          conversationId: conversation.id,
-          channel: "whatsapp",
-          area: (conversation as { area?: string | null }).area ?? waRouting.area,
-          contactName: contact.name || contact.phone_number,
-          settings: wsSettings,
-        });
+        await refreshContactLeadScore(account.workspace_id, contact.id);
       } catch (err) {
-        console.error("[processWaEvent] Falha isolada em auto-deal/contact_created:", err);
+        console.warn("[processWaEvent] Falha isolada em refreshContactLeadScore:", err);
       }
     }
 

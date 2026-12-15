@@ -4,6 +4,7 @@ import { z } from "zod";
 import { admin } from "@/lib/supabase/admin";
 import { applyAreaTag } from "@/lib/crm/areas";
 import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
+import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
 import { handleSiteAgentReply } from "@/lib/runtime/site-agent-reply";
 
@@ -204,6 +205,12 @@ export async function POST(req: NextRequest) {
     } catch {
       // isolado
     }
+  }
+
+  try {
+    await refreshContactLeadScore(wsId, contact.id);
+  } catch {
+    // isolado
   }
 
   const aiRes = await handleSiteAgentReply({

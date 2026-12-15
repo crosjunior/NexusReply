@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
+import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
 import { runAutomations } from "@/lib/crm/automation-runner";
 import { applyAreaTag } from "@/lib/crm/areas";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
@@ -251,6 +252,12 @@ export async function POST(req: NextRequest) {
     }
   } catch (err) {
     console.warn("[api/public/leads] erro isolado em ensureAutoDealForContact:", err);
+  }
+
+  try {
+    await refreshContactLeadScore(wsId, contactId);
+  } catch (err) {
+    console.warn("[api/public/leads] erro isolado em refreshContactLeadScore:", err);
   }
 
   if (isNewContact) {
