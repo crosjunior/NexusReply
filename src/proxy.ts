@@ -25,6 +25,27 @@ function isBypassedPrefix(path: string): boolean {
   );
 }
 
+/** Decodifica o claim `aal` do JWT localmente (<0.1ms) sem round-trip ao Supabase Auth. */
+function resolveLocalAal(
+  accessToken: string | undefined,
+  factors: Array<{ status?: string | null }> | undefined,
+): { currentLevel: string | null; nextLevel: string | null } | null {
+  if (!accessToken) return null;
+  try {
+    const parts = accessToken.split(".");
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const json = JSON.parse(atob(padded)) as { aal?: string | null };
+    const currentLevel = typeof json.aal === "string" ? json.aal : null;
+    const hasVerified = Array.isArray(factors) && factors.some((f) => f.status === "verified");
+    const nextLevel = hasVerified ? "aal2" : currentLevel;
+    return { currentLevel, nextLevel };
+  } catch {
+    return null;
+  }
+}
+
 /** Renova a sessão do Supabase, protege /app e rotas /<slug>, e direciona / para login ou app. */
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -54,6 +75,7 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getSession();
 
   let hasUser = !!session?.user;
+  let activeFactors = session?.user?.factors as Array<{ status?: string | null }> | undefined;
   if (session) {
     const expiresAtMs = (session.expires_at ?? 0) * 1000;
     if (expiresAtMs - Date.now() < 60_000) {
@@ -61,16 +83,22 @@ export async function proxy(request: NextRequest) {
         data: { user },
       } = await supabase.auth.getUser();
       hasUser = !!user;
+      activeFactors = user?.factors as Array<{ status?: string | null }> | undefined;
     }
   }
 
   let needsMfaChallenge = false;
   if (hasUser) {
-    try {
-      const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      needsMfaChallenge = shouldChallengeMfa(aal);
-    } catch {
-      needsMfaChallenge = false;
+    const localAal = resolveLocalAal(session?.access_token, activeFactors);
+    if (localAal) {
+      needsMfaChallenge = shouldChallengeMfa(localAal);
+    } else {
+      try {
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        needsMfaChallenge = shouldChallengeMfa(aal);
+      } catch {
+        needsMfaChallenge = false;
+      }
     }
   }
 

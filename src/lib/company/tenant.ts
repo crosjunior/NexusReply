@@ -27,7 +27,7 @@ export interface ResolvedTenantBrand {
   loginDescription?: string | null;
 }
 
-const TENANT_CACHE_TTL_MS = 60_000;
+const TENANT_CACHE_TTL_MS = 300_000;
 const tenantSlugCache = new TtlCache<ResolvedTenantBrand | null>(500);
 
 export function invalidateTenantSlugCache(slug?: string | null) {
@@ -66,7 +66,7 @@ async function findWorkspaceBySlug(cleanSlug: string): Promise<WsBrandRow | null
   const res = await db
     .from("workspaces")
     .select("id, name, trade_name, slug, is_active, brand")
-    .ilike("slug", cleanSlug)
+    .eq("slug", cleanSlug)
     .limit(1)
     .maybeSingle();
 
@@ -112,7 +112,7 @@ async function findGroupBySlug(cleanSlug: string): Promise<{
   const res = await db
     .from("workspace_groups")
     .select("id, name, logo_url, slug")
-    .ilike("slug", cleanSlug)
+    .eq("slug", cleanSlug)
     .limit(1)
     .maybeSingle();
 

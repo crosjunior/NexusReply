@@ -33,152 +33,230 @@ export default async function ReportsPage({
   const db = admin();
   const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
 
-  const [
-    dealsRes,
-    stagesRes,
-    ticketsRes,
-    convsRes,
-    aiUsageRes,
-    queuesRes,
-    kbDocsRes,
-    automationsRes,
-    auditRes,
-    privacyRes,
-  ] = await Promise.all([
-    db
-      .from("deals")
-      .select("id, value, status, stage_id, expected_close_date")
-      .in("workspace_id", scopeIds)
-      .is("deleted_at", null)
-      .limit(2000),
-    db
-      .from("pipeline_stages")
-      .select("id, name, probability, color")
-      .in("workspace_id", scopeIds)
-      .limit(300),
-    db
-      .from("tickets")
-      .select("id, status, priority, channel, sla_breached, csat, queue_id")
-      .in("workspace_id", scopeIds)
-      .is("deleted_at", null)
-      .limit(2000),
+  type RpcReportSummary = {
+    deals?: {
+      open_count?: number;
+      won_count?: number;
+      lost_count?: number;
+      open_value?: number;
+      weighted_value?: number;
+      won_value?: number;
+      by_stage?: Array<{ stage_id: string; name: string; color: string; count: number; value: number }>;
+      open_forecast_rows?: Array<{
+        value: number;
+        expected_close_date: string | null;
+        status: string;
+        probability: number;
+      }>;
+    };
+    tickets?: {
+      total?: number;
+      breached?: number;
+      csat_avg?: number | null;
+      csat_count?: number;
+      p1?: number;
+      p2?: number;
+      p3?: number;
+      p4?: number;
+    };
+    ai_costs?: Array<{ channel?: string | null; total_usd?: number | null }>;
+    kb?: { total?: number; ready?: number; expired?: number };
+    automations?: { active_count?: number; total_runs?: number };
+    privacy?: { open_count?: number };
+    audit?: Array<{ id: string; action: string; entity: string; summary: string | null; created_at: string; severity: string | null }>;
+    queues?: Array<{ id: string; name: string }>;
+  };
+
+  // Onda única: 1 RPC agregada server-side + 1 query de conversas do período (antes eram 10 queries paralelas)
+  const [rpcRes, convsRes] = await Promise.all([
+    db.rpc("get_reports_summary", { p_workspace_ids: scopeIds, p_since: sinceIso }),
     db
       .from("conversations")
       .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at, topic, first_inbound_at, first_response_at, resolved_at, human_handoff, reopen_count")
       .in("workspace_id", scopeIds)
       .gte("last_message_at", sinceIso)
       .limit(1000),
-    db
-      .from("ai_token_usage")
-      .select("estimated_usd, channel")
-      .in("workspace_id", scopeIds)
-      .gte("created_at", sinceIso)
-      .limit(2000),
-    db.from("queues").select("id, name").in("workspace_id", scopeIds).limit(200),
-    db
-      .from("knowledge_documents")
-      .select("id, status, valid_until")
-      .in("workspace_id", scopeIds)
-      .limit(500),
-    db
-      .from("automations")
-      .select("id, status, run_count")
-      .in("workspace_id", scopeIds)
-      .limit(200),
-    db
-      .from("audit_logs")
-      .select("id, action, entity, summary, created_at, severity")
-      .in("workspace_id", scopeIds)
-      .order("created_at", { ascending: false })
-      .limit(8),
-    db
-      .from("privacy_requests")
-      .select("id, status")
-      .in("workspace_id", scopeIds)
-      .limit(500),
   ]);
 
-  const deals = dealsRes.data ?? [];
-  const stages = stagesRes.data ?? [];
-  const stageMap = new Map(stages.map((s) => [s.id as string, { name: s.name as string, probability: Number(s.probability) || 0, color: s.color as string }]));
+  let openDealsCount = 0;
+  let wonDealsCount = 0;
+  let closedDealsCount = 0;
+  let totalOpenValue = 0;
+  let totalWeightedValue = 0;
+  let totalWonValue = 0;
+  let stageBreakdown: Array<{ label: string; value: number; color: string }> = [];
+  let forecast: ReturnType<typeof forecastByMonth> = [];
 
-  const openDeals = deals.filter((d) => d.status === "open");
-  const wonDeals = deals.filter((d) => d.status === "won");
-  const lostDeals = deals.filter((d) => d.status === "lost");
-  const closedDealsCount = wonDeals.length + lostDeals.length;
+  let ticketsTotal = 0;
+  let breached = 0;
+  let slaCompliance = 100;
+  let avgCsat = "—";
+  let ticketByPriority: Array<{ label: string; value: number; color: string }> = [];
 
-  const totalOpenValue = openDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
-  const totalWeightedValue = openDeals.reduce((s, d) => {
-    const prob = stageMap.get(d.stage_id as string)?.probability ?? 0;
-    return s + weightedValue(Number(d.value) || 0, prob);
-  }, 0);
-  const totalWonValue = wonDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
+  let queues: Array<{ id: string; name: string }> = [];
+  let totalAiCostUsd = 0;
+  let kbTotal = 0;
+  let kbReady = 0;
+  let expiredDocs = 0;
+  let activeAutosCount = 0;
+  let totalAutoRuns = 0;
+  let openPrivacy = 0;
+  let auditRows: Array<{ id: string; action: string; entity: string; summary: string | null; created_at: string; severity?: string | null }> = [];
 
-  const openDealsByStage = new Map<string, { count: number; value: number }>();
-  for (const d of openDeals) {
-    const sid = d.stage_id as string;
-    const prev = openDealsByStage.get(sid) ?? { count: 0, value: 0 };
-    prev.count += 1;
-    prev.value += Number(d.value) || 0;
-    openDealsByStage.set(sid, prev);
-  }
+  if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+    const s = rpcRes.data as RpcReportSummary;
+    const d = s.deals ?? {};
+    openDealsCount = Number(d.open_count ?? 0);
+    wonDealsCount = Number(d.won_count ?? 0);
+    closedDealsCount = wonDealsCount + Number(d.lost_count ?? 0);
+    totalOpenValue = Number(d.open_value ?? 0);
+    totalWeightedValue = Number(d.weighted_value ?? 0);
+    totalWonValue = Number(d.won_value ?? 0);
 
-  const stageBreakdown = (() => {
+    const byStage = d.by_stage ?? [];
     if (scopeIds.length <= 1) {
-      return stages
-        .map((s) => {
-          const agg = openDealsByStage.get(s.id as string);
-          return {
-            label: `${s.name} (${agg?.count ?? 0})`,
-            value: agg?.value ?? 0,
-            color: (s.color as string) || "#3B82F6",
-          };
-        })
-        .filter((i) => i.value > 0);
+      stageBreakdown = byStage
+        .filter((st) => Number(st.value) > 0)
+        .map((st) => ({
+          label: `${st.name} (${Number(st.count) || 0})`,
+          value: Number(st.value) || 0,
+          color: st.color || "#3B82F6",
+        }));
+    } else {
+      const grouped = new Map<string, { name: string; count: number; value: number; color: string }>();
+      for (const st of byStage) {
+        const val = Number(st.value) || 0;
+        if (val <= 0) continue;
+        const key = String(st.name || "").trim().toLowerCase();
+        const prev = grouped.get(key) ?? {
+          name: String(st.name || ""),
+          count: 0,
+          value: 0,
+          color: st.color || "#3B82F6",
+        };
+        prev.count += Number(st.count) || 0;
+        prev.value += val;
+        grouped.set(key, prev);
+      }
+      stageBreakdown = Array.from(grouped.values()).map((g) => ({
+        label: `${g.name} (${g.count})`,
+        value: g.value,
+        color: g.color,
+      }));
     }
-    const grouped = new Map<string, { name: string; count: number; value: number; color: string }>();
-    for (const s of stages) {
-      const agg = openDealsByStage.get(s.id as string);
-      if (!agg || agg.value <= 0) continue;
-      const key = String(s.name || "").trim().toLowerCase();
-      const prev = grouped.get(key) ?? {
-        name: String(s.name),
-        count: 0,
-        value: 0,
-        color: (s.color as string) || "#3B82F6",
-      };
-      prev.count += agg.count;
-      prev.value += agg.value;
-      grouped.set(key, prev);
+
+    forecast = forecastByMonth(
+      (d.open_forecast_rows ?? []).map((row) => ({
+        value: Number(row.value) || 0,
+        expected_close_date: row.expected_close_date ?? null,
+        status: row.status || "open",
+        probability: Number(row.probability) || 0,
+      })),
+    );
+
+    const t = s.tickets ?? {};
+    ticketsTotal = Number(t.total ?? 0);
+    breached = Number(t.breached ?? 0);
+    slaCompliance = ticketsTotal ? Math.round(((ticketsTotal - breached) / ticketsTotal) * 100) : 100;
+    avgCsat = t.csat_avg !== null && t.csat_avg !== undefined && Number(t.csat_count ?? 0) > 0 ? Number(t.csat_avg).toFixed(1) : "—";
+    ticketByPriority = [
+      { label: "P1", value: Number(t.p1 ?? 0), color: "#dc2626" },
+      { label: "P2", value: Number(t.p2 ?? 0), color: "#d97706" },
+      { label: "P3", value: Number(t.p3 ?? 0), color: "#2563eb" },
+      { label: "P4", value: Number(t.p4 ?? 0), color: "#71717a" },
+    ];
+
+    totalAiCostUsd = (s.ai_costs ?? [])
+      .filter((u) => channelFilter === "all" || !u.channel || u.channel === channelFilter)
+      .reduce((acc, u) => acc + (Number(u.total_usd) || 0), 0);
+
+    queues = s.queues ?? [];
+    kbTotal = Number(s.kb?.total ?? 0);
+    kbReady = Number(s.kb?.ready ?? 0);
+    expiredDocs = Number(s.kb?.expired ?? 0);
+    activeAutosCount = Number(s.automations?.active_count ?? 0);
+    totalAutoRuns = Number(s.automations?.total_runs ?? 0);
+    openPrivacy = Number(s.privacy?.open_count ?? 0);
+    auditRows = s.audit ?? [];
+  } else {
+    // Fallback defensivo caso a RPC ainda não exista no banco
+    const [dealsRes, stagesRes, ticketsRes, aiUsageRes, queuesRes, kbDocsRes, automationsRes, auditRes, privacyRes] =
+      await Promise.all([
+        db.from("deals").select("id, value, status, stage_id, expected_close_date").in("workspace_id", scopeIds).is("deleted_at", null).limit(2000),
+        db.from("pipeline_stages").select("id, name, probability, color").in("workspace_id", scopeIds).limit(300),
+        db.from("tickets").select("id, status, priority, channel, sla_breached, csat, queue_id").in("workspace_id", scopeIds).is("deleted_at", null).limit(2000),
+        db.from("ai_token_usage").select("estimated_usd, channel").in("workspace_id", scopeIds).gte("created_at", sinceIso).limit(2000),
+        db.from("queues").select("id, name").in("workspace_id", scopeIds).limit(200),
+        db.from("knowledge_documents").select("id, status, valid_until").in("workspace_id", scopeIds).limit(500),
+        db.from("automations").select("id, status, run_count").in("workspace_id", scopeIds).limit(200),
+        db.from("audit_logs").select("id, action, entity, summary, created_at, severity").in("workspace_id", scopeIds).order("created_at", { ascending: false }).limit(8),
+        db.from("privacy_requests").select("id, status").in("workspace_id", scopeIds).limit(500),
+      ]);
+
+    const deals = dealsRes.data ?? [];
+    const stages = stagesRes.data ?? [];
+    const stageMap = new Map(stages.map((st) => [st.id as string, { name: st.name as string, probability: Number(st.probability) || 0, color: st.color as string }]));
+    const openDeals = deals.filter((d) => d.status === "open");
+    const wonDeals = deals.filter((d) => d.status === "won");
+    const lostDeals = deals.filter((d) => d.status === "lost");
+    openDealsCount = openDeals.length;
+    wonDealsCount = wonDeals.length;
+    closedDealsCount = wonDeals.length + lostDeals.length;
+    totalOpenValue = openDeals.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
+    totalWeightedValue = openDeals.reduce((sum, d) => sum + weightedValue(Number(d.value) || 0, stageMap.get(d.stage_id as string)?.probability ?? 0), 0);
+    totalWonValue = wonDeals.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
+
+    const openDealsByStage = new Map<string, { count: number; value: number }>();
+    for (const d of openDeals) {
+      const sid = d.stage_id as string;
+      const prev = openDealsByStage.get(sid) ?? { count: 0, value: 0 };
+      prev.count += 1;
+      prev.value += Number(d.value) || 0;
+      openDealsByStage.set(sid, prev);
     }
-    return Array.from(grouped.values()).map((g) => ({
-      label: `${g.name} (${g.count})`,
-      value: g.value,
-      color: g.color,
+    stageBreakdown = stages
+      .map((st) => {
+        const agg = openDealsByStage.get(st.id as string);
+        return { label: `${st.name} (${agg?.count ?? 0})`, value: agg?.value ?? 0, color: (st.color as string) || "#3B82F6" };
+      })
+      .filter((i) => i.value > 0);
+    forecast = forecastByMonth(
+      openDeals.map((d) => ({
+        value: Number(d.value) || 0,
+        expected_close_date: (d.expected_close_date as string) ?? null,
+        status: d.status as string,
+        probability: stageMap.get(d.stage_id as string)?.probability ?? 0,
+      })),
+    );
+
+    const tickets = ticketsRes.data ?? [];
+    ticketsTotal = tickets.length;
+    breached = tickets.filter((t) => !!t.sla_breached).length;
+    slaCompliance = ticketsTotal ? Math.round(((ticketsTotal - breached) / ticketsTotal) * 100) : 100;
+    const csatScores = tickets.map((t) => t.csat).filter((v): v is number => typeof v === "number" && v > 0);
+    avgCsat = csatScores.length ? (csatScores.reduce((a, b) => a + b, 0) / csatScores.length).toFixed(1) : "—";
+    ticketByPriority = ["P1", "P2", "P3", "P4"].map((p) => ({
+      label: p,
+      value: tickets.filter((t) => t.priority === p).length,
+      color: p === "P1" ? "#dc2626" : p === "P2" ? "#d97706" : p === "P3" ? "#2563eb" : "#71717a",
     }));
-  })();
 
-  const forecast = forecastByMonth(
-    openDeals.map((d) => ({
-      value: Number(d.value) || 0,
-      expected_close_date: (d.expected_close_date as string) ?? null,
-      status: d.status as string,
-      probability: stageMap.get(d.stage_id as string)?.probability ?? 0,
-    })),
-  );
+    const aiUsageRows = (aiUsageRes.data ?? []) as Array<{ estimated_usd?: number | null; channel?: string | null }>;
+    totalAiCostUsd = aiUsageRows
+      .filter((u) => channelFilter === "all" || !u.channel || u.channel === channelFilter)
+      .reduce((acc, u) => acc + (Number(u.estimated_usd) || 0), 0);
 
-  // Suporte & SLA
-  const tickets = ticketsRes.data ?? [];
-  const breached = tickets.filter((t) => !!t.sla_breached).length;
-  const slaCompliance = tickets.length ? Math.round(((tickets.length - breached) / tickets.length) * 100) : 100;
-  const csatScores = tickets.map((t) => t.csat).filter((v): v is number => typeof v === "number" && v > 0);
-  const avgCsat = csatScores.length ? (csatScores.reduce((a, b) => a + b, 0) / csatScores.length).toFixed(1) : "—";
-
-  const ticketByPriority = ["P1", "P2", "P3", "P4"].map((p) => ({
-    label: p,
-    value: tickets.filter((t) => t.priority === p).length,
-    color: p === "P1" ? "#dc2626" : p === "P2" ? "#d97706" : p === "P3" ? "#2563eb" : "#71717a",
-  }));
+    queues = (queuesRes.data ?? []) as Array<{ id: string; name: string }>;
+    const kbDocs = kbDocsRes.data ?? [];
+    const todayIso = new Date().toISOString().slice(0, 10);
+    kbTotal = kbDocs.length;
+    kbReady = kbDocs.filter((d) => d.status === "ready").length;
+    expiredDocs = kbDocs.filter((d) => d.valid_until && String(d.valid_until) < todayIso).length;
+    activeAutosCount = (automationsRes.data ?? []).filter((a) => a.status === "active").length;
+    totalAutoRuns = (automationsRes.data ?? []).reduce((sum, a) => sum + (Number(a.run_count) || 0), 0);
+    openPrivacy = (privacyRes.data ?? []).filter((p) => p.status === "open" || p.status === "in_progress").length;
+    auditRows = (auditRes.data ?? []) as typeof auditRows;
+  }
 
   // Canais & Áreas (com fallback caso migration 0015 ainda não tenha sido aplicada)
   let rawConvs = (convsRes.data ?? []) as Array<
@@ -203,8 +281,7 @@ export default async function ReportsPage({
     ...c,
     topic: c.topic || classifyConversationTopic(c.last_message_preview),
   }));
-  const queues = queuesRes.data ?? [];
-  const queueNameMap = new Map(queues.map((q) => [q.id as string, q.name as string]));
+  const queueNameMap = new Map(queues.map((q) => [q.id, q.name]));
 
   const areaConvs =
     areaFilter === "all"
@@ -215,11 +292,6 @@ export default async function ReportsPage({
     channelFilter === "all"
       ? areaConvs
       : areaConvs.filter((c) => (c.channel || "instagram") === channelFilter);
-
-  const aiUsageRows = (aiUsageRes.data ?? []) as Array<{ estimated_usd?: number | null; channel?: string | null }>;
-  const totalAiCostUsd = aiUsageRows
-    .filter((u) => channelFilter === "all" || !u.channel || u.channel === channelFilter)
-    .reduce((acc, u) => acc + (Number(u.estimated_usd) || 0), 0);
 
   const agentAnalytics = computeAgentAnalytics(convs, totalAiCostUsd);
 
@@ -252,19 +324,11 @@ export default async function ReportsPage({
 
   const convByQueue = queues
     .map((q) => ({
-      label: q.name as string,
-      value: queueCounts.get(q.id as string) ?? 0,
+      label: q.name,
+      value: queueCounts.get(q.id) ?? 0,
       color: "#6366f1",
     }))
     .filter((item) => item.value > 0);
-
-  // Conhecimento & Automações
-  const kbDocs = kbDocsRes.data ?? [];
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const expiredDocs = kbDocs.filter((d) => d.valid_until && String(d.valid_until) < todayIso).length;
-  const activeAutos = (automationsRes.data ?? []).filter((a) => a.status === "active");
-  const totalAutoRuns = (automationsRes.data ?? []).reduce((s, a) => s + (Number(a.run_count) || 0), 0);
-  const openPrivacy = (privacyRes.data ?? []).filter((p) => p.status === "open" || p.status === "in_progress").length;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
@@ -491,7 +555,7 @@ export default async function ReportsPage({
           icon={TrendingUp}
           label="Pipeline em aberto"
           value={fmtMoney(totalOpenValue)}
-          hint={`Ponderado: ${fmtMoney(totalWeightedValue)} · ${openDeals.length} negócios`}
+          hint={`Ponderado: ${fmtMoney(totalWeightedValue)} · ${openDealsCount} negócios`}
           tone="brand"
           href="/app/deals"
         />
@@ -499,15 +563,15 @@ export default async function ReportsPage({
           icon={Kanban}
           label="Receita ganha"
           value={fmtMoney(totalWonValue)}
-          hint={`Taxa de conversão: ${pct(wonDeals.length, closedDealsCount)}% (${wonDeals.length} ganhos)`}
+          hint={`Taxa de conversão: ${pct(wonDealsCount, closedDealsCount)}% (${wonDealsCount} ganhos)`}
           tone="emerald"
           href="/app/deals"
         />
         <StatCard
           icon={Ticket}
           label="Cumprimento de SLA"
-          value={`${pct(tickets.length - breached, tickets.length)}%`}
-          hint={`${tickets.length} chamados · CSAT médio: ${avgCsat}`}
+          value={`${pct(ticketsTotal - breached, ticketsTotal)}%`}
+          hint={`${ticketsTotal} chamados · CSAT médio: ${avgCsat}`}
           tone={slaCompliance < 85 ? "amber" : "sky"}
           href="/app/tickets"
         />
@@ -515,7 +579,7 @@ export default async function ReportsPage({
           icon={Bot}
           label="Automações & Conhecimento"
           value={`${totalAutoRuns} execuções`}
-          hint={`${activeAutos.length} automações ativas · ${expiredDocs} docs vencidos`}
+          hint={`${activeAutosCount} automações ativas · ${expiredDocs} docs vencidos`}
           tone="zinc"
           href="/app/automations"
         />
@@ -603,12 +667,12 @@ export default async function ReportsPage({
           </div>
           <div className="grid grid-cols-3 gap-3 text-center text-xs">
             <div className="rounded-xl bg-zinc-50 p-3">
-              <div className="text-lg font-extrabold text-zinc-900">{kbDocs.length}</div>
+              <div className="text-lg font-extrabold text-zinc-900">{kbTotal}</div>
               <div className="text-zinc-500">Documentos</div>
             </div>
             <div className="rounded-xl bg-emerald-50 p-3">
               <div className="text-lg font-extrabold text-emerald-700">
-                {kbDocs.filter((d) => d.status === "ready").length}
+                {kbReady}
               </div>
               <div className="text-emerald-700">Indexados</div>
             </div>
@@ -632,15 +696,15 @@ export default async function ReportsPage({
             Solicitações LGPD pendentes: <span className="font-bold text-zinc-900">{openPrivacy}</span>
           </p>
           <div className="space-y-1.5 text-xs">
-            {(auditRes.data ?? []).map((a) => (
+            {auditRows.map((a) => (
               <div key={a.id} className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5">
                 <span className="truncate text-zinc-700">{a.summary || `${a.action} ${a.entity}`}</span>
                 <span className="shrink-0 text-[11px] text-zinc-400">
-                  {new Date(a.created_at as string).toLocaleDateString("pt-BR")}
+                  {new Date(a.created_at).toLocaleDateString("pt-BR")}
                 </span>
               </div>
             ))}
-            {(auditRes.data ?? []).length === 0 && <p className="text-xs text-zinc-400">Sem eventos recentes.</p>}
+            {auditRows.length === 0 && <p className="text-xs text-zinc-400">Sem eventos recentes.</p>}
           </div>
         </section>
       </div>

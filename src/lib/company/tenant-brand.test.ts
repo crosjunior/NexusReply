@@ -21,7 +21,7 @@ describe("resolveTenantBySlug — personalização multiempresa da tela de login
   it("mapeia imagem de fundo, visibilidade do logo direito e textos configurados por empresa", async () => {
     mockFrom.mockImplementation((table: string) => ({
       select: () => ({
-        ilike: (_col: string, slugVal: string) => ({
+        eq: (_col: string, slugVal: string) => ({
           limit: () => ({
             maybeSingle: async () => {
               if (table !== "workspaces") return { data: null, error: null };
@@ -78,7 +78,7 @@ describe("resolveTenantBySlug — personalização multiempresa da tela de login
   it("aplica padrão loginShowRightLogo=true quando empresa ainda não configurou painel direito", async () => {
     mockFrom.mockImplementation((table: string) => ({
       select: () => ({
-        ilike: () => ({
+        eq: () => ({
           limit: () => ({
             maybeSingle: async () =>
               table === "workspaces"

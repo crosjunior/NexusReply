@@ -564,6 +564,21 @@ export async function loadWorkspaceCompaniesStats(
   if (uniqueIds.length === 0) return {};
 
   const db = admin();
+  // Tenta 1 única RPC agregada no Postgres em vez de 4×N queries HTTP
+  try {
+    const rpcRes = await db.rpc("get_dashboard_summary", {
+      p_workspace_ids: uniqueIds,
+      p_since: new Date(Date.now() - 7 * 86400_000).toISOString(),
+      p_include_company_stats: true,
+    });
+    if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+      const stats = (rpcRes.data as { company_stats?: Record<string, WorkspaceCompanyStats> }).company_stats;
+      if (stats && typeof stats === "object") return stats;
+    }
+  } catch {
+    // fallback abaixo
+  }
+
   const entries = await Promise.all(
     uniqueIds.map(async (workspaceId): Promise<[string, WorkspaceCompanyStats]> => {
       const [cRes, tRes, aRes, kRes] = await Promise.all([

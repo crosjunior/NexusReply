@@ -130,10 +130,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               return n;
             }),
       mfaFeatureEnabled
-        ? supabase.auth.mfa
-            .listFactors()
-            .then(({ data: factors }) => shouldRequireMfaEnrollment(settings, profile, hasVerifiedTotpFactor(factors)))
-            .catch(() => false)
+        ? Array.isArray(user.factors)
+          ? Promise.resolve(
+              shouldRequireMfaEnrollment(
+                settings,
+                profile,
+                hasVerifiedTotpFactor({ all: user.factors as Array<{ id?: string; factor_type?: string | null; status?: string | null }> }),
+              ),
+            )
+          : supabase.auth.mfa
+              .listFactors()
+              .then(({ data: factors }) => shouldRequireMfaEnrollment(settings, profile, hasVerifiedTotpFactor(factors)))
+              .catch(() => false)
         : Promise.resolve(false),
       getPlatformBrandConfig(),
       loadUserProfile(
@@ -153,7 +161,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               const names = ((data ?? []) as Array<{ name?: string }>)
                 .map((t) => t.name || "")
                 .filter(Boolean);
-              workspaceTeamsCache.set(workspaceId, names, 60_000);
+              workspaceTeamsCache.set(workspaceId, names, 180_000);
               return names;
             }),
       cachedMembers !== undefined
@@ -165,7 +173,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             .limit(200)
             .then(({ data }) => {
               const rows = (data ?? []) as CompanyRoleMemberOption[];
-              workspaceRoleMembersCache.set(workspaceId, rows, 60_000);
+              workspaceRoleMembersCache.set(workspaceId, rows, 180_000);
               return rows;
             }),
     ]);

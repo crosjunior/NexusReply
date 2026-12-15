@@ -297,6 +297,41 @@ export async function refreshExpiringTokens() {
 
 let lastKnowledgePurgeAt = 0;
 
+/** Cadência diferenciada por tarefa de manutenção (evita martelar o Postgres a cada 3s). */
+const TASK_INTERVALS_MS = {
+  stuckWebhooks: 60_000,         // 1 min (era a cada 3s → -95%)
+  refreshTokens: 6 * 3_600_000,  // 6h (tokens duram 60 dias; era a cada 3s → -99.98%)
+  slaMonitor: 60_000,            // 1 min
+  resumeBotPauses: 60_000,       // 1 min
+  noReplyRadar: 5 * 60_000,      // 5 min
+  appointmentReminders: 5 * 60_000, // 5 min
+  proactiveAgents: 5 * 60_000,   // 5 min
+  metaAdsSync: 15 * 60_000,      // 15 min
+  rateBucketCleanup: 3_600_000,  // 1h
+  heartbeat: 30_000,             // 30s (stale threshold = 120s)
+} as const;
+
+const lastTaskRunAt = new Map<string, number>();
+
+function shouldRunPeriodic(key: string, intervalMs: number, now: number): boolean {
+  const prev = lastTaskRunAt.get(key) ?? 0;
+  if (now - prev < intervalMs) return false;
+  lastTaskRunAt.set(key, now);
+  return true;
+}
+
+/** Limpa janelas expiradas de rate_buckets / public_rate_buckets / locks (1x por hora). */
+async function cleanupExpiredRateBuckets() {
+  const db = admin();
+  const cutoffIso = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  const nowIso = new Date().toISOString();
+  await Promise.allSettled([
+    db.from("rate_buckets").delete().lt("bucket", cutoffIso),
+    db.from("public_rate_buckets").delete().lt("bucket", cutoffIso),
+    db.from("locks").delete().lt("locked_until", nowIso),
+  ]);
+}
+
 /** Exclui em definitivo as bases arquivadas há mais de 30 dias (no máximo uma vez por hora). */
 async function purgeArchivedKnowledgeBases() {
   if (Date.now() - lastKnowledgePurgeAt < 3_600_000) return;
@@ -324,25 +359,40 @@ function resolveWorkerId(explicitId?: string): string {
   return `${os.hostname()}-${process.pid}`;
 }
 
-/** Uma "batida": processa jobs e reprocessa webhooks presos. Seguro para rodar em paralelo. */
+/** Uma "batida": processa jobs e executa rotinas de manutenção em cadências escalonadas. Seguro para rodar em paralelo. */
 export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
   const started = Date.now();
   const db = admin();
   let processed = 0;
 
-  // webhooks que ficaram pendentes (falha no after()) ou falharam (retry até 5x)
-  const { data: stuck } = await db
-    .from("webhook_events")
-    .select("id")
-    .or(
-      `and(status.eq.pending,created_at.lt.${new Date(Date.now() - 60_000).toISOString()}),and(status.eq.failed,attempts.lt.5)`,
-    )
-    .limit(50);
-  for (const e of stuck ?? []) {
-    await processStoredEvent(e.id);
-    processed++;
+  // 1. Reprocessamento de webhooks presos/falhos (1x por minuto — usa índices parciais dedicados)
+  if (shouldRunPeriodic("stuckWebhooks", TASK_INTERVALS_MS.stuckWebhooks, started)) {
+    const stalePendingCutoff = new Date(started - 60_000).toISOString();
+    const [pendingRes, failedRes] = await Promise.all([
+      db
+        .from("webhook_events")
+        .select("id")
+        .eq("status", "pending")
+        .lt("created_at", stalePendingCutoff)
+        .limit(25),
+      db
+        .from("webhook_events")
+        .select("id")
+        .eq("status", "failed")
+        .lt("attempts", 5)
+        .limit(25),
+    ]);
+    const stuckIds = new Set<string>([
+      ...(pendingRes.data ?? []).map((r) => String(r.id)),
+      ...(failedRes.data ?? []).map((r) => String(r.id)),
+    ]);
+    for (const eventId of stuckIds) {
+      await processStoredEvent(eventId);
+      processed++;
+    }
   }
 
+  // 2. Fila de jobs (sempre verificado no tick — usa índice parcial status='queued')
   while (Date.now() - started < budgetMs) {
     const jobs = await claimJobs(25);
     if (!jobs.length) break;
@@ -359,78 +409,107 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
     processed += jobs.length;
   }
 
-  await refreshExpiringTokens();
-
-  // Monitor de SLA dos chamados (alertas 75/90% e violação) — falhas não afetam o worker
-  try {
-    const { checkAllSlas } = await import("../crm/sla-monitor");
-    await checkAllSlas();
-  } catch (err) {
-    console.error("[tick] monitor de SLA falhou", err);
+  // 3. Renovação de tokens Instagram (a cada 6 horas; tokens duram 60 dias)
+  if (shouldRunPeriodic("refreshTokens", TASK_INTERVALS_MS.refreshTokens, started)) {
+    await refreshExpiringTokens();
   }
 
+  // 4. Monitor de SLA dos chamados (a cada 60s)
+  if (shouldRunPeriodic("slaMonitor", TASK_INTERVALS_MS.slaMonitor, started)) {
+    try {
+      const { checkAllSlas } = await import("../crm/sla-monitor");
+      await checkAllSlas();
+    } catch (err) {
+      console.error("[tick] monitor de SLA falhou", err);
+    }
+  }
+
+  // 5. Purga de bases arquivadas (1x por hora)
   try {
     await purgeArchivedKnowledgeBases();
   } catch (err) {
     console.error("[tick] limpeza de bases arquivadas falhou", err);
   }
 
-  try {
-    await resumeExpiredBotPauses();
-  } catch (err) {
-    console.error("[tick] reativação automática do bot falhou", err);
+  // 6. Reativação automática do bot (a cada 60s)
+  if (shouldRunPeriodic("resumeBotPauses", TASK_INTERVALS_MS.resumeBotPauses, started)) {
+    try {
+      await resumeExpiredBotPauses();
+    } catch (err) {
+      console.error("[tick] reativação automática do bot falhou", err);
+    }
   }
 
-  // Radar de conversas sem resposta (P7) — isolado por lock e try/catch
-  try {
-    const { runNoReplyRadar } = await import("../crm/no-reply-radar");
-    await runNoReplyRadar();
-  } catch (err) {
-    console.error("[tick] radar de sem resposta falhou", err);
+  // 7. Radar de conversas sem resposta (a cada 5 min)
+  if (shouldRunPeriodic("noReplyRadar", TASK_INTERVALS_MS.noReplyRadar, started)) {
+    try {
+      const { runNoReplyRadar } = await import("../crm/no-reply-radar");
+      await runNoReplyRadar();
+    } catch (err) {
+      console.error("[tick] radar de sem resposta falhou", err);
+    }
   }
 
-  // Lembretes de agendamento 24h/1h (P8) — isolado por lock e try/catch
-  try {
-    const { runAppointmentReminders } = await import("../calendar/reminders");
-    await runAppointmentReminders();
-  } catch (err) {
-    console.error("[tick] lembretes de agenda falharam", err);
+  // 8. Lembretes de agendamento 24h/1h (a cada 5 min)
+  if (shouldRunPeriodic("appointmentReminders", TASK_INTERVALS_MS.appointmentReminders, started)) {
+    try {
+      const { runAppointmentReminders } = await import("../calendar/reminders");
+      await runAppointmentReminders();
+    } catch (err) {
+      console.error("[tick] lembretes de agenda falharam", err);
+    }
   }
 
-  // Agentes proativos (P9) — isolado por lock e try/catch (desligado e dry-run por padrão)
-  try {
-    const { runProactiveAgents } = await import("./proactive");
-    await runProactiveAgents();
-  } catch (err) {
-    console.error("[tick] agentes proativos falharam", err);
+  // 9. Agentes proativos (a cada 5 min)
+  if (shouldRunPeriodic("proactiveAgents", TASK_INTERVALS_MS.proactiveAgents, started)) {
+    try {
+      const { runProactiveAgents } = await import("./proactive");
+      await runProactiveAgents();
+    } catch (err) {
+      console.error("[tick] agentes proativos falharam", err);
+    }
   }
 
-  // Sincronização diária Meta Ads (P15) — isolada por lock ("job:meta_ads_sync") e try/catch
-  try {
-    const { runDailyMetaAdsSync } = await import("../marketing/meta-ads");
-    await runDailyMetaAdsSync();
-  } catch (err) {
-    console.error("[tick] sincronização Meta Ads falhou", err);
+  // 10. Sincronização diária Meta Ads (verifica a cada 15 min; lock interno de 1h + janela de 20h)
+  if (shouldRunPeriodic("metaAdsSync", TASK_INTERVALS_MS.metaAdsSync, started)) {
+    try {
+      const { runDailyMetaAdsSync } = await import("../marketing/meta-ads");
+      await runDailyMetaAdsSync();
+    } catch (err) {
+      console.error("[tick] sincronização Meta Ads falhou", err);
+    }
+  }
+
+  // 11. Limpeza horária de rate_buckets / locks expirados
+  if (shouldRunPeriodic("rateBucketCleanup", TASK_INTERVALS_MS.rateBucketCleanup, started)) {
+    try {
+      await cleanupExpiredRateBuckets();
+    } catch (err) {
+      console.warn("[tick] limpeza de rate_buckets falhou:", err);
+    }
   }
 
   const ms = Date.now() - started;
 
-  // Heartbeat isolado do worker/cron (P17) — nunca derruba o tick
-  try {
-    const nowIso = new Date().toISOString();
-    await db.from("worker_heartbeats").upsert(
-      {
-        worker_id: resolveWorkerId(opts?.workerId),
-        last_tick_at: nowIso,
-        last_processed: processed,
-        last_ms: ms,
-        last_error: null,
-        updated_at: nowIso,
-      },
-      { onConflict: "worker_id" },
-    );
-  } catch (err) {
-    console.warn("[tick] falha ao registrar heartbeat do worker:", err);
+  // 12. Heartbeat isolado do worker/cron (a cada 30s por workerId — nunca derruba o tick)
+  const workerId = resolveWorkerId(opts?.workerId);
+  if (shouldRunPeriodic(`heartbeat:${workerId}`, TASK_INTERVALS_MS.heartbeat, Date.now())) {
+    try {
+      const nowIso = new Date().toISOString();
+      await db.from("worker_heartbeats").upsert(
+        {
+          worker_id: workerId,
+          last_tick_at: nowIso,
+          last_processed: processed,
+          last_ms: ms,
+          last_error: null,
+          updated_at: nowIso,
+        },
+        { onConflict: "worker_id" },
+      );
+    } catch (err) {
+      console.warn("[tick] falha ao registrar heartbeat do worker:", err);
+    }
   }
 
   return { processed, ms };

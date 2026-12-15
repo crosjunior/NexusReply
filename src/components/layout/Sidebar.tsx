@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
 import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
@@ -33,12 +33,36 @@ export function Sidebar({
   viewMode?: WorkspaceViewMode;
   selectedCount?: number;
 }) {
+  const router = useRouter();
   const rawPath = usePathname();
   const path = stripTenantPrefix(rawPath, activeSlug);
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? "";
   const { isExpanded, isMobileOpen, isHovered, setIsHovered, setIsMobileOpen } = useSidebar();
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  const prefetchedRef = useRef<Set<string>>(new Set());
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleHoverPrefetch = useCallback(
+    (targetHref: string) => {
+      if (prefetchedRef.current.has(targetHref)) return;
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = setTimeout(() => {
+        prefetchedRef.current.add(targetHref);
+        router.prefetch(targetHref);
+      }, 120);
+    },
+    [router],
+  );
+
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => cancelHoverPrefetch(), [cancelHoverPrefetch]);
 
   useEffect(() => {
     try {
@@ -85,7 +109,13 @@ export function Sidebar({
           !showFull ? "xl:justify-center" : "justify-start"
         }`}
       >
-        <Link href={toTenantHref("/app", activeSlug)} className="flex min-w-0 items-center gap-3">
+        <Link
+          href={toTenantHref("/app", activeSlug)}
+          prefetch={false}
+          onMouseEnter={() => scheduleHoverPrefetch(toTenantHref("/app", activeSlug))}
+          onMouseLeave={cancelHoverPrefetch}
+          className="flex min-w-0 items-center gap-3"
+        >
           {platformLogoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -165,6 +195,9 @@ export function Sidebar({
                       <li key={i.href}>
                         <Link
                           href={toTenantHref(i.href, activeSlug)}
+                          prefetch={false}
+                          onMouseEnter={() => scheduleHoverPrefetch(toTenantHref(i.href, activeSlug))}
+                          onMouseLeave={cancelHoverPrefetch}
                           title={!showFull ? i.label : undefined}
                           aria-current={active ? "page" : undefined}
                           onClick={() => {

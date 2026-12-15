@@ -15,8 +15,10 @@ export const dynamic = "force-dynamic";
 export default async function TicketsPage() {
   const ctx = await getCrmContext();
   const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
-  await ensureCrmDefaults(ctx.workspaceId);
-  after(() => checkWorkspaceSlas(ctx.workspaceId));
+  after(() => {
+    void ensureCrmDefaults(ctx.workspaceId);
+    void checkWorkspaceSlas(ctx.workspaceId);
+  });
   const db = admin();
 
   const [ticketsRes, contactsRes, companiesRes, productsRes, queuesRes, members] = await Promise.all([

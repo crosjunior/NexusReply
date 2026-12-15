@@ -7,6 +7,9 @@ import { runAutomations } from "./automation-runner";
 const g = globalThis as unknown as { __nxSlaCheckAt?: Map<string, number> };
 const lastSlaCheck = (g.__nxSlaCheckAt ??= new Map<string, number>());
 
+const SLA_TICKET_COLS =
+  "id, workspace_id, number, subject, status, created_at, resolution_due_at, sla_paused_minutes, sla_paused_at, sla_warning_level, assignee_user_id";
+
 /**
  * Monitor de SLA (PRD §7.3 item 5): avisos em 50/75/90% e violação.
  * Idempotente: só age quando o nível de alerta sobe (com throttle de 60s por workspace).
@@ -20,25 +23,27 @@ export async function checkWorkspaceSlas(workspaceId: string) {
   const db = admin();
   const { data: tickets } = await db
     .from("tickets")
-    .select("*")
+    .select(SLA_TICKET_COLS)
     .eq("workspace_id", workspaceId)
     .in("status", OPEN_STATUSES)
+    .eq("sla_breached", false)
+    .lt("sla_warning_level", 100)
     .not("resolution_due_at", "is", null)
     .limit(500);
-  await processTickets(tickets ?? []);
+  await processTickets((tickets ?? []) as unknown as Record<string, unknown>[]);
 }
 
 export async function checkAllSlas(limit = 1000) {
   const db = admin();
   const { data: tickets } = await db
     .from("tickets")
-    .select("*")
+    .select(SLA_TICKET_COLS)
     .in("status", OPEN_STATUSES)
     .eq("sla_breached", false)
     .not("resolution_due_at", "is", null)
     .lt("sla_warning_level", 100)
     .limit(limit);
-  await processTickets(tickets ?? []);
+  await processTickets((tickets ?? []) as unknown as Record<string, unknown>[]);
   return { checked: tickets?.length ?? 0 };
 }
 

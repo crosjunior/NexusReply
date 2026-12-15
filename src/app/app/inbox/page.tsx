@@ -1,10 +1,13 @@
 import { requireSession } from "@/lib/supabase/server";
 import { getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
-import { Inbox, type InboxQueue } from "@/components/inbox/Inbox";
+import { Inbox, type InboxConv, type InboxMsg, type InboxQueue, type InboxTemplate } from "@/components/inbox/Inbox";
 import { isValidAreaFilter } from "@/lib/crm/areas";
 
 export const dynamic = "force-dynamic";
+
+const INBOX_CONV_SELECT =
+  "id, workspace_id, status, bot_paused_until, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at, opted_out_at)";
 
 export default async function InboxPage({
   searchParams,
@@ -18,14 +21,39 @@ export default async function InboxPage({
   const initialConversationId = params.conversation || null;
 
   const db = admin();
-  let queues: InboxQueue[] = [];
-  const qRes = await db
-    .from("queues")
-    .select("id, name, area, description")
-    .in("workspace_id", scopeIds)
-    .order("name")
-    .limit(200);
 
+  let convQuery = db
+    .from("conversations")
+    .select(INBOX_CONV_SELECT)
+    .in("workspace_id", scopeIds)
+    .order("last_message_at", { ascending: false })
+    .limit(30);
+  if (initialQueueId) {
+    convQuery = convQuery.eq("queue_id", initialQueueId);
+  }
+
+  // Hidratação SSR em 1 única onda paralela (elimina a cascata cliente de +2s no carregamento inicial)
+  const [qRes, convRes, tplRes, initMsgsRes] = await Promise.all([
+    db.from("queues").select("id, name, area, description").in("workspace_id", scopeIds).order("name").limit(200),
+    convQuery,
+    db
+      .from("message_templates")
+      .select("id, name, channel, content")
+      .in("workspace_id", scopeIds)
+      .order("name", { ascending: true })
+      .limit(200),
+    initialConversationId
+      ? db
+          .from("messages")
+          .select("id, conversation_id, direction, source, kind, text, payload, created_at")
+          .in("workspace_id", scopeIds)
+          .eq("conversation_id", initialConversationId)
+          .order("created_at", { ascending: true })
+          .limit(300)
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  let queues: InboxQueue[] = [];
   if (qRes.error) {
     const fallback = await db
       .from("queues")
@@ -38,6 +66,22 @@ export default async function InboxPage({
     queues = (qRes.data ?? []) as InboxQueue[];
   }
 
+  let initialConversations = (convRes.data as unknown as InboxConv[]) ?? [];
+  if (initialConversationId && !initialConversations.some((c) => c.id === initialConversationId)) {
+    const { data: targeted } = await db
+      .from("conversations")
+      .select(INBOX_CONV_SELECT)
+      .in("workspace_id", scopeIds)
+      .eq("id", initialConversationId)
+      .maybeSingle();
+    if (targeted) {
+      initialConversations = [targeted as unknown as InboxConv, ...initialConversations];
+    }
+  }
+
+  const initialTemplates = (tplRes.data as InboxTemplate[] | null) ?? [];
+  const initialMessages = (initMsgsRes.data as InboxMsg[] | null) ?? [];
+
   return (
     <Inbox
       workspaceId={workspaceId}
@@ -48,6 +92,9 @@ export default async function InboxPage({
       initialQueueId={initialQueueId}
       initialConversationId={initialConversationId}
       queues={queues}
+      initialConversations={convRes.error ? undefined : initialConversations}
+      initialTemplates={tplRes.error ? undefined : initialTemplates}
+      initialMessages={initMsgsRes.error ? undefined : initialMessages}
       isAdmin={isAdminUser(ctx)}
     />
   );

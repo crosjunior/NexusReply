@@ -26,6 +26,30 @@ import { toTenantHref } from "@/lib/company/slug";
 import { Badge, ComponentCard, PageHeader, StatCard } from "@/components/ui/page";
 import { RadialTargetCard, TailAdminBarChart } from "@/components/ui/charts";
 
+interface DashboardSummaryRpc {
+  contacts_total?: number;
+  contacts_recent?: number;
+  flows_total?: number;
+  flows_published?: number;
+  sessions_recent?: number;
+  open_convs_human?: number;
+  messages_total?: number;
+  messages_recent?: number;
+  wa_messages_total?: number;
+  wa_messages_recent?: number;
+  open_deals_count?: number;
+  open_deals_value?: number;
+  open_pipeline_by_ws?: Record<string, { count: number; value: number }>;
+  open_tickets_count?: number;
+  sla_breached_count?: number;
+  pending_activities?: number;
+  companies_count?: number;
+  company_stats?: Record<
+    string,
+    { workspaceId: string; contacts: number; openTickets: number; agents: number; knowledgeBases: number }
+  >;
+}
+
 export default async function Dashboard() {
   const [{ activeSlug }, ctx] = await Promise.all([requireSession(), getCrmContext()]);
   const { workspaceId, viewMode, selectedWorkspaceIds, companyNameById, workspaceGroupName } = ctx;
@@ -35,94 +59,125 @@ export default async function Dashboard() {
   const db = admin();
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
 
-  const [
-    contacts,
-    newContacts,
-    flows,
-    published,
-    sessions,
-    openConvs,
-    totalMsgsRes,
-    recentMsgsRes,
-    waTotalRes,
-    waRecentRes,
-    dealsRes,
-    ticketsRes,
-    pendingActivitiesRes,
-    companiesCountRes,
-    companyStatsById,
-  ] = await Promise.all([
-    db.from("contacts").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds),
-    db
-      .from("contacts")
-      .select("id", { count: "exact", head: true })
-      .in("workspace_id", scopeIds)
-      .gte("created_at", since),
-    db.from("flows").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds),
-    db
-      .from("flows")
-      .select("id", { count: "exact", head: true })
-      .in("workspace_id", scopeIds)
-      .eq("status", "published"),
-    db
-      .from("flow_sessions")
-      .select("id", { count: "exact", head: true })
-      .in("workspace_id", scopeIds)
-      .gte("created_at", since),
-    db
-      .from("conversations")
-      .select("id", { count: "exact", head: true })
-      .in("workspace_id", scopeIds)
-      .eq("status", "human"),
-    db.from("messages").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds),
-    db.from("messages").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).gte("created_at", since),
-    db
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .in("workspace_id", scopeIds)
-      .filter("payload->>channel", "eq", "whatsapp"),
-    db
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .in("workspace_id", scopeIds)
-      .filter("payload->>channel", "eq", "whatsapp")
-      .gte("created_at", since),
-    db.from("deals").select("id, value, status, workspace_id").in("workspace_id", scopeIds).eq("status", "open").is("deleted_at", null).limit(500),
-    db
-      .from("tickets")
-      .select("id, status, sla_breached")
-      .in("workspace_id", scopeIds)
-      .not("status", "in", "(resolved,closed,cancelled)")
-      .is("deleted_at", null)
-      .limit(500),
-    db.from("activities").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).is("completed_at", null),
-    db.from("companies").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).is("deleted_at", null),
-    isWorkspaceMode ? loadWorkspaceCompaniesStats(scopeIds) : Promise.resolve({} as Record<string, { workspaceId: string; contacts: number; openTickets: number; agents: number; knowledgeBases: number }>),
-  ]);
+  // 1 única chamada RPC no Postgres substitui 15 + 4×N queries HTTP sequenciais/paralelas
+  const rpcRes = await db.rpc("get_dashboard_summary", {
+    p_workspace_ids: scopeIds,
+    p_since: since,
+    p_include_company_stats: isWorkspaceMode,
+  });
 
-  const totalMsgs = totalMsgsRes.count ?? 0;
-  const recentMsgs = recentMsgsRes.count ?? 0;
-  const waTotal = waTotalRes.count ?? 0;
-  const waRecent = waRecentRes.count ?? 0;
+  let contactsCount = 0;
+  let newContactsCount = 0;
+  let flowsCount = 0;
+  let publishedCount = 0;
+  let sessionsCount = 0;
+  let openConvsCount = 0;
+  let totalMsgs = 0;
+  let recentMsgs = 0;
+  let waTotal = 0;
+  let waRecent = 0;
+  let openDealsCount = 0;
+  let openDealsValue = 0;
+  let openPipelineByWs: Record<string, { count: number; value: number }> = {};
+  let openTicketsCount = 0;
+  let slaBreached = 0;
+  let pendingActivitiesCount = 0;
+  let companiesCount = 0;
+  let companyStatsById: Record<
+    string,
+    { workspaceId: string; contacts: number; openTickets: number; agents: number; knowledgeBases: number }
+  > = {};
+
+  if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+    const d = rpcRes.data as DashboardSummaryRpc;
+    contactsCount = Number(d.contacts_total ?? 0);
+    newContactsCount = Number(d.contacts_recent ?? 0);
+    flowsCount = Number(d.flows_total ?? 0);
+    publishedCount = Number(d.flows_published ?? 0);
+    sessionsCount = Number(d.sessions_recent ?? 0);
+    openConvsCount = Number(d.open_convs_human ?? 0);
+    totalMsgs = Number(d.messages_total ?? 0);
+    recentMsgs = Number(d.messages_recent ?? 0);
+    waTotal = Number(d.wa_messages_total ?? 0);
+    waRecent = Number(d.wa_messages_recent ?? 0);
+    openDealsCount = Number(d.open_deals_count ?? 0);
+    openDealsValue = Number(d.open_deals_value ?? 0);
+    openPipelineByWs = d.open_pipeline_by_ws ?? {};
+    openTicketsCount = Number(d.open_tickets_count ?? 0);
+    slaBreached = Number(d.sla_breached_count ?? 0);
+    pendingActivitiesCount = Number(d.pending_activities ?? 0);
+    companiesCount = Number(d.companies_count ?? 0);
+    companyStatsById = d.company_stats ?? {};
+  } else {
+    // Fallback defensivo caso a migration 0045 ainda não tenha sido aplicada em algum ambiente
+    const [
+      contacts,
+      newContacts,
+      flows,
+      published,
+      sessions,
+      openConvs,
+      totalMsgsRes,
+      recentMsgsRes,
+      waTotalRes,
+      waRecentRes,
+      dealsRes,
+      ticketsRes,
+      pendingActivitiesRes,
+      companiesCountRes,
+      statsFallback,
+    ] = await Promise.all([
+      db.from("contacts").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds),
+      db.from("contacts").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).gte("created_at", since),
+      db.from("flows").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds),
+      db.from("flows").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).eq("status", "published"),
+      db.from("flow_sessions").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).gte("created_at", since),
+      db.from("conversations").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).eq("status", "human"),
+      db.from("messages").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds),
+      db.from("messages").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).gte("created_at", since),
+      db.from("messages").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).eq("channel", "whatsapp"),
+      db.from("messages").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).eq("channel", "whatsapp").gte("created_at", since),
+      db.from("deals").select("id, value, status, workspace_id").in("workspace_id", scopeIds).eq("status", "open").is("deleted_at", null).limit(500),
+      db.from("tickets").select("id, status, sla_breached").in("workspace_id", scopeIds).not("status", "in", "(resolved,closed,cancelled)").is("deleted_at", null).limit(500),
+      db.from("activities").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).is("completed_at", null),
+      db.from("companies").select("id", { count: "exact", head: true }).in("workspace_id", scopeIds).is("deleted_at", null),
+      isWorkspaceMode ? loadWorkspaceCompaniesStats(scopeIds) : Promise.resolve({}),
+    ]);
+
+    contactsCount = contacts.count ?? 0;
+    newContactsCount = newContacts.count ?? 0;
+    flowsCount = flows.count ?? 0;
+    publishedCount = published.count ?? 0;
+    sessionsCount = sessions.count ?? 0;
+    openConvsCount = openConvs.count ?? 0;
+    totalMsgs = totalMsgsRes.count ?? 0;
+    recentMsgs = recentMsgsRes.count ?? 0;
+    waTotal = waTotalRes.count ?? 0;
+    waRecent = waRecentRes.count ?? 0;
+    const openDeals = dealsRes.data ?? [];
+    openDealsCount = openDeals.length;
+    openDealsValue = openDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
+    for (const d of openDeals) {
+      const wsId = (d as { workspace_id?: string | null }).workspace_id;
+      if (!wsId) continue;
+      const prev = openPipelineByWs[wsId] ?? { count: 0, value: 0 };
+      openPipelineByWs[wsId] = { count: prev.count + 1, value: prev.value + (Number(d.value) || 0) };
+    }
+    const openTickets = ticketsRes.data ?? [];
+    openTicketsCount = openTickets.length;
+    slaBreached = openTickets.filter((t) => !!t.sla_breached).length;
+    pendingActivitiesCount = pendingActivitiesRes.count ?? 0;
+    companiesCount = companiesCountRes.count ?? 0;
+    companyStatsById = statsFallback;
+  }
+
   const igTotal = Math.max(0, totalMsgs - waTotal);
   const igRecent = Math.max(0, recentMsgs - waRecent);
 
-  const openDeals = dealsRes.data ?? [];
-  const openDealsValue = openDeals.reduce((s, d) => s + (Number(d.value) || 0), 0);
-  const openPipelineByWs: Record<string, { count: number; value: number }> = {};
-  for (const d of openDeals) {
-    const wsId = (d as { workspace_id?: string | null }).workspace_id;
-    if (!wsId) continue;
-    const prev = openPipelineByWs[wsId] ?? { count: 0, value: 0 };
-    openPipelineByWs[wsId] = { count: prev.count + 1, value: prev.value + (Number(d.value) || 0) };
-  }
-  const openTickets = ticketsRes.data ?? [];
-  const slaBreached = openTickets.filter((t) => !!t.sla_breached).length;
-
   const steps = [
-    { done: (flows.count ?? 0) > 0, label: "Criar o primeiro fluxo", href: tHref("/app/flows") },
-    { done: (published.count ?? 0) > 0, label: "Publicar um fluxo", href: tHref("/app/flows") },
-    { done: (contacts.count ?? 0) > 0, label: "Receber o primeiro contato", href: tHref("/app/contacts") },
+    { done: flowsCount > 0, label: "Criar o primeiro fluxo", href: tHref("/app/flows") },
+    { done: publishedCount > 0, label: "Publicar um fluxo", href: tHref("/app/flows") },
+    { done: contactsCount > 0, label: "Receber o primeiro contato", href: tHref("/app/contacts") },
   ];
   const completedSteps = steps.filter((s) => s.done).length;
   const setupProgressPct = Math.round((completedSteps / steps.length) * 100);
@@ -130,9 +185,9 @@ export default async function Dashboard() {
   const channelChartData = [
     { label: "Instagram", value: igTotal, hint: `+${igRecent} em 7d` },
     { label: "WhatsApp", value: waTotal, hint: `+${waRecent} em 7d` },
-    { label: "Contatos", value: contacts.count ?? 0, hint: `+${newContacts.count ?? 0} em 7d` },
-    { label: "Execuções", value: sessions.count ?? 0, hint: "últimos 7 dias" },
-    { label: "Negócios", value: openDeals.length, hint: "em aberto" },
+    { label: "Contatos", value: contactsCount, hint: `+${newContactsCount} em 7d` },
+    { label: "Execuções", value: sessionsCount, hint: "últimos 7 dias" },
+    { label: "Negócios", value: openDealsCount, hint: "em aberto" },
   ];
 
   return (
@@ -190,15 +245,15 @@ export default async function Dashboard() {
           icon={Users}
           tone="sky"
           label="Total de Contatos"
-          value={(contacts.count ?? 0).toLocaleString("pt-BR")}
-          hint={`+${newContacts.count ?? 0} novos em 7 dias`}
+          value={contactsCount.toLocaleString("pt-BR")}
+          hint={`+${newContactsCount} novos em 7 dias`}
           href={tHref("/app/contacts")}
         />
         <StatCard
           icon={Workflow}
           tone="navy"
           label="Execuções de Fluxo"
-          value={(sessions.count ?? 0).toLocaleString("pt-BR")}
+          value={sessionsCount.toLocaleString("pt-BR")}
           hint="últimos 7 dias · automação ativa"
           href={tHref("/app/flows")}
         />
@@ -270,8 +325,8 @@ export default async function Dashboard() {
             <div>
               <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Fluxos Ativos</span>
               <div className="text-lg font-bold text-navy-900 dark:text-white">
-                {published.count ?? 0}{" "}
-                <span className="text-xs font-normal text-gray-400">de {flows.count ?? 0} configurados</span>
+                {publishedCount}{" "}
+                <span className="text-xs font-normal text-gray-400">de {flowsCount} configurados</span>
               </div>
             </div>
           </div>
@@ -291,7 +346,7 @@ export default async function Dashboard() {
             <div>
               <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Aguardando Humano</span>
               <div className="text-lg font-bold text-navy-900 dark:text-white">
-                {openConvs.count ?? 0} <span className="text-xs font-normal text-gray-400">no inbox</span>
+                {openConvsCount} <span className="text-xs font-normal text-gray-400">no inbox</span>
               </div>
             </div>
           </div>
@@ -322,14 +377,14 @@ export default async function Dashboard() {
             highlight
             label="Pipeline Comercial"
             value={fmtMoney(openDealsValue)}
-            hint={`${openDeals.length} negócio(s) aberto(s)`}
+            hint={`${openDealsCount} negócio(s) aberto(s)`}
             href={tHref("/app/deals")}
           />
           <StatCard
             icon={Ticket}
             tone={slaBreached > 0 ? "red" : "sky"}
             label="Chamados & SLA"
-            value={openTickets.length}
+            value={openTicketsCount}
             hint={
               slaBreached > 0 ? (
                 <span className="font-semibold text-error-600 dark:text-error-400">{slaBreached} SLA vencido(s)</span>
@@ -343,7 +398,7 @@ export default async function Dashboard() {
             icon={CalendarCheck}
             tone="emerald"
             label="Atividades Pendentes"
-            value={pendingActivitiesRes.count ?? 0}
+            value={pendingActivitiesCount}
             hint="Tarefas, follow-ups e reuniões"
             href={tHref("/app/crm/activities")}
           />
@@ -351,7 +406,7 @@ export default async function Dashboard() {
             icon={Users}
             tone="navy"
             label="Clientes B2B"
-            value={companiesCountRes.count ?? 0}
+            value={companiesCount}
             hint="Contas corporativas vinculadas"
             href={tHref("/app/crm/companies")}
           />

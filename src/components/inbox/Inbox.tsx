@@ -34,7 +34,7 @@ export interface InboxQueue {
   description?: string | null;
 }
 
-interface Conv {
+export interface InboxConv {
   id: string;
   workspace_id?: string;
   status: "bot" | "human" | "closed";
@@ -61,7 +61,9 @@ interface Conv {
   } | null;
 }
 
-interface Msg {
+type Conv = InboxConv;
+
+export interface InboxMsg {
   id: string;
   conversation_id: string;
   direction: "in" | "out";
@@ -72,12 +74,16 @@ interface Msg {
   created_at: string;
 }
 
-interface QuickTemplate {
+type Msg = InboxMsg;
+
+export interface InboxTemplate {
   id: string;
   name: string;
   channel: string;
   content: string;
 }
+
+type QuickTemplate = InboxTemplate;
 
 const FILTERS = [
   { key: "all", label: "Todas" },
@@ -135,6 +141,9 @@ export function Inbox({
   initialQueueId = null,
   initialConversationId = null,
   queues = [],
+  initialConversations,
+  initialTemplates,
+  initialMessages,
   isAdmin = false,
 }: {
   workspaceId: string;
@@ -145,6 +154,9 @@ export function Inbox({
   initialQueueId?: string | null;
   initialConversationId?: string | null;
   queues?: InboxQueue[];
+  initialConversations?: InboxConv[];
+  initialTemplates?: InboxTemplate[];
+  initialMessages?: InboxMsg[];
   isAdmin?: boolean;
 }) {
   const effectiveWorkspaceIds = useMemo(
@@ -154,17 +166,23 @@ export function Inbox({
   const useServerWorkspaceLoader = viewMode === "workspace" || effectiveWorkspaceIds.length > 1;
   const confirmDialog = useConfirm();
   const supabase = useMemo(() => createClient(), []);
-  const [convs, setConvs] = useState<Conv[]>([]);
+  const [convs, setConvs] = useState<Conv[]>(() => initialConversations ?? []);
   const [areaFilter, setAreaFilter] = useState<ServiceArea | "all">(initialArea);
   const [queueFilter, setQueueFilter] = useState<string>(initialQueueId ?? "all");
   const [pageLimit, setPageLimit] = useState(30);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [channelFilter, setChannelFilter] = useState<(typeof CHANNEL_FILTERS)[number]["key"]>("all");
   const [activeId, setActiveId] = useState<string | null>(initialConversationId ?? null);
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [msgs, setMsgs] = useState<Msg[]>(() => initialMessages ?? []);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [templates, setTemplates] = useState<QuickTemplate[]>([]);
+  const [templates, setTemplates] = useState<QuickTemplate[]>(() => initialTemplates ?? []);
+  const hydratedConvsRef = useRef(initialConversations !== undefined);
+  const hydratedTemplatesRef = useRef(initialTemplates !== undefined);
+  const hydratedMsgsConvIdRef = useRef<string | null>(
+    initialConversationId && initialMessages && initialMessages.length > 0 ? initialConversationId : null,
+  );
+  const realtimeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showContext, setShowContext] = useState(true);
   const [crmCtx, setCrmCtx] = useState<InboxCrmContext | null>(null);
@@ -308,10 +326,18 @@ export function Inbox({
   );
 
   useEffect(() => {
+    if (hydratedConvsRef.current) {
+      hydratedConvsRef.current = false;
+      return;
+    }
     loadConvs();
   }, [loadConvs]);
 
   useEffect(() => {
+    if (hydratedTemplatesRef.current) {
+      hydratedTemplatesRef.current = false;
+      return;
+    }
     supabase
       .from("message_templates")
       .select("id, name, channel, content")
@@ -324,23 +350,39 @@ export function Inbox({
 
   useEffect(() => {
     if (!activeId) return;
+    if (hydratedMsgsConvIdRef.current === activeId) {
+      hydratedMsgsConvIdRef.current = null;
+      markRead(activeId);
+      return;
+    }
     loadMsgs(activeId);
     markRead(activeId);
   }, [activeId, loadMsgs]);
 
-  // Realtime: novas mensagens e mudanças nas conversas
+  // Realtime: novas mensagens e mudanças nas conversas (com debounce de 350ms para evitar tempestade de reloads)
   useEffect(() => {
+    const scheduleConvsReload = () => {
+      if (realtimeRefreshTimerRef.current) clearTimeout(realtimeRefreshTimerRef.current);
+      realtimeRefreshTimerRef.current = setTimeout(() => {
+        loadConvs();
+      }, 350);
+    };
+
     const ch = supabase
       .channel(`inbox:${workspaceId}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `workspace_id=eq.${workspaceId}` }, (p) => {
         const m = p.new as Msg;
         if (m.conversation_id === activeRef.current) setMsgs((cur) => (cur.some((x) => x.id === m.id) ? cur : [...cur, m]));
-        loadConvs();
+        scheduleConvsReload();
       })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversations", filter: `workspace_id=eq.${workspaceId}` }, () => loadConvs())
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversations", filter: `workspace_id=eq.${workspaceId}` }, () => scheduleConvsReload())
       .subscribe();
 
     return () => {
+      if (realtimeRefreshTimerRef.current) {
+        clearTimeout(realtimeRefreshTimerRef.current);
+        realtimeRefreshTimerRef.current = null;
+      }
       supabase.removeChannel(ch);
     };
   }, [supabase, workspaceId, loadConvs]);
@@ -382,11 +424,13 @@ export function Inbox({
     if (res.ok && res.data) setCrmCtx(res.data);
   }, []);
 
+  const activeContactId = active?.contacts?.id;
+  const activeResolvedArea = active ? resolveConversationArea(active) : undefined;
   useEffect(() => {
     setQuickMode(null);
     setQuickMsg(null);
-    refreshCrmContext(active?.contacts?.id, active ? resolveConversationArea(active) : undefined);
-  }, [active?.contacts?.id, active?.area, active?.conv_tags, refreshCrmContext, active]);
+    refreshCrmContext(activeContactId, activeResolvedArea);
+  }, [active?.id, activeContactId, activeResolvedArea, refreshCrmContext]);
   const isSite = active ? isSiteConversation(active) : false;
   const lastUser = active?.contacts?.last_interaction_at ? new Date(active.contacts.last_interaction_at).getTime() : 0;
   const windowState = isWa || isSite

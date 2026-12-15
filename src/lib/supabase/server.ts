@@ -80,7 +80,7 @@ export const getSessionContext = cache(async () => {
       user = data.user;
       if (user) {
         const expMs = (session.expires_at ?? 0) * 1000;
-        const ttl = expMs > 0 ? Math.min(60_000, Math.max(5_000, expMs - Date.now() - 10_000)) : 60_000;
+        const ttl = expMs > 0 ? Math.min(300_000, Math.max(5_000, expMs - Date.now() - 10_000)) : 300_000;
         userTokenCache.set(tokenKey, user, ttl);
       }
     }
@@ -255,7 +255,7 @@ export const getSessionContext = cache(async () => {
     }
 
     if (member) {
-      workspaceMemberCache.set(memberCacheKey, member, 60_000);
+      workspaceMemberCache.set(memberCacheKey, member, 180_000);
     }
   }
 
