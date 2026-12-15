@@ -1,8 +1,13 @@
 import "server-only";
 import { admin } from "../supabase/admin";
 import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
+import { createAppointment } from "../calendar/service";
+import { processScheduleTagsInReply } from "../calendar/invite";
+import { runCmsUnifiedAttendance } from "../cms/orchestrator";
+import { resolveChannelRouting } from "../crm/areas";
 import { extractQualifyTags } from "../crm/qualification";
 import { runAutomations } from "../crm/automation-runner";
+import { env } from "../env";
 import { isFeatureEnabled } from "../workspace/feature-keys";
 import { loadWorkspaceSettingsCached } from "../workspace/features";
 import { extractSiteBridgeCode } from "../webchat/public-leads";
@@ -21,8 +26,8 @@ export async function handleSiteAgentReply(opts: {
   const wsSettings = await loadWorkspaceSettingsCached(opts.workspaceId);
 
   const [{ data: contact }, { data: conv }] = await Promise.all([
-    db.from("contacts").select("id, name, opted_out_at").eq("id", opts.contactId).maybeSingle(),
-    db.from("conversations").select("id, status, bot_paused_until").eq("id", opts.conversationId).maybeSingle(),
+    db.from("contacts").select("id, name, email, opted_out_at").eq("id", opts.contactId).maybeSingle(),
+    db.from("conversations").select("id, status, bot_paused_until, empreendimento_id").eq("id", opts.conversationId).maybeSingle(),
   ]);
 
   if (!conv) return { reply: null, handoff: false };
@@ -36,15 +41,13 @@ export async function handleSiteAgentReply(opts: {
     return { reply: null, handoff: false };
   }
 
-  const agent = await findActiveAgentForChannel(opts.workspaceId, "whatsapp", { area: "commercial" });
-  if (!agent) {
-    return {
-      reply: "Recebemos sua mensagem! Nossa equipe responderá por aqui em instantes.",
-      handoff: false,
-    };
-  }
+  const webchatRouting = resolveChannelRouting(null, wsSettings, "webchat");
+  const agent = await findActiveAgentForChannel(opts.workspaceId, "whatsapp", {
+    preferredAgentId: webchatRouting.agent_id,
+    area: webchatRouting.area,
+  });
 
-  if (matchesHandoffKeyword(agent, opts.userMessage)) {
+  if (agent && matchesHandoffKeyword(agent, opts.userMessage)) {
     const handoffMsg = "Certo! Estou transferindo seu atendimento para um especialista da equipe.";
     await db
       .from("conversations")
@@ -72,18 +75,65 @@ export async function handleSiteAgentReply(opts: {
     history.push({ role: "user", content: opts.userMessage });
   }
 
-  const prompt = await buildAgentPrompt(agent, opts.userMessage, {
-    contactName: opts.contactName || (contact?.name as string | null) || "Visitante",
-    hasHistory: history.length > 1,
+  const resolvedContactName = opts.contactName || (contact?.name as string | null) || null;
+  const resolvedContactEmail = (contact as { email?: string | null } | null)?.email ?? null;
+
+  const cmsResult = await runCmsUnifiedAttendance({
+    workspaceId: opts.workspaceId,
+    channel: "webchat",
+    userMessage: opts.userMessage,
+    history,
+    conversationId: opts.conversationId,
+    sessionEmpreendimentoId: (conv as { empreendimento_id?: string | null }).empreendimento_id ?? null,
+    forceEmpreendimentoId: webchatRouting.empreendimento_id ?? null,
+    baseAgent: agent,
+    contactContext: {
+      contactId: opts.contactId,
+      contactName: resolvedContactName,
+      email: resolvedContactEmail,
+      portalUrl: `${env.appUrl}/portal/${opts.workspaceId}`,
+    },
   });
 
-  let rawReply = await generateReply({
-    systemPrompt: prompt,
-    history,
-    channel: "whatsapp",
+  let rawReply = "";
+  if (cmsResult.handled) {
+    rawReply = cmsResult.reply;
+  } else if (agent) {
+    const prompt = await buildAgentPrompt(agent, opts.userMessage, {
+      contactId: opts.contactId,
+      conversationId: opts.conversationId,
+      contactName: resolvedContactName || "Visitante",
+      email: resolvedContactEmail,
+      hasHistory: history.length > 1,
+    });
+
+    rawReply = await generateReply({
+      systemPrompt: prompt,
+      history,
+      channel: "whatsapp",
+      workspaceId: opts.workspaceId,
+      source: "site_webchat_agent",
+    });
+  } else {
+    return {
+      reply: "Recebemos sua mensagem! Nossa equipe responderá por aqui em instantes.",
+      handoff: false,
+    };
+  }
+
+  // Processa agendamentos [[SCHEDULE:ISO|Título|email]] com trava anti-repetição e convite real
+  const scheduleProcessed = await processScheduleTagsInReply({
+    reply: rawReply,
     workspaceId: opts.workspaceId,
-    source: "site_webchat_agent",
+    contactId: opts.contactId,
+    contactName: resolvedContactName,
+    contactEmail: resolvedContactEmail,
+    userMessage: opts.userMessage,
+    history,
+    appUrl: env.appUrl,
+    createAppointmentFn: createAppointment,
   });
+  rawReply = scheduleProcessed.reply;
 
   // Sempre remove marcações ocultas antes de devolver ao visitante
   rawReply = extractQualifyTags(rawReply).cleanText;

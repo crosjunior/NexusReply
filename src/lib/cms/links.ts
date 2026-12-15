@@ -188,7 +188,12 @@ export async function replaceUrlsWithTrackedLinks(
   for (const rawMatch of matches) {
     const cleanUrl = rawMatch.replace(/[.,;!?]+$/, "");
     const trailing = rawMatch.slice(cleanUrl.length);
-    if (!cleanUrl || cleanUrl.startsWith(`${base}/r/`) || cleanUrl.startsWith(`${base}/portal/`)) {
+    if (
+      !cleanUrl ||
+      cleanUrl.startsWith(`${base}/r/`) ||
+      cleanUrl.startsWith(`${base}/portal/`) ||
+      cleanUrl.startsWith(`${base}/api/public/appointments/`)
+    ) {
       continue;
     }
     const hint = opts.linkHints?.get(cleanUrl);
