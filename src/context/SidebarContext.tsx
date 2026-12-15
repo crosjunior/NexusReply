@@ -1,13 +1,14 @@
 "use client";
 
 import type React from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 interface SidebarContextType {
   isExpanded: boolean;
   isMobileOpen: boolean;
   isHovered: boolean;
   toggleSidebar: () => void;
+  setSidebarExpanded: (expanded: boolean, persist?: boolean) => void;
   toggleMobileSidebar: () => void;
   setIsHovered: (hovered: boolean) => void;
   setIsMobileOpen: (open: boolean) => void;
@@ -20,6 +21,7 @@ const SidebarContext = createContext<SidebarContextType>({
   isMobileOpen: false,
   isHovered: false,
   toggleSidebar: () => {},
+  setSidebarExpanded: () => {},
   toggleMobileSidebar: () => {},
   setIsHovered: () => {},
   setIsMobileOpen: () => {},
@@ -53,7 +55,18 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const toggleSidebar = () => {
+  const setSidebarExpanded = useCallback((expanded: boolean, persist = true) => {
+    setIsExpanded(expanded);
+    if (persist) {
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, expanded ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
     setIsExpanded((prev) => {
       const next = !prev;
       try {
@@ -63,11 +76,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       }
       return next;
     });
-  };
+  }, []);
 
-  const toggleMobileSidebar = () => {
+  const toggleMobileSidebar = useCallback(() => {
     setIsMobileOpen((prev) => !prev);
-  };
+  }, []);
 
   return (
     <SidebarContext.Provider
@@ -76,6 +89,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
         isMobileOpen,
         isHovered,
         toggleSidebar,
+        setSidebarExpanded,
         toggleMobileSidebar,
         setIsHovered,
         setIsMobileOpen,

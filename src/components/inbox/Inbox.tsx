@@ -1,7 +1,33 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, Send, Trash2, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus, Layers } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  ArrowUpRight,
+  Bot,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  FileText,
+  Globe,
+  Inbox as InboxIcon,
+  Kanban,
+  Layers,
+  LayoutGrid,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Send,
+  Ticket,
+  Trash2,
+  User,
+  X,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
   listWorkspaceConversationsAction,
@@ -23,6 +49,7 @@ import { applyTemplateVariables } from "@/lib/contacts/constants";
 import { fmtMoney } from "@/lib/crm/format";
 import { AREA_META, SERVICE_AREAS, resolveConversationArea, type ServiceArea } from "@/lib/crm/areas";
 import { useConfirm } from "@/context/ConfirmContext";
+import { useSidebar } from "@/context/SidebarContext";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/ChannelIcons";
 
 export { InstagramIcon, WhatsAppIcon };
@@ -99,10 +126,10 @@ function isArchivedConversation(c: Conv) {
 }
 
 const CHANNEL_FILTERS = [
-  { key: "all", label: "Todos" },
+  { key: "all", label: "Todos os canais" },
   { key: "whatsapp", label: "WhatsApp" },
   { key: "instagram", label: "Instagram" },
-  { key: "site", label: "Site" },
+  { key: "site", label: "Chatbot do Site" },
 ] as const;
 
 function timeAgo(iso: string) {
@@ -165,14 +192,16 @@ export function Inbox({
   );
   const useServerWorkspaceLoader = viewMode === "workspace" || effectiveWorkspaceIds.length > 1;
   const confirmDialog = useConfirm();
+  const { setSidebarExpanded } = useSidebar();
   const supabase = useMemo(() => createClient(), []);
   const [convs, setConvs] = useState<Conv[]>(() => initialConversations ?? []);
   const [areaFilter, setAreaFilter] = useState<ServiceArea | "all">(initialArea);
   const [queueFilter, setQueueFilter] = useState<string>(initialQueueId ?? "all");
-  const [pageLimit, setPageLimit] = useState(30);
+  const [pageLimit, setPageLimit] = useState(150);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [channelFilter, setChannelFilter] = useState<(typeof CHANNEL_FILTERS)[number]["key"]>("all");
   const [activeId, setActiveId] = useState<string | null>(initialConversationId ?? null);
+  const [leadsCollapsed, setLeadsCollapsed] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>(() => initialMessages ?? []);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -184,7 +213,10 @@ export function Inbox({
   );
   const realtimeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
-  const [showContext, setShowContext] = useState(true);
+  const [showContext, setShowContext] = useState(false);
+  const contextHoverRef = useRef(false);
+  const contextPinnedRef = useRef(false);
+  const contextAutoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [crmCtx, setCrmCtx] = useState<InboxCrmContext | null>(null);
   const [quickMode, setQuickMode] = useState<"deal" | "ticket" | null>(null);
   const [quickTitle, setQuickTitle] = useState("");
@@ -196,6 +228,37 @@ export function Inbox({
   const hasAreaColRef = useRef(true);
   const hasP3ColsRef = useRef(true);
   activeRef.current = activeId;
+
+  // Ao entrar no Inbox, recolhe o menu lateral esquerdo para ampliar a área de atendimento
+  useEffect(() => {
+    setSidebarExpanded(false, false);
+  }, [setSidebarExpanded]);
+
+  const clearContextAutoClose = useCallback(() => {
+    if (contextAutoCloseTimerRef.current) {
+      clearTimeout(contextAutoCloseTimerRef.current);
+      contextAutoCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleContextAutoClose = useCallback(() => {
+    clearContextAutoClose();
+    if (contextHoverRef.current || contextPinnedRef.current) return;
+    contextAutoCloseTimerRef.current = setTimeout(() => {
+      if (!contextHoverRef.current && !contextPinnedRef.current) {
+        setShowContext(false);
+      }
+    }, 3000);
+  }, [clearContextAutoClose]);
+
+  const handleToggleContext = useCallback(() => {
+    clearContextAutoClose();
+    setShowContext((prev) => {
+      const next = !prev;
+      contextPinnedRef.current = next;
+      return next;
+    });
+  }, [clearContextAutoClose]);
 
   useEffect(() => {
     setAreaFilter(initialArea);
@@ -210,7 +273,7 @@ export function Inbox({
     if (useServerWorkspaceLoader) {
       const res = await listWorkspaceConversationsAction({
         workspaceIds: effectiveWorkspaceIds,
-        filter,
+        filter: "all",
         queueId: queueFilter,
         limit: pageLimit,
         targetConversationId: activeRef.current,
@@ -257,13 +320,6 @@ export function Inbox({
         .eq("workspace_id", workspaceId)
         .order("last_message_at", { ascending: false })
         .limit(pageLimit);
-      if (filter === "archived") {
-        q = q.contains("conv_tags", ["archived"]);
-      } else if (filter === "no_reply") {
-        q = q.eq("status", "human").gt("unread_count", 0);
-      } else if (filter !== "all") {
-        q = q.eq("status", filter);
-      }
       if (queueFilter !== "all") q = q.eq("queue_id", queueFilter);
       return q;
     };
@@ -303,7 +359,7 @@ export function Inbox({
     }
 
     setConvs(list);
-  }, [supabase, workspaceId, filter, queueFilter, pageLimit, useServerWorkspaceLoader, effectiveWorkspaceIds]);
+  }, [supabase, workspaceId, queueFilter, pageLimit, useServerWorkspaceLoader, effectiveWorkspaceIds]);
 
   const loadMsgs = useCallback(
     async (id: string) => {
@@ -393,27 +449,104 @@ export function Inbox({
 
   const queueMap = useMemo(() => new Map(queues.map((q) => [q.id, q])), [queues]);
 
-  const visibleConvs = useMemo(() => {
-    if (filter === "archived") return convs.filter((c) => isArchivedConversation(c));
-    return convs.filter((c) => !isArchivedConversation(c));
-  }, [convs, filter]);
+  // Conversas filtradas por canal (respeitando se a aba atual é arquivadas ou ativas)
+  const channelCountBase = useMemo(() => {
+    const byArchive = filter === "archived"
+      ? convs.filter((c) => isArchivedConversation(c))
+      : convs.filter((c) => !isArchivedConversation(c));
+    if (areaFilter === "all") return byArchive;
+    return byArchive.filter((c) => resolveConversationArea(c) === areaFilter);
+  }, [convs, filter, areaFilter]);
 
-  const areaConvs = useMemo(() => {
-    if (areaFilter === "all") return visibleConvs;
-    return visibleConvs.filter((c) => resolveConversationArea(c) === areaFilter);
-  }, [visibleConvs, areaFilter]);
+  const channelCounts = useMemo(() => {
+    let whatsapp = 0;
+    let site = 0;
+    let instagram = 0;
+    for (const c of channelCountBase) {
+      if (isWaConversation(c)) whatsapp++;
+      else if (isSiteConversation(c)) site++;
+      else instagram++;
+    }
+    return {
+      all: channelCountBase.length,
+      whatsapp,
+      instagram,
+      site,
+    };
+  }, [channelCountBase]);
+
+  // Conversas filtradas por canal e área (base para contagem exata de cada tipo de atendimento)
+  const scopedByChannelAndArea = useMemo(() => {
+    return convs.filter((c) => {
+      if (channelFilter === "whatsapp" && !isWaConversation(c)) return false;
+      if (channelFilter === "site" && !isSiteConversation(c)) return false;
+      if (channelFilter === "instagram" && (isWaConversation(c) || isSiteConversation(c))) return false;
+      if (areaFilter !== "all" && resolveConversationArea(c) !== areaFilter) return false;
+      return true;
+    });
+  }, [convs, channelFilter, areaFilter]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<(typeof FILTERS)[number]["key"], number> = {
+      all: 0,
+      human: 0,
+      no_reply: 0,
+      bot: 0,
+      closed: 0,
+      archived: 0,
+    };
+    for (const c of scopedByChannelAndArea) {
+      if (isArchivedConversation(c)) {
+        counts.archived++;
+        continue;
+      }
+      counts.all++;
+      if (c.status === "human") {
+        counts.human++;
+        if (c.unread_count > 0) counts.no_reply++;
+      } else if (c.status === "bot") {
+        counts.bot++;
+      } else if (c.status === "closed") {
+        counts.closed++;
+      }
+    }
+    return counts;
+  }, [scopedByChannelAndArea]);
 
   const filteredConvs = useMemo(() => {
-    if (channelFilter === "all") return areaConvs;
-    return areaConvs.filter((c) => (channelFilter === "whatsapp" ? isWaConversation(c) : !isWaConversation(c)));
-  }, [areaConvs, channelFilter]);
-
-  const waCount = useMemo(() => areaConvs.filter((c) => isWaConversation(c)).length, [areaConvs]);
-  const igCount = areaConvs.length - waCount;
+    return scopedByChannelAndArea.filter((c) => {
+      const archived = isArchivedConversation(c);
+      if (filter === "archived") return archived;
+      if (archived) return false;
+      if (filter === "all") return true;
+      if (filter === "no_reply") return c.status === "human" && c.unread_count > 0;
+      return c.status === filter;
+    });
+  }, [scopedByChannelAndArea, filter]);
 
   const active = convs.find((c) => c.id === activeId);
   const activeArea: ServiceArea = active ? resolveConversationArea(active) : areaFilter === "all" ? "commercial" : areaFilter;
   const isWa = active ? isWaConversation(active) : false;
+
+  // Painel Visão 360°: vem aberto no desktop ao abrir/trocar de conversa e fecha em 3s se o mouse não estiver sobre ele
+  useEffect(() => {
+    clearContextAutoClose();
+    contextPinnedRef.current = false;
+    contextHoverRef.current = false;
+    if (!active?.id) {
+      setShowContext(false);
+      return;
+    }
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+      setShowContext(true);
+      scheduleContextAutoClose();
+    } else {
+      setShowContext(false);
+    }
+    return () => {
+      clearContextAutoClose();
+    };
+  }, [active?.id, clearContextAutoClose, scheduleContextAutoClose]);
 
   const refreshCrmContext = useCallback(async (contactId?: string, area?: ServiceArea) => {
     if (!contactId) {
@@ -444,7 +577,9 @@ export function Inbox({
   const channelTemplates = useMemo(
     () =>
       templates.filter(
-        (t) => t.channel === "all" || (!isSite && t.channel === (isWa ? "whatsapp" : "instagram")),
+        (t) =>
+          t.channel === "all" ||
+          (isSite ? t.channel === "site" : t.channel === (isWa ? "whatsapp" : "instagram")),
       ),
     [templates, isWa, isSite],
   );
@@ -473,7 +608,25 @@ export function Inbox({
     return c.contacts?.username ? `@${c.contacts.username}` : (c.contacts?.name ?? "Usuário");
   }
 
-  function handleArchiveConv(conv: Conv, archived: boolean) {
+  async function handleArchiveConv(conv: Conv, archived: boolean) {
+    const ok = await confirmDialog(
+      archived
+        ? {
+            title: "Arquivar conversa",
+            description: `Deseja arquivar a conversa com ${getContactDisplay(conv)}?\nEla será movida para a aba Arquivadas e poderá ser restaurada quando precisar.`,
+            confirmLabel: "Arquivar conversa",
+            cancelLabel: "Cancelar",
+            danger: false,
+          }
+        : {
+            title: "Restaurar conversa",
+            description: `Deseja restaurar a conversa com ${getContactDisplay(conv)} para a caixa principal?`,
+            confirmLabel: "Restaurar conversa",
+            cancelLabel: "Cancelar",
+            danger: false,
+          },
+    );
+    if (!ok) return;
     setError(null);
     start(async () => {
       const res = await archiveConversationAction(conv.id, archived);
@@ -508,45 +661,57 @@ export function Inbox({
   }
 
   return (
-    <div className="flex h-[calc(100dvh-7.5rem)] md:h-[calc(100dvh-3.5rem)]">
-      {/* Lista */}
-      <section className={`w-full flex-col border-r border-zinc-200 bg-white md:flex md:w-84 ${activeId ? "hidden" : "flex"}`}>
-        <div className="border-b border-zinc-200 p-3 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h1 className="text-lg font-semibold">
+    <div className="relative flex h-[calc(100dvh-7.5rem)] overflow-hidden md:h-[calc(100dvh-3.5rem)]">
+      {/* Rail recolhido do painel de leads (Desktop) */}
+      {leadsCollapsed && (
+        <aside className="hidden w-12 shrink-0 flex-col items-center gap-3 border-r border-zinc-200 bg-white py-3 md:flex">
+          <button
+            type="button"
+            onClick={() => setLeadsCollapsed(false)}
+            title="Expandir lista de leads"
+            aria-label="Expandir lista de leads"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand-300 bg-brand-50 text-brand-700 shadow-2xs transition hover:bg-brand-100"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+          <span
+            title={`${filteredConvs.length} conversas`}
+            className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold text-zinc-700"
+          >
+            {filteredConvs.length}
+          </span>
+        </aside>
+      )}
+
+      {/* Lista de leads / conversas */}
+      <section
+        className={`w-full flex-col border-r border-zinc-200 bg-white ${
+          leadsCollapsed
+            ? activeId
+              ? "hidden"
+              : "flex md:hidden"
+            : activeId
+              ? "hidden md:flex md:w-84"
+              : "flex md:w-84"
+        }`}
+      >
+        <div className="space-y-2.5 border-b border-zinc-200 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="truncate text-lg font-semibold">
               {areaFilter === "all" ? "Inbox" : `Inbox · ${AREA_META[areaFilter].shortLabel}`}
             </h1>
-            <span className="text-[11px] text-zinc-400">{filteredConvs.length} conversas</span>
-          </div>
-
-          {/* Seletor de Área: Todas / Comercial / Relacionamento / Visitantes */}
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1">
-            <button
-              type="button"
-              onClick={() => setAreaFilter("all")}
-              className={`rounded-md px-1.5 py-1 text-[10px] font-semibold transition ${
-                areaFilter === "all" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
-              }`}
-            >
-              Todas
-            </button>
-            {SERVICE_AREAS.map((ak) => {
-              const meta = AREA_META[ak];
-              const isSelected = areaFilter === ak;
-              return (
-                <button
-                  key={ak}
-                  type="button"
-                  onClick={() => setAreaFilter(ak)}
-                  className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-semibold transition ${
-                    isSelected ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
-                  <span className="truncate">{meta.shortLabel}</span>
-                </button>
-              );
-            })}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="text-[11px] text-zinc-400">{filteredConvs.length} conversas</span>
+              <button
+                type="button"
+                onClick={() => setLeadsCollapsed(true)}
+                title="Recolher lista de leads"
+                aria-label="Recolher lista de leads"
+                className="hidden h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 md:inline-flex"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
           {/* Filtro por Fila Operacional */}
@@ -571,41 +736,120 @@ export function Inbox({
             </div>
           )}
 
-          {/* Seletor de Canal: Todos / WhatsApp / Instagram */}
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1">
-            {CHANNEL_FILTERS.map((cf) => {
+          {/* Seletor de Canal: somente ícones + tooltip com nome do canal */}
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1">
+            {CHANNEL_FILTERS.map((cf, idx) => {
               const activeCh = channelFilter === cf.key;
-              const count = cf.key === "all" ? areaConvs.length : cf.key === "whatsapp" ? waCount : igCount;
+              const count = channelCounts[cf.key];
+              const tooltipText = `${cf.label} (${count})`;
+              const tipPos =
+                idx === 0
+                  ? "left-0"
+                  : idx === CHANNEL_FILTERS.length - 1
+                    ? "right-0"
+                    : "left-1/2 -translate-x-1/2";
               return (
                 <button
                   key={cf.key}
                   type="button"
                   onClick={() => setChannelFilter(cf.key)}
-                  className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-                    activeCh ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+                  title={tooltipText}
+                  aria-label={tooltipText}
+                  className={`group/tip relative flex items-center justify-center rounded-md py-1.5 transition ${
+                    activeCh
+                      ? "bg-white text-zinc-900 shadow-xs ring-1 ring-zinc-200/80"
+                      : "text-zinc-500 hover:bg-white/60 hover:text-zinc-900"
                   }`}
                 >
-                  {cf.key === "whatsapp" && <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-600" />}
-                  {cf.key === "instagram" && <InstagramIcon className="h-3.5 w-3.5 text-pink-600" />}
-                  <span>{cf.label}</span>
-                  <span className="text-[10px] opacity-60">({count})</span>
+                  {cf.key === "all" && <LayoutGrid className="h-4 w-4" />}
+                  {cf.key === "whatsapp" && <WhatsAppIcon className="h-4 w-4 text-emerald-600" />}
+                  {cf.key === "instagram" && <InstagramIcon className="h-4 w-4 text-pink-600" />}
+                  {cf.key === "site" && <Globe className="h-4 w-4 text-indigo-600" />}
+                  <span
+                    className={`pointer-events-none absolute -bottom-8 z-30 whitespace-nowrap rounded-md bg-zinc-900 px-2 py-1 text-[10px] font-medium text-white opacity-0 shadow-md transition-opacity group-hover/tip:opacity-100 ${tipPos}`}
+                  >
+                    {tooltipText}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {/* Filtro por Status */}
-          <div className="flex flex-wrap gap-1">
-            {FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFilter(f.key)}
-                className={`rounded-full px-2.5 py-1 text-xs ${filter === f.key ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600"}`}
-              >
-                {f.label}
-              </button>
-            ))}
+          {/* Seletor de Área abaixo dos canais (grid 2x2 sem cortar nomes) */}
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1">
+            <button
+              type="button"
+              onClick={() => setAreaFilter("all")}
+              className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                areaFilter === "all"
+                  ? "bg-white text-zinc-900 shadow-xs ring-1 ring-zinc-200/80"
+                  : "text-zinc-600 hover:bg-white/60 hover:text-zinc-900"
+              }`}
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400" />
+              <span>Todas as áreas</span>
+            </button>
+            {SERVICE_AREAS.map((ak) => {
+              const meta = AREA_META[ak];
+              const isSelected = areaFilter === ak;
+              return (
+                <button
+                  key={ak}
+                  type="button"
+                  onClick={() => setAreaFilter(ak)}
+                  className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                    isSelected
+                      ? "bg-white text-zinc-900 shadow-xs ring-1 ring-zinc-200/80"
+                      : "text-zinc-600 hover:bg-white/60 hover:text-zinc-900"
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${meta.dotClass}`} />
+                  <span>{meta.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Filtro por Tipo de Atendimento: ícone contextual + quantidade total (sem texto) + tooltip */}
+          <div className="grid grid-cols-6 gap-1">
+            {FILTERS.map((f, idx) => {
+              const isSelected = filter === f.key;
+              const count = statusCounts[f.key];
+              const tooltipText = `${f.label} (${count})`;
+              const tipPos =
+                idx === 0
+                  ? "left-0"
+                  : idx === FILTERS.length - 1
+                    ? "right-0"
+                    : "left-1/2 -translate-x-1/2";
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setFilter(f.key)}
+                  title={tooltipText}
+                  aria-label={tooltipText}
+                  className={`group/tip relative flex flex-col items-center justify-center gap-0.5 rounded-lg border py-1.5 text-[10px] font-bold transition ${
+                    isSelected
+                      ? "border-zinc-900 bg-zinc-900 text-white shadow-xs"
+                      : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 hover:bg-white hover:text-zinc-900"
+                  }`}
+                >
+                  {f.key === "all" && <InboxIcon className="h-3.5 w-3.5" />}
+                  {f.key === "human" && <User className="h-3.5 w-3.5" />}
+                  {f.key === "no_reply" && <Clock className="h-3.5 w-3.5" />}
+                  {f.key === "bot" && <Bot className="h-3.5 w-3.5" />}
+                  {f.key === "closed" && <CheckCircle2 className="h-3.5 w-3.5" />}
+                  {f.key === "archived" && <Archive className="h-3.5 w-3.5" />}
+                  <span className="leading-none">{count}</span>
+                  <span
+                    className={`pointer-events-none absolute -top-8 z-30 whitespace-nowrap rounded-md bg-zinc-900 px-2 py-1 text-[10px] font-medium text-white opacity-0 shadow-md transition-opacity group-hover/tip:opacity-100 ${tipPos}`}
+                  >
+                    {tooltipText}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -613,6 +857,8 @@ export function Inbox({
           {filteredConvs.length === 0 && <li className="p-6 text-center text-sm text-zinc-500">Nenhuma conversa.</li>}
           {filteredConvs.map((c) => {
             const isContactWa = isWaConversation(c);
+            const isContactSite = isSiteConversation(c);
+            const isSelected = activeId === c.id;
             const convArea = resolveConversationArea(c);
             const areaMeta = AREA_META[convArea];
             const convQueue = c.queue_id ? queueMap.get(c.queue_id) : undefined;
@@ -629,18 +875,28 @@ export function Inbox({
                       setActiveId(c.id);
                     }
                   }}
-                  className={`flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-zinc-50 ${activeId === c.id ? "bg-brand-50" : ""}`}
+                  className={`flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-zinc-50 ${isSelected ? "bg-brand-50" : ""}`}
                 >
-                  <Avatar src={c.contacts?.profile_pic} name={getContactDisplay(c)} isWa={isContactWa} />
+                  <Avatar src={c.contacts?.profile_pic} name={getContactDisplay(c)} isWa={isContactWa} isSite={isContactSite} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span
-                        title={isContactWa ? "WhatsApp" : "Instagram"}
+                        title={isContactWa ? "WhatsApp" : isContactSite ? "Chatbot do Site" : "Instagram"}
                         className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
-                          isContactWa ? "bg-emerald-100 text-emerald-700" : "bg-pink-100 text-pink-600"
+                          isContactWa
+                            ? "bg-emerald-100 text-emerald-700"
+                            : isContactSite
+                              ? "bg-indigo-100 text-indigo-700"
+                              : "bg-pink-100 text-pink-600"
                         }`}
                       >
-                        {isContactWa ? <WhatsAppIcon className="h-2.5 w-2.5" /> : <InstagramIcon className="h-2.5 w-2.5" />}
+                        {isContactWa ? (
+                          <WhatsAppIcon className="h-2.5 w-2.5" />
+                        ) : isContactSite ? (
+                          <Globe className="h-2.5 w-2.5" />
+                        ) : (
+                          <InstagramIcon className="h-2.5 w-2.5" />
+                        )}
                       </span>
                       <span className="truncate text-sm font-medium">{getContactDisplay(c)}</span>
                       <span className="ml-auto shrink-0 text-[11px] text-zinc-400">{timeAgo(c.last_message_at)}</span>
@@ -684,20 +940,20 @@ export function Inbox({
                           title={archived ? "Restaurar conversa" : "Arquivar conversa"}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleArchiveConv(c, !archived);
+                            void handleArchiveConv(c, !archived);
                           }}
                           className="rounded border border-zinc-200 bg-white p-1 text-zinc-500 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700"
                         >
                           {archived ? <ArchiveRestore className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
                         </button>
-                        {isAdmin && (
+                        {isAdmin && isSelected && (
                           <button
                             type="button"
                             disabled={pending}
                             title="Excluir conversa permanentemente"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleDeleteConv(c);
+                              void handleDeleteConv(c);
                             }}
                             className="rounded border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100"
                           >
@@ -715,10 +971,10 @@ export function Inbox({
             <li className="p-3 text-center">
               <button
                 type="button"
-                onClick={() => setPageLimit((p) => p + 30)}
+                onClick={() => setPageLimit((p) => p + 50)}
                 className="btn-secondary w-full justify-center text-xs"
               >
-                Carregar mais conversas (+30)
+                Carregar mais conversas (+50)
               </button>
             </li>
           )}
@@ -728,14 +984,36 @@ export function Inbox({
       {/* Conversa */}
       <section className={`min-w-0 flex-1 flex-col bg-zinc-50 ${activeId ? "flex" : "hidden md:flex"}`}>
         {!active ? (
-          <div className="m-auto text-sm text-zinc-500">Selecione uma conversa</div>
+          <div className="m-auto flex flex-col items-center gap-2 text-sm text-zinc-500">
+            <span>Selecione uma conversa</span>
+            {leadsCollapsed && (
+              <button
+                type="button"
+                onClick={() => setLeadsCollapsed(false)}
+                className="btn-secondary hidden text-xs md:inline-flex"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" /> Expandir lista de leads
+              </button>
+            )}
+          </div>
         ) : (
           <>
-            <header className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2">
+            <header className="flex flex-wrap items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2">
               <button className="btn-ghost px-2 md:hidden" onClick={() => setActiveId(null)} aria-label="Voltar">
                 <ArrowLeft className="h-4 w-4" />
               </button>
-              <Avatar src={active.contacts?.profile_pic} name={getContactDisplay(active)} isWa={isWa} />
+              {leadsCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setLeadsCollapsed(false)}
+                  title="Expandir lista de leads"
+                  aria-label="Expandir lista de leads"
+                  className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 md:inline-flex"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                </button>
+              )}
+              <Avatar src={active.contacts?.profile_pic} name={getContactDisplay(active)} isWa={isWa} isSite={isSite} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="truncate text-sm font-medium">{getContactDisplay(active)}</span>
@@ -745,6 +1023,10 @@ export function Inbox({
                   {isWa ? (
                     <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
                       <WhatsAppIcon className="h-3 w-3" /> WhatsApp
+                    </span>
+                  ) : isSite ? (
+                    <span className="inline-flex items-center gap-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                      <Globe className="h-3 w-3" /> Site
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded bg-pink-100 px-1.5 py-0.5 text-[10px] font-semibold text-pink-800">
@@ -769,48 +1051,48 @@ export function Inbox({
                   {active.contacts?.tags?.length ? active.contacts.tags.join(" · ") : (active.contacts?.name ?? "")}
                 </div>
               </div>
-              {active.status === "bot" ? (
-                <button className="btn-secondary text-xs" disabled={pending} onClick={() => start(() => setConversationStatus(active.id, "human").then(loadConvs))}>
-                  <User className="h-4 w-4" /> Assumir
-                </button>
-              ) : (
-                <button className="btn-secondary text-xs" disabled={pending} onClick={() => start(() => setConversationStatus(active.id, "bot").then(loadConvs))}>
-                  <Bot className="h-4 w-4" /> Devolver ao bot
-                </button>
-              )}
-              {active.status !== "closed" && (
-                <button className="btn-ghost px-2" title="Fechar conversa" onClick={() => start(() => setConversationStatus(active.id, "closed").then(loadConvs))}>
-                  <CheckCheck className="h-4 w-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-ghost px-2"
-                disabled={pending}
-                title={isArchivedConversation(active) ? "Restaurar conversa" : "Arquivar conversa"}
-                onClick={() => handleArchiveConv(active, !isArchivedConversation(active))}
-              >
-                {isArchivedConversation(active) ? <ArchiveRestore className="h-4 w-4 text-amber-700" /> : <Archive className="h-4 w-4" />}
-              </button>
-              {isAdmin && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {active.status === "bot" ? (
+                  <button className="btn-secondary text-xs" disabled={pending} onClick={() => start(() => setConversationStatus(active.id, "human").then(loadConvs))}>
+                    <User className="h-4 w-4" /> <span className="hidden sm:inline">Assumir</span>
+                  </button>
+                ) : (
+                  <button className="btn-secondary text-xs" disabled={pending} onClick={() => start(() => setConversationStatus(active.id, "bot").then(loadConvs))}>
+                    <Bot className="h-4 w-4" /> <span className="hidden sm:inline">Devolver ao bot</span>
+                  </button>
+                )}
+                {active.status !== "closed" && (
+                  <button className="btn-ghost px-2" title="Fechar conversa" onClick={() => start(() => setConversationStatus(active.id, "closed").then(loadConvs))}>
+                    <CheckCheck className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn-ghost px-2 text-red-600 hover:bg-red-50"
+                  className="btn-ghost px-2"
                   disabled={pending}
-                  title="Excluir conversa permanentemente"
-                  onClick={() => handleDeleteConv(active)}
+                  title={isArchivedConversation(active) ? "Restaurar conversa" : "Arquivar conversa"}
+                  onClick={() => void handleArchiveConv(active, !isArchivedConversation(active))}
                 >
-                  <Trash2 className="h-4 w-4" />
+                  {isArchivedConversation(active) ? <ArchiveRestore className="h-4 w-4 text-amber-700" /> : <Archive className="h-4 w-4" />}
                 </button>
-              )}
-              <button
-                type="button"
-                className={`btn-ghost px-2 ${showContext ? "bg-zinc-100 text-brand-700" : ""}`}
-                title="Contexto CRM"
-                onClick={() => setShowContext((v) => !v)}
-              >
-                <PanelRight className="h-4 w-4" />
-              </button>
+                {active.contacts && (
+                  <button
+                    type="button"
+                    onClick={handleToggleContext}
+                    title={showContext ? "Recolher Visão 360°" : "Expandir Visão 360°"}
+                    aria-label={showContext ? "Recolher Visão 360°" : "Expandir Visão 360°"}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                      showContext
+                        ? "border-brand-600 bg-brand-600 text-white shadow-sm ring-2 ring-brand-200 hover:bg-brand-700"
+                        : "border-brand-400 bg-brand-50 text-brand-700 shadow-xs ring-1 ring-brand-200 hover:bg-brand-100"
+                    }`}
+                  >
+                    {showContext ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+                    <span className="hidden sm:inline">Visão 360°</span>
+                    <span className="sm:hidden">360°</span>
+                  </button>
+                )}
+              </div>
             </header>
 
             <div className="flex-1 space-y-2 overflow-y-auto p-4">
@@ -907,7 +1189,13 @@ export function Inbox({
                   className="input flex-1"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={isWa ? "Responder no WhatsApp como equipe..." : "Responder no Instagram como equipe..."}
+                  placeholder={
+                    isWa
+                      ? "Responder no WhatsApp como equipe..."
+                      : isSite
+                        ? "Responder no chat do site como equipe..."
+                        : "Responder no Instagram como equipe..."
+                  }
                   disabled={windowState === "closed"}
                 />
                 <button
@@ -926,25 +1214,54 @@ export function Inbox({
       </section>
 
       {active && showContext && active.contacts && (
-        <aside className="hidden w-80 shrink-0 flex-col overflow-y-auto border-l border-zinc-200 bg-white p-4 lg:flex">
-          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-            <div>
-              <div className="text-xs font-bold uppercase text-zinc-400">
-                {activeArea === "public"
-                  ? "Contexto do Visitante"
-                  : activeArea === "relationship"
-                    ? "Relacionamento B2B"
-                    : "Visão CRM 360°"}
+        <>
+          <div
+            onClick={handleToggleContext}
+            className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            aria-hidden="true"
+          />
+          <aside
+            onMouseEnter={() => {
+              contextHoverRef.current = true;
+              clearContextAutoClose();
+            }}
+            onMouseLeave={() => {
+              contextHoverRef.current = false;
+              if (!contextPinnedRef.current && typeof window !== "undefined" && window.innerWidth >= 1024) {
+                scheduleContextAutoClose();
+              }
+            }}
+            className="fixed inset-y-0 right-0 z-40 flex w-[min(20rem,90vw)] shrink-0 flex-col overflow-y-auto border-l border-zinc-200 bg-white p-4 shadow-2xl lg:static lg:z-auto lg:w-80 lg:shadow-none"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase text-zinc-400">
+                  {activeArea === "public"
+                    ? "Contexto do Visitante"
+                    : activeArea === "relationship"
+                      ? "Relacionamento B2B"
+                      : "Visão CRM 360°"}
+                </div>
+                <div className="truncate text-sm font-bold text-zinc-900">{getContactDisplay(active)}</div>
               </div>
-              <div className="truncate text-sm font-bold text-zinc-900">{getContactDisplay(active)}</div>
+              <div className="flex shrink-0 items-center gap-1">
+                <a
+                  href={`/app/contacts/${active.contacts.id}`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50"
+                >
+                  360° <ExternalLink className="h-3 w-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={handleToggleContext}
+                  title="Recolher Visão 360°"
+                  aria-label="Recolher Visão 360°"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-            <a
-              href={`/app/contacts/${active.contacts.id}`}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50"
-            >
-              360° <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
 
           <div className="space-y-4 py-3 text-xs">
             {/* Roteamento: Área + Fila Operacional */}
@@ -1180,14 +1497,15 @@ export function Inbox({
                 {(crmCtx?.tickets.length ?? 0) === 0 && <p className="text-[11px] text-zinc-400">Nenhum chamado vinculado.</p>}
               </div>
             </div>
-          </div>
-        </aside>
+            </div>
+          </aside>
+        </>
       )}
     </div>
   );
 }
 
-function Avatar({ src, name, isWa }: { src?: string | null; name?: string | null; isWa?: boolean }) {
+function Avatar({ src, name, isWa, isSite }: { src?: string | null; name?: string | null; isWa?: boolean; isSite?: boolean }) {
   return (
     <div className="relative shrink-0">
       {src ? (
@@ -1196,7 +1514,11 @@ function Avatar({ src, name, isWa }: { src?: string | null; name?: string | null
       ) : (
         <div
           className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold ${
-            isWa ? "bg-emerald-100 text-emerald-700" : "bg-purple-100 text-purple-700"
+            isWa
+              ? "bg-emerald-100 text-emerald-700"
+              : isSite
+                ? "bg-indigo-100 text-indigo-700"
+                : "bg-purple-100 text-purple-700"
           }`}
         >
           {(name ?? "?").slice(0, 1).toUpperCase()}
@@ -1204,10 +1526,20 @@ function Avatar({ src, name, isWa }: { src?: string | null; name?: string | null
       )}
       <span
         className={`absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-white ${
-          isWa ? "bg-emerald-500 text-white" : "bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 text-white"
+          isWa
+            ? "bg-emerald-500 text-white"
+            : isSite
+              ? "bg-indigo-600 text-white"
+              : "bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 text-white"
         }`}
       >
-        {isWa ? <WhatsAppIcon className="h-2.5 w-2.5" /> : <InstagramIcon className="h-2.5 w-2.5" />}
+        {isWa ? (
+          <WhatsAppIcon className="h-2.5 w-2.5" />
+        ) : isSite ? (
+          <Globe className="h-2.5 w-2.5" />
+        ) : (
+          <InstagramIcon className="h-2.5 w-2.5" />
+        )}
       </span>
     </div>
   );

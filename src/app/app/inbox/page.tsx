@@ -27,7 +27,7 @@ export default async function InboxPage({
     .select(INBOX_CONV_SELECT)
     .in("workspace_id", scopeIds)
     .order("last_message_at", { ascending: false })
-    .limit(30);
+    .limit(150);
   if (initialQueueId) {
     convQuery = convQuery.eq("queue_id", initialQueueId);
   }
