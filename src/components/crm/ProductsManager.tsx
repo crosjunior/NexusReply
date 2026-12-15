@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Plus, Pencil, Trash2, Search, Package, Wrench, MapPin, Eye, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
 import { deleteProduct, saveProduct, type ProductInput } from "@/app/app/crm/actions";
@@ -86,6 +87,7 @@ export function ProductsManager({
   canDelete: boolean;
   ownershipOptions?: DomainOwnershipOptions;
 }) {
+  const confirmDialog = useConfirm();
   const [items, setItems] = useState<ProductRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
 
@@ -256,15 +258,21 @@ export function ProductsManager({
     });
   }
 
-  function remove(p: ProductRow) {
-    if (!confirm(`Excluir "${p.name}"?`)) return;
+  async function remove(p: ProductRow) {
+    const ok = await confirmDialog({
+      title: "Excluir item do catálogo",
+      description: `Deseja excluir "${p.name}"?`,
+      confirmLabel: "Excluir",
+      danger: true,
+    });
+    if (!ok) return;
     start(async () => {
       const r = await deleteProduct(p.id);
       if (!r.ok) {
-        alert(r.error);
+        setMsg({ ok: false, text: r.error });
       } else if (r.message) {
         setItems((prev) => prev.map((x) => (x.id === p.id ? { ...x, status: "inactive" } : x)));
-        alert(r.message);
+        setMsg({ ok: true, text: r.message });
       } else {
         setItems((prev) => prev.filter((x) => x.id !== p.id));
       }

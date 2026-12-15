@@ -28,6 +28,7 @@ import {
   rollbackAgentVersionAction,
   toggleAgentStatus,
 } from "@/app/app/agents/actions";
+import { useConfirm } from "@/context/ConfirmContext";
 import type { AgentData, AgentVersion } from "@/lib/agents/types";
 import { AREA_META, SERVICE_AREAS, normalizeArea, type ServiceArea } from "@/lib/crm/areas";
 
@@ -54,6 +55,7 @@ export function AgentEditor({
   knowledgeBases: KnowledgeBaseItem[];
   calendars: CalendarItem[];
 }) {
+  const confirmDialog = useConfirm();
   const router = useRouter();
   const [tab, setTab] = useState<"edit" | "history">("edit");
   const [isPending, startTransition] = useTransition();
@@ -226,14 +228,14 @@ export function AgentEditor({
   }
 
   // Restaurar Versão Antiga (Rollback)
-  function handleRollback(verNum: number) {
-    if (
-      !confirm(
-        `Tem certeza que deseja restaurar a Versão ${verNum}? Uma nova versão ativa será gerada e entrará em vigor imediatamente.`
-      )
-    ) {
-      return;
-    }
+  async function handleRollback(verNum: number) {
+    const ok = await confirmDialog({
+      title: `Restaurar Versão ${verNum}`,
+      description: `Tem certeza que deseja restaurar a Versão ${verNum}?\nUma nova versão ativa será gerada e entrará em vigor imediatamente.`,
+      confirmLabel: "Restaurar versão",
+      danger: false,
+    });
+    if (!ok) return;
 
     startTransition(async () => {
       const res = await rollbackAgentVersionAction(agent.id, verNum);

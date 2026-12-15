@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Image as ImageIcon, Layers, Plus, Save, Trash2, Upload } from "lucide-react";
 import { Feedback, Field, Modal } from "@/components/ui/Modal";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   deleteLpBannerAction,
   deleteLpBlocoAction,
@@ -28,6 +29,7 @@ export function CmsVisualLpTab({
   banners: LpBannerRow[];
   blocos: LpBlocoRow[];
 }) {
+  const confirmDialog = useConfirm();
   const [pending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -289,7 +291,18 @@ export function CmsVisualLpTab({
                   </button>
                   <button
                     type="button"
-                    onClick={() => startTransition(async () => { await deleteLpBannerAction(unit.id, b.id); })}
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: "Excluir banner",
+                        description: `Tem certeza que deseja excluir o banner "${b.titulo || "(Sem título)"}"? Esta ação não pode ser desfeita.`,
+                        confirmLabel: "Excluir banner",
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      startTransition(async () => {
+                        await deleteLpBannerAction(unit.id, b.id);
+                      });
+                    }}
                     className="btn-danger text-[11px] py-1 px-2"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -335,7 +348,18 @@ export function CmsVisualLpTab({
                   </button>
                   <button
                     type="button"
-                    onClick={() => startTransition(async () => { await deleteLpBlocoAction(unit.id, b.id); })}
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: "Excluir bloco de conteúdo",
+                        description: `Tem certeza que deseja excluir o bloco "${b.titulo || b.secao_chave}"? Esta ação não pode ser desfeita.`,
+                        confirmLabel: "Excluir bloco",
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      startTransition(async () => {
+                        await deleteLpBlocoAction(unit.id, b.id);
+                      });
+                    }}
                     className="btn-danger text-[11px] py-1 px-2"
                   >
                     <Trash2 className="h-3 w-3" />

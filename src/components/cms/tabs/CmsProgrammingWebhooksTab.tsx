@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Copy, Film, KeyRound, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
 import { Feedback, Field, Modal } from "@/components/ui/Modal";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   createIntegracaoSyncAction,
   deleteIntegracaoSyncAction,
@@ -24,6 +25,7 @@ export function CmsProgrammingWebhooksTab({
   programacao: ProgramacaoDinamicaRow[];
   integracoes: IntegracaoSyncRow[];
 }) {
+  const confirmDialog = useConfirm();
   const [pending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
@@ -173,7 +175,18 @@ export function CmsProgrammingWebhooksTab({
                   <button type="button" onClick={() => openProg(p)} className="btn-secondary text-[11px] py-1 px-2">Editar</button>
                   <button
                     type="button"
-                    onClick={() => startTransition(async () => { await deleteProgramacaoDinamicaAction(empreendimentoId, p.id); })}
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: "Excluir programação",
+                        description: `Tem certeza que deseja excluir a programação "${p.titulo}"? Esta ação não pode ser desfeita.`,
+                        confirmLabel: "Excluir",
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      startTransition(async () => {
+                        await deleteProgramacaoDinamicaAction(empreendimentoId, p.id);
+                      });
+                    }}
                     className="btn-danger text-[11px] py-1 px-2"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -250,7 +263,18 @@ export function CmsProgrammingWebhooksTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => startTransition(async () => { await deleteIntegracaoSyncAction(empreendimentoId, w.id); })}
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: "Excluir webhook de sincronização",
+                            description: `Tem certeza que deseja excluir o webhook "${w.nome}"? Sistemas externos que utilizam este endpoint perderão acesso imediatamente.`,
+                            confirmLabel: "Excluir webhook",
+                            danger: true,
+                          });
+                          if (!ok) return;
+                          startTransition(async () => {
+                            await deleteIntegracaoSyncAction(empreendimentoId, w.id);
+                          });
+                        }}
                         className="btn-danger text-[11px] py-1 px-2"
                       >
                         <Trash2 className="h-3 w-3" />

@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -75,6 +76,7 @@ export function MapsAdminClient({
   initialHistory,
 }: Props) {
   const router = useRouter();
+  const confirmDialog = useConfirm();
   const [isPending, startTransition] = useTransition();
   const [tab, setTab] = useState<AdminTab>("units");
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -561,8 +563,14 @@ export function MapsAdminClient({
                             {canDelete && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (!confirm(`Excluir a unidade ${u.code}?`)) return;
+                                onClick={async () => {
+                                  const ok = await confirmDialog({
+                                    title: "Excluir unidade do mapa",
+                                    description: `Tem certeza que deseja excluir a unidade ${u.code}? Esta ação não pode ser desfeita.`,
+                                    confirmLabel: "Excluir unidade",
+                                    danger: true,
+                                  });
+                                  if (!ok) return;
                                   startTransition(async () => {
                                     const res = await deleteMapUnitAction(u.id);
                                     setFeedback({ ok: res.ok, text: res.ok ? "Unidade excluída." : res.error });
@@ -660,8 +668,14 @@ export function MapsAdminClient({
                       {canDelete && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (!confirm(`Excluir o piso "${f.name}" e todas as suas unidades?`)) return;
+                          onClick={async () => {
+                            const ok = await confirmDialog({
+                              title: "Excluir piso do mapa",
+                              description: `Tem certeza que deseja excluir o piso "${f.name}" e todas as suas unidades? Esta ação não pode ser desfeita.`,
+                              confirmLabel: "Excluir piso",
+                              danger: true,
+                            });
+                            if (!ok) return;
                             startTransition(async () => {
                               const res = await deleteMapFloorAction(f.id);
                               setFeedback({ ok: res.ok, text: res.ok ? "Piso excluído." : res.error });

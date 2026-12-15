@@ -4,9 +4,11 @@ import { useState, useTransition } from "react";
 import { Pause, Play, Trash2, BarChart3, Edit3 } from "lucide-react";
 import Link from "next/link";
 import { deleteFlow, setFlowStatus } from "@/app/app/actions";
+import { useConfirm } from "@/context/ConfirmContext";
 import { FlowMetricsModal } from "./FlowMetricsModal";
 
 export function FlowRowActions({ id, name, status }: { id: string; name: string; status: string }) {
+  const confirmDialog = useConfirm();
   const [pending, start] = useTransition();
   const [metricsOpen, setMetricsOpen] = useState(false);
 
@@ -49,7 +51,15 @@ export function FlowRowActions({ id, name, status }: { id: string; name: string;
           className="btn-ghost px-2 text-zinc-400 hover:text-red-600"
           disabled={pending}
           title="Excluir regra"
-          onClick={() => confirm(`Excluir permanentemente o fluxo "${name}"?`) && start(() => deleteFlow(id))}
+          onClick={async () => {
+            const ok = await confirmDialog({
+              title: "Excluir fluxo permanentemente",
+              description: `Excluir permanentemente o fluxo "${name}"?\nEsta ação não pode ser desfeita.`,
+              confirmLabel: "Excluir fluxo",
+              danger: true,
+            });
+            if (ok) start(() => deleteFlow(id));
+          }}
         >
           <Trash2 className="h-4 w-4" />
         </button>

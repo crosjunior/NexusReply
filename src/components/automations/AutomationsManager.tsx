@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { Plus, Play, Pause, Trash2, Pencil, FlaskConical, X, Sparkles } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
 import { deleteAutomation, dryRunAutomation, saveAutomation, setAutomationStatus, type AutomationInput } from "@/app/app/automations/actions";
@@ -85,6 +86,7 @@ const TEMPLATES: AutomationInput[] = [
 const EMPTY: AutomationInput = { name: "", trigger_type: "ticket_created", conditions: [], actions: [{ type: "notify", params: { title: "" } }], status: "draft" };
 
 export function AutomationsManager({ initial, runs, canEdit, canPublish }: { initial: AutomationRow[]; runs: RunRow[]; canEdit: boolean; canPublish: boolean }) {
+  const confirmDialog = useConfirm();
   const [items, setItems] = useState<AutomationRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
   const [open, setOpen] = useState(false);
@@ -136,8 +138,14 @@ export function AutomationsManager({ initial, runs, canEdit, canPublish }: { ini
     });
   }
 
-  function removeAutomation(a: AutomationRow) {
-    if (!confirm(`Excluir "${a.name}"?`)) return;
+  async function removeAutomation(a: AutomationRow) {
+    const ok = await confirmDialog({
+      title: "Excluir automação",
+      description: `Deseja excluir permanentemente a automação "${a.name}"?`,
+      confirmLabel: "Excluir automação",
+      danger: true,
+    });
+    if (!ok) return;
     const prevItems = items;
     setItems((prev) => prev.filter((x) => x.id !== a.id));
     start(async () => {

@@ -26,6 +26,7 @@ import {
   FolderKanban,
   X,
 } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   CompanySwitcherBanner,
   type CompanyGroupsData,
@@ -430,6 +431,7 @@ export function CompanyAdminManager({
   currentUserId?: string;
   canViewAudit?: boolean;
 }) {
+  const confirmDialog = useConfirm();
   const [tab, setTab] = useState<AdminTab>(() => resolveInitialTab(initialTab));
   const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => {
@@ -1309,8 +1311,14 @@ export function CompanyAdminManager({
                       <button
                         type="button"
                         title="Excluir equipe"
-                        onClick={() => {
-                          if (!confirm(`Excluir a equipe "${t.name}"?`)) return;
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: "Excluir equipe",
+                            description: `Tem certeza que deseja excluir a equipe "${t.name}"? Esta ação não pode ser desfeita.`,
+                            confirmLabel: "Excluir equipe",
+                            danger: true,
+                          });
+                          if (!ok) return;
                           run(() => deleteTeam(t.id), "Equipe removida.");
                         }}
                         className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
@@ -1428,8 +1436,14 @@ export function CompanyAdminManager({
                       <button
                         type="button"
                         title="Excluir fila"
-                        onClick={() => {
-                          if (!confirm(`Excluir a fila "${q.name}"?`)) return;
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: "Excluir fila de atendimento",
+                            description: `Tem certeza que deseja excluir a fila "${q.name}"? Esta ação não pode ser desfeita.`,
+                            confirmLabel: "Excluir fila",
+                            danger: true,
+                          });
+                          if (!ok) return;
                           run(() => deleteQueue(q.id), "Fila removida.");
                         }}
                         className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
@@ -1635,7 +1649,21 @@ export function CompanyAdminManager({
                       </div>
                     </div>
                     {canManageCompany && (
-                      <button onClick={() => run(() => deleteCustomField(cf.id), "Campo removido.")} className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600">
+                      <button
+                        type="button"
+                        title="Excluir campo customizado"
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: "Excluir campo customizado",
+                            description: `Tem certeza que deseja excluir o campo "${cf.label}" (${cf.object}.${cf.key})? Esta ação não pode ser desfeita.`,
+                            confirmLabel: "Excluir campo",
+                            danger: true,
+                          });
+                          if (!ok) return;
+                          run(() => deleteCustomField(cf.id), "Campo removido.");
+                        }}
+                        className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                      >
                         <Trash2 className="h-4 w-4" />
                       </button>
                     )}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   ShieldCheck,
   Search,
@@ -49,6 +50,7 @@ export interface AdminUserRow {
 }
 
 export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow[] }) {
+  const confirmDialog = useConfirm();
   const [users, setUsers] = useState<AdminUserRow[]>(initialUsers);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "trial" | "unlimited" | "expired" | "blocked">("all");
@@ -74,8 +76,14 @@ export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow
     return true;
   });
 
-  const handleToggleBlock = (userRow: AdminUserRow) => {
-    if (!confirm(`Deseja ${userRow.isBlocked ? "desbloquear" : "bloquear"} o usuário ${userRow.email}?`)) return;
+  const handleToggleBlock = async (userRow: AdminUserRow) => {
+    const ok = await confirmDialog({
+      title: userRow.isBlocked ? "Desbloquear usuário" : "Bloquear usuário",
+      description: `Deseja ${userRow.isBlocked ? "desbloquear" : "bloquear"} o usuário ${userRow.email}?`,
+      confirmLabel: userRow.isBlocked ? "Desbloquear" : "Bloquear",
+      danger: !userRow.isBlocked,
+    });
+    if (!ok) return;
     startTransition(async () => {
       try {
         const res = await toggleUserBlockAction(userRow.workspaceId, userRow.isBlocked);
@@ -92,9 +100,15 @@ export function AdminUsersManager({ initialUsers }: { initialUsers: AdminUserRow
     });
   };
 
-  const handleToggleUnlimited = (userRow: AdminUserRow) => {
+  const handleToggleUnlimited = async (userRow: AdminUserRow) => {
     const actionName = userRow.isUnlimited ? "remover privilégios VIP/Ilimitado" : "conceder acesso VIP ILIMITADO";
-    if (!confirm(`Deseja ${actionName} para ${userRow.email}?`)) return;
+    const ok = await confirmDialog({
+      title: userRow.isUnlimited ? "Remover acesso VIP" : "Conceder acesso VIP ilimitado",
+      description: `Deseja ${actionName} para ${userRow.email}?`,
+      confirmLabel: userRow.isUnlimited ? "Remover VIP" : "Conceder VIP",
+      danger: userRow.isUnlimited,
+    });
+    if (!ok) return;
     startTransition(async () => {
       try {
         const res = await toggleUserUnlimitedAction(userRow.workspaceId, userRow.isUnlimited);

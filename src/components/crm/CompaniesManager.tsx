@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Plus, Pencil, Archive, Search, Building2, Download } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/page";
 import { archiveCompany, saveCompany, type CompanyInput } from "@/app/app/crm/actions";
@@ -60,6 +61,7 @@ export function CompaniesManager({
   canExport?: boolean;
   ownershipOptions?: DomainOwnershipOptions;
 }) {
+  const confirmDialog = useConfirm();
   const [items, setItems] = useState<CompanyRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
   const [q, setQ] = useState("");
@@ -166,15 +168,21 @@ export function CompaniesManager({
     });
   }
 
-  function archive(c: CompanyRow) {
-    if (!confirm(`Arquivar o cliente "${c.trade_name || c.name}"? Ele deixará de aparecer nas listas.`)) return;
+  async function archive(c: CompanyRow) {
+    const ok = await confirmDialog({
+      title: "Arquivar cliente",
+      description: `Arquivar o cliente "${c.trade_name || c.name}"?\nEle deixará de aparecer nas listas ativas.`,
+      confirmLabel: "Arquivar cliente",
+      danger: true,
+    });
+    if (!ok) return;
     const prevItems = items;
     setItems((prev) => prev.filter((x) => x.id !== c.id));
     start(async () => {
       const r = await archiveCompany(c.id);
       if (!r.ok) {
         setItems(prevItems);
-        alert(r.error);
+        setMsg({ ok: false, text: r.error });
       }
     });
   }

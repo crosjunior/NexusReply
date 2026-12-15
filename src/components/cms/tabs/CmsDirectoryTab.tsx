@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { Plus, Search, Store, Trash2 } from "lucide-react";
 import { Feedback, Field, Modal } from "@/components/ui/Modal";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   deleteDiretorioItemAction,
   saveDiretorioItemAction,
@@ -17,6 +18,7 @@ export function CmsDirectoryTab({
   empreendimentoId: string;
   items: DiretorioItemRow[];
 }) {
+  const confirmDialog = useConfirm();
   const [pending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [filter, setFilter] = useState("");
@@ -163,11 +165,18 @@ export function CmsDirectoryTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={async () => {
+                    const ok = await confirmDialog({
+                      title: "Excluir item do diretório",
+                      description: `Tem certeza que deseja excluir "${item.nome}" do diretório? Esta ação não pode ser desfeita.`,
+                      confirmLabel: "Excluir item",
+                      danger: true,
+                    });
+                    if (!ok) return;
                     startTransition(async () => {
                       await deleteDiretorioItemAction(empreendimentoId, item.id);
-                    })
-                  }
+                    });
+                  }}
                   className="btn-danger p-1.5"
                   aria-label="Excluir"
                 >

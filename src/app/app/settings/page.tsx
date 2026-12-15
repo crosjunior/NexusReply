@@ -1,6 +1,7 @@
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { disconnectAccount } from "../actions";
+import { ConfirmActionButton } from "@/components/ui/ConfirmActionButton";
 import { env } from "@/lib/env";
 import { EvolutionWhatsAppCard } from "@/components/settings/EvolutionWhatsAppCard";
 import { WhatsAppCard } from "@/components/settings/WhatsAppCard";
@@ -181,9 +182,16 @@ export default async function SettingsPage({
                     {a.token_expires_at && ` · token até ${new Date(a.token_expires_at).toLocaleDateString("pt-BR")}`}
                   </div>
                 </div>
-                <form action={disconnectAccount.bind(null, a.id)}>
-                  <button className="btn-danger text-xs">Desconectar</button>
-                </form>
+                <ConfirmActionButton
+                  action={disconnectAccount.bind(null, a.id)}
+                  title="Desconectar conta do Instagram"
+                  description={`Deseja desconectar a conta @${a.username}? Os fluxos vinculados a este perfil deixarão de responder até nova conexão.`}
+                  confirmLabel="Desconectar"
+                  danger
+                  className="btn-danger text-xs"
+                >
+                  Desconectar
+                </ConfirmActionButton>
               </div>
 
               {a.status === "active" && (

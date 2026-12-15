@@ -12,8 +12,10 @@ import {
 import type { AppointmentTypeRow } from "@/lib/calendar/types";
 import { Feedback } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/page";
+import { useConfirm } from "@/context/ConfirmContext";
 
 export function UserCalendarConnectCard() {
+  const confirmDialog = useConfirm();
   const [loaded, setLoaded] = useState(false);
   const [connections, setConnections] = useState<UserCalendarSummary[]>([]);
   const [types, setTypes] = useState<AppointmentTypeRow[]>([]);
@@ -53,7 +55,14 @@ export function UserCalendarConnectCard() {
     };
   }, []);
 
-  function handleDisconnect(id: string) {
+  async function handleDisconnect(id: string, label?: string) {
+    const ok = await confirmDialog({
+      title: "Desconectar agenda",
+      description: `Deseja desconectar ${label ? `a agenda "${label}"` : "esta agenda"}? O agente deixará de consultar horários nesta conta até nova conexão.`,
+      confirmLabel: "Desconectar",
+      danger: true,
+    });
+    if (!ok) return;
     setFeedback(null);
     startTransition(async () => {
       const res = await disconnectUserCalendarAction(id);
@@ -89,7 +98,14 @@ export function UserCalendarConnectCard() {
     });
   }
 
-  function handleDeleteType(id: string) {
+  async function handleDeleteType(id: string, typeName?: string) {
+    const ok = await confirmDialog({
+      title: "Excluir tipo de agendamento",
+      description: `Tem certeza que deseja excluir o tipo de agendamento ${typeName ? `"${typeName}"` : "selecionado"}? Esta ação não pode ser desfeita.`,
+      confirmLabel: "Excluir",
+      danger: true,
+    });
+    if (!ok) return;
     setFeedback(null);
     startTransition(async () => {
       const res = await deleteAppointmentTypeAction(id);
@@ -163,7 +179,7 @@ export function UserCalendarConnectCard() {
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => handleDisconnect(c.id)}
+                onClick={() => void handleDisconnect(c.id, c.account_email)}
                 className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
                 title="Desconectar agenda"
               >
@@ -190,7 +206,7 @@ export function UserCalendarConnectCard() {
                   <button
                     type="button"
                     disabled={pending}
-                    onClick={() => handleDeleteType(t.id)}
+                    onClick={() => void handleDeleteType(t.id, t.name)}
                     className="rounded p-1 text-zinc-400 hover:text-red-600"
                     title="Remover tipo"
                   >

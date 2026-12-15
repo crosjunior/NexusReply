@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useTransition } from "react";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   QrCode,
   Smartphone,
@@ -46,6 +47,7 @@ export function EvolutionWhatsAppCard({
 }: {
   initialConnections: EvolutionState[];
 }) {
+  const confirmDialog = useConfirm();
   const [connections, setConnections] = useState<EvolutionState[]>(initialConnections);
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -195,8 +197,14 @@ export function EvolutionWhatsAppCard({
     });
   }
 
-  function handleDisconnect(instanceName: string) {
-    if (!confirm(`Deseja desconectar a sessão do WhatsApp na instância ${instanceName}?`)) return;
+  async function handleDisconnect(instanceName: string) {
+    const ok = await confirmDialog({
+      title: "Desconectar sessão do WhatsApp",
+      description: `Deseja desconectar a sessão do WhatsApp na instância ${instanceName}?`,
+      confirmLabel: "Desconectar",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await disconnectInstance(instanceName);
       if (res.ok) {
@@ -211,14 +219,14 @@ export function EvolutionWhatsAppCard({
     });
   }
 
-  function handleDelete(conn: EvolutionState) {
-    if (
-      !confirm(
-        `Excluir a conexão "${conn.displayName}" (${conn.instanceName})?\n\nA instância será removida da Evolution API e você poderá criar outra conexão com um novo número. O histórico de conversas no Inbox será preservado.`,
-      )
-    ) {
-      return;
-    }
+  async function handleDelete(conn: EvolutionState) {
+    const ok = await confirmDialog({
+      title: "Excluir conexão WhatsApp",
+      description: `Excluir a conexão "${conn.displayName}" (${conn.instanceName})?\n\nA instância será removida da Evolution API e você poderá criar outra conexão com um novo número. O histórico de conversas no Inbox será preservado.`,
+      confirmLabel: "Excluir conexão",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await deleteEvolutionConnectionAction(conn.instanceName);
       if (res.ok) {

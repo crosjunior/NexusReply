@@ -26,6 +26,7 @@ import {
   X,
   Phone,
 } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   fetchWhatsappChannels,
   createWhatsappChannelAction,
@@ -53,6 +54,7 @@ export function WhatsappConnectionsManager({
   initialChannels?: WhatsappChannel[];
   whatsappEnabled?: boolean;
 }) {
+  const confirmDialog = useConfirm();
   const [channels, setChannels] = useState<WhatsappChannel[]>(initialChannels);
   const [loading, setLoading] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
@@ -206,9 +208,13 @@ export function WhatsappConnectionsManager({
   };
 
   const handleDelete = async (channel: WhatsappChannel) => {
-    if (!confirm(`Tem certeza que deseja excluir o canal ${channel.name} (${channel.phoneNumber || "novo"})?`)) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "Excluir canal WhatsApp",
+      description: `Tem certeza que deseja excluir o canal ${channel.name} (${channel.phoneNumber || "novo"})?\nEsta ação não pode ser desfeita.`,
+      confirmLabel: "Excluir canal",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       await deleteWhatsappChannelAction(channel.id);
       await reloadChannels();

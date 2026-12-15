@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { Plus, CheckCircle2, Circle, Trash2, Phone, Users, ListChecks, MessageSquare, StickyNote, Mail } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
 import { deleteActivity, saveActivity, toggleActivity, type ActivityInput } from "@/app/app/crm/actions";
@@ -71,6 +72,7 @@ export function ActivitiesManager({
   isWorkspaceMode?: boolean;
   companyNameById?: Record<string, string>;
 }) {
+  const confirmDialog = useConfirm();
   const [items, setItems] = useState<ActivityRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>(compact ? "all" : "mine");
@@ -150,8 +152,14 @@ export function ActivitiesManager({
     });
   }
 
-  function remove(a: ActivityRow) {
-    if (!confirm("Excluir esta atividade?")) return;
+  async function remove(a: ActivityRow) {
+    const ok = await confirmDialog({
+      title: "Excluir atividade",
+      description: `Deseja excluir permanentemente a atividade "${a.title}"?`,
+      confirmLabel: "Excluir atividade",
+      danger: true,
+    });
+    if (!ok) return;
     const prevItems = items;
     setItems((prev) => prev.filter((x) => x.id !== a.id));
     start(async () => {

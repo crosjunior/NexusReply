@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { FileText, Plus, Pencil, Trash2, Sparkles, Copy, Check } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { TEMPLATE_CATEGORIES } from "@/lib/contacts/constants";
 import {
   type MessageTemplateRow,
@@ -25,6 +26,7 @@ export function TemplatesManager({
   initialTemplates: MessageTemplateRow[];
   migrationPending: boolean;
 }) {
+  const confirmDialog = useConfirm();
   const [templates, setTemplates] = useState<MessageTemplateRow[]>(initialTemplates);
   const [isPending, startTransition] = useTransition();
   const [channelFilter, setChannelFilter] = useState<"all" | "whatsapp" | "instagram">("all");
@@ -81,8 +83,14 @@ export function TemplatesManager({
     setFeedback({ type: "success", text: `Template "${saved.name}" salvo com sucesso!` });
   }
 
-  function handleDelete(t: MessageTemplateRow) {
-    if (!confirm(`Excluir o template "${t.name}"?`)) return;
+  async function handleDelete(t: MessageTemplateRow) {
+    const ok = await confirmDialog({
+      title: "Excluir template",
+      description: `Deseja excluir permanentemente o template "${t.name}"?`,
+      confirmLabel: "Excluir template",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await deleteMessageTemplateAction(t.id);
       if (res.ok) {

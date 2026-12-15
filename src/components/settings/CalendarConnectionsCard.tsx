@@ -1,7 +1,9 @@
 "use client";
 
+import { useTransition } from "react";
 import { Calendar, CheckCircle2, Mail, Trash2 } from "lucide-react";
 import { disconnectCalendar, saveCalendarConnection } from "@/app/app/connections/actions";
+import { useConfirm } from "@/context/ConfirmContext";
 
 export interface CalendarConnectionSummary {
   id: string;
@@ -19,6 +21,22 @@ export function CalendarConnectionsCard({
 }: {
   connections: CalendarConnectionSummary[];
 }) {
+  const confirmDialog = useConfirm();
+  const [pending, startTransition] = useTransition();
+
+  async function handleDisconnect(c: CalendarConnectionSummary) {
+    const ok = await confirmDialog({
+      title: "Desconectar agenda",
+      description: `Deseja desconectar a agenda "${c.account_email}"? O agente não conseguirá enviar novos convites por esta conta até que seja reconectada.`,
+      confirmLabel: "Desconectar",
+      danger: true,
+    });
+    if (!ok) return;
+    startTransition(async () => {
+      await disconnectCalendar(c.id);
+    });
+  }
+
   return (
     <div className="space-y-4 pt-4 border-t border-zinc-200">
       <div>
@@ -55,15 +73,15 @@ export function CalendarConnectionsCard({
                   </p>
                 </div>
               </div>
-              <form action={disconnectCalendar.bind(null, c.id)}>
-                <button
-                  type="submit"
-                  className="text-zinc-400 hover:text-red-600 p-1.5 transition-colors"
-                  title="Desconectar agenda"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </form>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => void handleDisconnect(c)}
+                className="text-zinc-400 hover:text-red-600 p-1.5 transition-colors disabled:opacity-50"
+                title="Desconectar agenda"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
             </div>
           ))}
         </div>

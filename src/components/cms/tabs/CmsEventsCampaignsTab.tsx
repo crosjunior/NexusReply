@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Calendar, Plus, Tag, Trash2 } from "lucide-react";
 import { Feedback, Field, Modal } from "@/components/ui/Modal";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   deleteAgendaEventoAction,
   deleteCampanhaOfertaAction,
@@ -34,6 +35,7 @@ export function CmsEventsCampaignsTab({
   eventos: AgendaEventoRow[];
   campanhas: CampanhaOfertaRow[];
 }) {
+  const confirmDialog = useConfirm();
   const [pending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -171,7 +173,18 @@ export function CmsEventsCampaignsTab({
                     <button type="button" onClick={() => openEvento(e)} className="btn-secondary text-[11px] py-1 px-2">Editar</button>
                     <button
                       type="button"
-                      onClick={() => startTransition(async () => { await deleteAgendaEventoAction(empreendimentoId, e.id); })}
+                      onClick={async () => {
+                        const ok = await confirmDialog({
+                          title: "Excluir evento",
+                          description: `Tem certeza que deseja excluir o evento "${e.titulo}"? Esta ação não pode ser desfeita.`,
+                          confirmLabel: "Excluir evento",
+                          danger: true,
+                        });
+                        if (!ok) return;
+                        startTransition(async () => {
+                          await deleteAgendaEventoAction(empreendimentoId, e.id);
+                        });
+                      }}
                       className="btn-danger text-[11px] py-1 px-2"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -210,7 +223,18 @@ export function CmsEventsCampaignsTab({
                     <button type="button" onClick={() => openCampanha(c)} className="btn-secondary text-[11px] py-1 px-2">Editar</button>
                     <button
                       type="button"
-                      onClick={() => startTransition(async () => { await deleteCampanhaOfertaAction(empreendimentoId, c.id); })}
+                      onClick={async () => {
+                        const ok = await confirmDialog({
+                          title: "Excluir campanha",
+                          description: `Tem certeza que deseja excluir a campanha "${c.titulo}"? Esta ação não pode ser desfeita.`,
+                          confirmLabel: "Excluir campanha",
+                          danger: true,
+                        });
+                        if (!ok) return;
+                        startTransition(async () => {
+                          await deleteCampanhaOfertaAction(empreendimentoId, c.id);
+                        });
+                      }}
                       className="btn-danger text-[11px] py-1 px-2"
                     >
                       <Trash2 className="h-3 w-3" />

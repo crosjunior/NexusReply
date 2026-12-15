@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   saveWhatsAppAccount,
   disconnectWhatsAppAccount,
@@ -38,6 +39,7 @@ export function WhatsAppCard({
   webhookUrl: string;
   verifyToken: string;
 }) {
+  const confirmDialog = useConfirm();
   const [accounts, setAccounts] = useState<WaAccount[]>(initialAccounts);
   const [showForm, setShowForm] = useState(initialAccounts.length === 0);
   const [loading, setLoading] = useState(false);
@@ -78,7 +80,14 @@ export function WhatsAppCard({
     }
   }
 
-  function handleDisconnect(id: string) {
+  async function handleDisconnect(id: string) {
+    const ok = await confirmDialog({
+      title: "Desconectar WhatsApp Oficial",
+      description: "Deseja desconectar esta conta do WhatsApp Oficial? Você poderá reconectá-la posteriormente.",
+      confirmLabel: "Desconectar",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       await disconnectWhatsAppAccount(id);
       setAccounts((prev) => prev.map((a) => (a.id === id ? { ...a, status: "disconnected" } : a)));
@@ -86,14 +95,14 @@ export function WhatsAppCard({
     });
   }
 
-  function handleDelete(acc: WaAccount) {
-    if (
-      !confirm(
-        `Excluir a conexão oficial "${acc.name || acc.display_phone_number || acc.phone_number_id}"?\n\nO histórico de conversas será preservado e você poderá cadastrar outro número.`,
-      )
-    ) {
-      return;
-    }
+  async function handleDelete(acc: WaAccount) {
+    const ok = await confirmDialog({
+      title: "Excluir conexão WhatsApp Oficial",
+      description: `Excluir a conexão oficial "${acc.name || acc.display_phone_number || acc.phone_number_id}"?\n\nO histórico de conversas será preservado e você poderá cadastrar outro número.`,
+      confirmLabel: "Excluir conexão",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await deleteWhatsAppAccount(acc.id);
       if (res.ok) {

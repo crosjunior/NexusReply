@@ -16,6 +16,7 @@ import { toggleAgentStatus, deleteAgent } from "./actions";
 import type { AgentGuardrails, AgentVersion } from "@/lib/agents/types";
 import { ProactiveRulesManager } from "@/components/agents/ProactiveRulesManager";
 import { AgentDashboardButton } from "@/components/agents/AgentDashboardButton";
+import { ConfirmActionButton } from "@/components/ui/ConfirmActionButton";
 
 export default async function AgentsPage() {
   const { workspaceId } = await requireSession();
@@ -125,11 +126,18 @@ export default async function AgentsPage() {
             </form>
           </div>
 
-          <form action={deleteAgent.bind(null, agent.id)}>
-            <button className="btn-ghost text-red-500 hover:text-red-700 text-xs p-1.5" title="Excluir agente">
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </form>
+          <ConfirmActionButton
+            action={deleteAgent.bind(null, agent.id)}
+            title="Excluir agente de IA"
+            description={`Tem certeza que deseja excluir permanentemente o agente "${agent.name}"? Todas as configurações e versões deste agente serão removidas.`}
+            confirmLabel="Excluir agente"
+            danger
+            className="btn-ghost text-red-500 hover:text-red-700 text-xs p-1.5"
+            buttonTitle="Excluir agente"
+            ariaLabel={`Excluir agente ${agent.name}`}
+          >
+            <Trash2 className="h-4 w-4" />
+          </ConfirmActionButton>
         </div>
       </div>
     );

@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Save, Trash2 } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { Field, Feedback, Modal } from "@/components/ui/Modal";
 import { deleteDeal, moveDealStage, saveDeal, type DealInput } from "@/app/app/deals/actions";
 
@@ -29,6 +30,7 @@ export function DealEditor({
   canEdit: boolean;
   canDelete: boolean;
 }) {
+  const confirmDialog = useConfirm();
   const router = useRouter();
   const [form, setForm] = useState<DealInput>(deal);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -65,8 +67,14 @@ export function DealEditor({
     });
   }
 
-  function remove() {
-    if (!confirm("Excluir este negócio? A exclusão é lógica e fica auditada.")) return;
+  async function remove() {
+    const ok = await confirmDialog({
+      title: "Excluir negócio",
+      description: "Deseja excluir este negócio? A exclusão é lógica e fica registrada na auditoria.",
+      confirmLabel: "Excluir negócio",
+      danger: true,
+    });
+    if (!ok) return;
     start(async () => {
       const r = await deleteDeal(deal.id);
       if (r.ok) router.push("/app/deals");

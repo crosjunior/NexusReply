@@ -36,6 +36,7 @@ import type {
 import { NODE_META, TRIGGER_LABEL } from "./nodes";
 import { COMPONENT_DETAILS } from "./component-info";
 import { MediaSelectorModal } from "./MediaSelectorModal";
+import { useConfirm } from "@/context/ConfirmContext";
 
 interface Props {
   node: FlowNode;
@@ -48,6 +49,7 @@ const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
 export function NodeEditor({ node, onChange, onDelete, onClose }: Props) {
+  const confirmDialog = useConfirm();
   const meta = NODE_META[node.type];
   const details = COMPONENT_DETAILS[node.type];
   const [showGuide, setShowGuide] = useState(true);
@@ -109,7 +111,19 @@ export function NodeEditor({ node, onChange, onDelete, onClose }: Props) {
       </div>
       {node.type !== "start" && (
         <div className="border-t border-zinc-200 p-3">
-          <button className="btn-danger w-full" onClick={onDelete}>
+          <button
+            type="button"
+            className="btn-danger w-full"
+            onClick={async () => {
+              const ok = await confirmDialog({
+                title: "Excluir bloco do fluxo",
+                description: `Deseja excluir o bloco "${meta.label}" e suas conexões neste fluxo?`,
+                confirmLabel: "Excluir bloco",
+                danger: true,
+              });
+              if (ok) onDelete();
+            }}
+          >
             <Trash2 className="h-4 w-4" /> Excluir bloco
           </button>
         </div>
@@ -758,6 +772,7 @@ Responda sempre com base nos documentos e links cadastrados na Base de Conhecime
 - Se o cliente pedir para falar com um atendente, responda: "Vou avisar nossa equipe agora mesmo para te atender!"`;
 
 function AiEditor({ data, onChange }: EP<AiData>) {
+  const confirmDialog = useConfirm();
   const [customTemplates, setCustomTemplates] = useState<PromptTemplate[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -807,8 +822,15 @@ function AiEditor({ data, onChange }: EP<AiData>) {
     applyPreset(newTemplate.prompt);
   };
 
-  const handleDeleteCustomTemplate = (id: string, e: React.MouseEvent) => {
+  const handleDeleteCustomTemplate = async (id: string, title: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const ok = await confirmDialog({
+      title: "Excluir modelo personalizado",
+      description: `Deseja excluir o modelo de instrução "${title}"? Esta ação não pode ser desfeita.`,
+      confirmLabel: "Excluir modelo",
+      danger: true,
+    });
+    if (!ok) return;
     const updated = customTemplates.filter((t) => t.id !== id);
     setCustomTemplates(updated);
     try {
@@ -863,7 +885,7 @@ function AiEditor({ data, onChange }: EP<AiData>) {
               {t.isCustom && (
                 <button
                   type="button"
-                  onClick={(e) => handleDeleteCustomTemplate(t.id, e)}
+                  onClick={(e) => void handleDeleteCustomTemplate(t.id, t.title, e)}
                   className="opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-red-500 p-0.5 transition-opacity"
                   title="Excluir este modelo personalizado"
                 >

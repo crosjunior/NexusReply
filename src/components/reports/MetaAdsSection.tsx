@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useConfirm } from "@/context/ConfirmContext";
 import {
   AlertTriangle,
   BarChart3,
@@ -52,6 +53,7 @@ export function MetaAdsSection({
   canConfigure: boolean;
 }) {
   const router = useRouter();
+  const confirmDialog = useConfirm();
   const hasActiveData = Boolean(
     data.connection || data.goal || data.summary.campaigns.length > 0,
   );
@@ -122,7 +124,14 @@ export function MetaAdsSection({
     });
   }
 
-  function handleDisconnect() {
+  async function handleDisconnect() {
+    const ok = await confirmDialog({
+      title: "Desconectar Meta Ads",
+      description: `Tem certeza que deseja desconectar a conta de anúncios${accountName ? ` "${accountName}"` : ""}? Os tokens de sincronização serão removidos.`,
+      confirmLabel: "Desconectar",
+      danger: true,
+    });
+    if (!ok) return;
     setFeedback(null);
     startTransition(async () => {
       const res = await disconnectMetaAdsConnectionAction();

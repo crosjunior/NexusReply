@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { Clock, Layers, Mail, Pencil, Phone, Plus, Search, Trash2, UserCheck, X } from "lucide-react";
+import { useConfirm } from "@/context/ConfirmContext";
 import { AREA_META, SERVICE_AREAS, normalizeArea, type ServiceArea } from "@/lib/crm/areas";
 import { deleteQueueDetailAction, saveQueueDetailAction, type QueueDetailRow } from "@/app/app/queues/actions";
 
@@ -23,6 +24,7 @@ export function QueuesManager({
   canManage: boolean;
   isAdmin: boolean;
 }) {
+  const confirmDialog = useConfirm();
   const [queues, setQueues] = useState<QueueDetailRow[]>(initialQueues);
   const [areaFilter, setAreaFilter] = useState<ServiceArea | "all">("all");
   const [search, setSearch] = useState("");
@@ -119,9 +121,15 @@ export function QueuesManager({
     });
   }
 
-  function handleDelete(q: QueueDetailRow) {
+  async function handleDelete(q: QueueDetailRow) {
     if (!isAdmin) return;
-    if (!confirm(`Excluir permanentemente a fila "${q.name}"?`)) return;
+    const ok = await confirmDialog({
+      title: "Excluir fila permanentemente",
+      description: `Excluir permanentemente a fila "${q.name}"?\nEsta ação não pode ser desfeita.`,
+      confirmLabel: "Excluir fila",
+      danger: true,
+    });
+    if (!ok) return;
     start(async () => {
       const res = await deleteQueueDetailAction(q.id);
       if (!res.ok) {

@@ -30,6 +30,7 @@ import {
   type ContactSocialLinks,
   type ParsedContactRow,
 } from "@/lib/contacts/constants";
+import { useConfirm } from "@/context/ConfirmContext";
 import { TagEditor } from "@/components/TagEditor";
 import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
 import type { DomainOwnershipOptions } from "@/lib/company/rules";
@@ -89,6 +90,7 @@ export function ContactsManager({
   isWorkspaceMode?: boolean;
   companyNameById?: Record<string, string>;
 }) {
+  const confirmDialog = useConfirm();
   const [contacts, setContacts] = useState<CrmContact[]>(initialContacts);
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState("");
@@ -332,9 +334,15 @@ export function ContactsManager({
     }
   }
 
-  function handleDelete(c: CrmContact) {
+  async function handleDelete(c: CrmContact) {
     if (!isAdmin) return;
-    if (!confirm(`Excluir permanentemente o contato "${c.name || c.username || c.phone_number}"?`)) return;
+    const ok = await confirmDialog({
+      title: "Excluir contato permanentemente",
+      description: `Excluir permanentemente o contato "${c.name || c.username || c.phone_number}"?\nEsta ação não pode ser desfeita.`,
+      confirmLabel: "Excluir contato",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await deleteContactAction(c.id);
       if (res.ok) {

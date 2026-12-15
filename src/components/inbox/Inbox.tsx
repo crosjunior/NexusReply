@@ -22,6 +22,7 @@ import {
 import { applyTemplateVariables } from "@/lib/contacts/constants";
 import { fmtMoney } from "@/lib/crm/format";
 import { AREA_META, SERVICE_AREAS, resolveConversationArea, type ServiceArea } from "@/lib/crm/areas";
+import { useConfirm } from "@/context/ConfirmContext";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/ChannelIcons";
 
 export { InstagramIcon, WhatsAppIcon };
@@ -151,6 +152,7 @@ export function Inbox({
     [workspaceIds, workspaceId],
   );
   const useServerWorkspaceLoader = viewMode === "workspace" || effectiveWorkspaceIds.length > 1;
+  const confirmDialog = useConfirm();
   const supabase = useMemo(() => createClient(), []);
   const [convs, setConvs] = useState<Conv[]>([]);
   const [areaFilter, setAreaFilter] = useState<ServiceArea | "all">(initialArea);
@@ -440,9 +442,15 @@ export function Inbox({
     });
   }
 
-  function handleDeleteConv(conv: Conv) {
+  async function handleDeleteConv(conv: Conv) {
     if (!isAdmin) return;
-    if (!confirm(`Excluir permanentemente a conversa com ${getContactDisplay(conv)}? Esta ação não pode ser desfeita.`)) return;
+    const ok = await confirmDialog({
+      title: "Excluir conversa permanentemente",
+      description: `Excluir permanentemente a conversa com ${getContactDisplay(conv)}?\nEsta ação não pode ser desfeita.`,
+      confirmLabel: "Excluir conversa",
+      danger: true,
+    });
+    if (!ok) return;
     setError(null);
     start(async () => {
       const res = await deleteConversationAction(conv.id);

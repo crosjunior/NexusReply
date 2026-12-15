@@ -14,6 +14,7 @@ import {
 import type { ProactiveRuleRow, ProactiveRuleType } from "@/lib/runtime/proactive";
 import { Badge } from "@/components/ui/page";
 import { Feedback } from "@/components/ui/Modal";
+import { useConfirm } from "@/context/ConfirmContext";
 
 const RULE_TYPE_LABELS: Record<ProactiveRuleType, string> = {
   follow_up: "Follow-up",
@@ -27,6 +28,7 @@ export function ProactiveRulesManager({
 }: {
   agents: { id: string; name: string }[];
 }) {
+  const confirmDialog = useConfirm();
   const [loaded, setLoaded] = useState(false);
   const [schemaReady, setSchemaReady] = useState(true);
   const [rules, setRules] = useState<ProactiveRuleRow[]>([]);
@@ -118,7 +120,14 @@ export function ProactiveRulesManager({
     });
   }
 
-  function handleRemoveAllowlist(id: string) {
+  async function handleRemoveAllowlist(id: string, label?: string) {
+    const ok = await confirmDialog({
+      title: "Remover contato da allowlist",
+      description: `Deseja remover ${label ? `"${label}"` : "este contato"} da lista de teste (allowlist)?`,
+      confirmLabel: "Remover",
+      danger: true,
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await removeProactiveAllowlistAction(id);
       if (res.ok) setAllowlist((prev) => prev.filter((a) => a.id !== id));
@@ -273,7 +282,7 @@ export function ProactiveRulesManager({
                   <button
                     type="button"
                     disabled={pending}
-                    onClick={() => handleRemoveAllowlist(a.id)}
+                    onClick={() => void handleRemoveAllowlist(a.id, a.phone_or_handle)}
                     className="rounded p-1 text-zinc-400 hover:text-red-600"
                     title="Remover da lista de teste"
                   >
