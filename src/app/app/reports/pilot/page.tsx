@@ -27,9 +27,10 @@ export default async function PilotReportsPage({
   searchParams: Promise<{ period?: string; channel?: string; owner?: string }>;
 }) {
   const [ctx, params] = await Promise.all([getCrmContext(), searchParams]);
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
   const [config, members] = await Promise.all([
     loadPilotConfig(ctx.workspaceId),
-    loadMembers(ctx.workspaceId),
+    loadMembers(scopeIds),
   ]);
 
   const periodKey =
@@ -50,6 +51,7 @@ export default async function PilotReportsPage({
 
   const { kpis, source } = await loadPilotKpis({
     workspaceId: ctx.workspaceId,
+    workspaceIds: scopeIds,
     startIso,
     endIso,
     channel,

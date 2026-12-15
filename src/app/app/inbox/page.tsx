@@ -12,6 +12,7 @@ export default async function InboxPage({
   searchParams: Promise<{ area?: string; queue?: string; conversation?: string }>;
 }) {
   const [{ workspaceId }, ctx, params] = await Promise.all([requireSession(), getCrmContext(), searchParams]);
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [workspaceId];
   const initialArea = isValidAreaFilter(params.area) ? params.area : "all";
   const initialQueueId = params.queue || null;
   const initialConversationId = params.conversation || null;
@@ -21,17 +22,17 @@ export default async function InboxPage({
   const qRes = await db
     .from("queues")
     .select("id, name, area, description")
-    .eq("workspace_id", workspaceId)
+    .in("workspace_id", scopeIds)
     .order("name")
-    .limit(100);
+    .limit(200);
 
   if (qRes.error) {
     const fallback = await db
       .from("queues")
       .select("id, name, description")
-      .eq("workspace_id", workspaceId)
+      .in("workspace_id", scopeIds)
       .order("name")
-      .limit(100);
+      .limit(200);
     queues = ((fallback.data ?? []) as Omit<InboxQueue, "area">[]).map((q) => ({ ...q, area: "relationship" }));
   } else {
     queues = (qRes.data ?? []) as InboxQueue[];
@@ -40,6 +41,9 @@ export default async function InboxPage({
   return (
     <Inbox
       workspaceId={workspaceId}
+      workspaceIds={scopeIds}
+      viewMode={ctx.viewMode}
+      companyNameById={ctx.companyNameById}
       initialArea={initialArea}
       initialQueueId={initialQueueId}
       initialConversationId={initialConversationId}

@@ -10,6 +10,9 @@ import { normalizeCompanySlug } from "../company/slug";
 import { resolveTenantBySlug } from "../company/tenant";
 import {
   ACTIVE_COMPANY_COOKIE,
+  WORKSPACE_SELECTED_IDS_COOKIE,
+  WORKSPACE_VIEW_MODE_COOKIE,
+  resolveWorkspaceViewScope,
   type AccessibleCompany,
   type CompanyAccessLevel,
 } from "../company/rules";
@@ -91,12 +94,24 @@ export const getSessionContext = cache(async () => {
   const isSuperAdmin = isPlatformSuperAdmin(user.email);
   const requestedSlug = normalizeCompanySlug(headerStore.get("x-tenant-slug"));
   const requestedWorkspaceId = cookieStore.get(ACTIVE_COMPANY_COOKIE)?.value?.trim() || "";
+  let rawViewMode = cookieStore.get(WORKSPACE_VIEW_MODE_COOKIE)?.value?.trim() || null;
+  const rawSelectedIds = cookieStore.get(WORKSPACE_SELECTED_IDS_COOKIE)?.value?.trim() || null;
 
   let accessibleCompanies: AccessibleCompany[] = [];
   try {
     accessibleCompanies = await listAccessibleCompaniesForUser(user.id, user.email, isSuperAdmin);
   } catch {
     accessibleCompanies = [];
+  }
+
+  let metadataWorkspaceId = "";
+  if (!requestedSlug && !requestedWorkspaceId && !rawViewMode) {
+    const metaEntry = (user.user_metadata?.default_entry_mode as string | undefined)?.trim();
+    if (metaEntry === "workspace") {
+      rawViewMode = "workspace";
+    } else if (metaEntry && accessibleCompanies.some((c) => c.workspaceId === metaEntry)) {
+      metadataWorkspaceId = metaEntry;
+    }
   }
 
   let slugWorkspaceId = "";
@@ -114,7 +129,20 @@ export const getSessionContext = cache(async () => {
     }
   }
 
-  const effectiveRequestedId = slugWorkspaceId || requestedWorkspaceId;
+  const prelimScope = resolveWorkspaceViewScope({
+    accessibleCompanies,
+    activeWorkspaceId:
+      requestedWorkspaceId || metadataWorkspaceId || accessibleCompanies[0]?.workspaceId || "",
+    rawViewMode: slugWorkspaceId ? "company" : rawViewMode,
+    rawSelectedIds: slugWorkspaceId ? null : rawSelectedIds,
+    isSuperAdmin,
+  });
+
+  const effectiveRequestedId =
+    slugWorkspaceId ||
+    (prelimScope.viewMode === "workspace"
+      ? prelimScope.selectedWorkspaceIds[0] || requestedWorkspaceId || metadataWorkspaceId
+      : requestedWorkspaceId || metadataWorkspaceId);
   const memberCacheKey = `${user.id}:${effectiveRequestedId || "default"}`;
 
   let member: CachedWorkspaceMember | null = workspaceMemberCache.get(memberCacheKey) ?? null;
@@ -272,11 +300,28 @@ export const getSessionContext = cache(async () => {
   const activeEntry = accessibleCompanies.find((c) => c.workspaceId === member!.workspace_id);
   const companyAccessLevel: CompanyAccessLevel = activeEntry?.accessLevel ?? "admin";
   const isReadOnlyGroupViewer = companyAccessLevel === "group_readonly";
+  const finalScope = resolveWorkspaceViewScope({
+    accessibleCompanies,
+    activeWorkspaceId: member.workspace_id,
+    rawViewMode: slugWorkspaceId ? "company" : rawViewMode,
+    rawSelectedIds: slugWorkspaceId ? null : rawSelectedIds,
+    isSuperAdmin,
+  });
+
   const activeSlug =
-    activeEntry?.slug ||
-    (ws.slug as string | null) ||
-    normalizeCompanySlug((ws.trade_name as string | null) || wsName) ||
-    null;
+    finalScope.viewMode === "workspace"
+      ? null
+      : activeEntry?.slug ||
+        (ws.slug as string | null) ||
+        normalizeCompanySlug((ws.trade_name as string | null) || wsName) ||
+        null;
+
+  const workspaceGroupName =
+    accessibleCompanies.find((c) => c.groupNames?.length > 0)?.groupNames[0] ||
+    (user.user_metadata?.workspace_group_name as string | undefined) ||
+    "Workspace";
+  const workspaceGroupLogoUrl =
+    accessibleCompanies.find((c) => c.groupLogoUrl)?.groupLogoUrl ?? null;
 
   return {
     supabase,
@@ -294,6 +339,12 @@ export const getSessionContext = cache(async () => {
     accessibleCompanies,
     companyAccessLevel,
     isReadOnlyGroupViewer,
+    viewMode: finalScope.viewMode,
+    selectedWorkspaceIds: finalScope.selectedWorkspaceIds,
+    isWorkspaceAdmin: finalScope.isWorkspaceAdmin,
+    workspaceGroupName,
+    workspaceGroupLogoUrl,
+    companyNameById: finalScope.companyNameById,
   };
 });
 

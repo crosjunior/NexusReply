@@ -19,6 +19,8 @@ export interface AccessibleCompany {
   accessLevel: CompanyAccessLevel;
   accessProfile: string;
   groupNames: string[];
+  groupIds?: string[];
+  groupLogoUrl?: string | null;
   isActive?: boolean;
 }
 
@@ -37,6 +39,7 @@ export interface UserProfileRecord {
   bio: string | null;
   phone: string | null;
   manager_user_id?: string | null;
+  default_entry_mode?: string | null;
 }
 
 export interface WorkspaceGroupOverview {
@@ -93,6 +96,79 @@ export interface PendingGroupRequest {
 }
 
 export const ACTIVE_COMPANY_COOKIE = "nx_active_workspace";
+export const WORKSPACE_VIEW_MODE_COOKIE = "nx_view_mode";
+export const WORKSPACE_SELECTED_IDS_COOKIE = "nx_selected_workspaces";
+
+export type WorkspaceViewMode = "company" | "workspace";
+
+/**
+ * Resolve se o usuário administra um Workspace multiempresa e quais IDs de empresas
+ * estão selecionados na visão atual ("company" vs. "workspace" consolidado).
+ * Descarta qualquer ID externo não pertencente a `accessibleCompanies` (isolamento multi-tenant).
+ */
+export function resolveWorkspaceViewScope(opts: {
+  accessibleCompanies: AccessibleCompany[];
+  activeWorkspaceId: string;
+  rawViewMode?: string | null;
+  rawSelectedIds?: string | null;
+  isSuperAdmin?: boolean;
+  hasManagedGroup?: boolean;
+}): {
+  isWorkspaceAdmin: boolean;
+  viewMode: WorkspaceViewMode;
+  selectedWorkspaceIds: string[];
+  companyNameById: Record<string, string>;
+} {
+  const companyNameById: Record<string, string> = {};
+  for (const c of opts.accessibleCompanies) {
+    companyNameById[c.workspaceId] = c.tradeName || c.name;
+  }
+
+  const isWorkspaceAdmin = Boolean(
+    opts.isSuperAdmin ||
+      opts.hasManagedGroup ||
+      opts.accessibleCompanies.some(
+        (c) =>
+          c.accessLevel === "group_admin" ||
+          c.accessLevel === "group_readonly" ||
+          (c.groupNames && c.groupNames.length > 0),
+      ) ||
+      opts.accessibleCompanies.filter((c) => c.accessLevel === "admin").length > 1,
+  );
+
+  const viewMode: WorkspaceViewMode =
+    isWorkspaceAdmin && opts.rawViewMode === "workspace" ? "workspace" : "company";
+
+  const allIds = opts.accessibleCompanies.map((c) => c.workspaceId).filter(Boolean);
+  const safeActiveId = opts.activeWorkspaceId || allIds[0] || "";
+  const effectiveAllIds = allIds.length > 0 ? allIds : safeActiveId ? [safeActiveId] : [];
+
+  if (viewMode === "company") {
+    return {
+      isWorkspaceAdmin,
+      viewMode,
+      selectedWorkspaceIds: safeActiveId ? [safeActiveId] : effectiveAllIds.slice(0, 1),
+      companyNameById,
+    };
+  }
+
+  const allowedSet = new Set(effectiveAllIds);
+  const parsedIds = Array.from(
+    new Set(
+      (opts.rawSelectedIds ?? "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id && allowedSet.has(id)),
+    ),
+  );
+
+  return {
+    isWorkspaceAdmin,
+    viewMode,
+    selectedWorkspaceIds: parsedIds.length > 0 ? parsedIds : effectiveAllIds,
+    companyNameById,
+  };
+}
 
 /** Reaproveita normalizeCnpj garantindo retorno string de 14 dígitos ou null. */
 export function normalizeCnpjDigits(raw?: string | null): string | null {

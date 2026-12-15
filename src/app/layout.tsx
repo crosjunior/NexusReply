@@ -1,17 +1,32 @@
 import type { Metadata, Viewport } from "next";
+import { Outfit } from "next/font/google";
+import { ThemeProvider } from "@/context/ThemeContext";
 import "./globals.css";
 
+const outfit = Outfit({
+  subsets: ["latin"],
+  variable: "--font-outfit",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "ReplyFlow — automação de Instagram",
-  description: "Responda DMs e comentários do Instagram automaticamente com fluxos visuais.",
+  title: "NexusReply — Plataforma de Atendimento e Automação com IA",
+  description: "Plataforma corporativa multiempresa de atendimento omnichannel, CRM e automação com IA.",
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#7c3aed" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0B1F3A" };
+
+const THEME_INIT_SCRIPT = `(function(){try{if(localStorage.getItem("nx.theme")==="dark"){document.documentElement.classList.add("dark");document.documentElement.setAttribute("data-color-scheme","dark");}else{document.documentElement.setAttribute("data-color-scheme","light");}}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR" suppressHydrationWarning>
-      <body suppressHydrationWarning>{children}</body>
+    <html lang="pt-BR" className={outfit.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body suppressHydrationWarning>
+        <ThemeProvider>{children}</ThemeProvider>
+      </body>
     </html>
   );
 }

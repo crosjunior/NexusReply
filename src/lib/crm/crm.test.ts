@@ -274,7 +274,11 @@ describe("Identidade da marca e catálogo genérico", () => {
     const vars = buildBrandCssVars("#0c4a6e", "#0284c7");
     expect(vars["--color-brand-600"]).toBe("#0c4a6e");
     expect(vars["--color-brand-secondary"]).toBe("#0284c7");
+    expect(vars["--color-brand-25"]).toMatch(/^#[0-9a-f]{6}$/);
     expect(vars["--color-brand-50"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(vars["--color-brand-400"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(vars["--color-brand-900"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(vars["--color-brand-950"]).toMatch(/^#[0-9a-f]{6}$/);
   });
 
   it("extrai e serializa metadados genéricos de produtos com compatibilidade retroativa", () => {

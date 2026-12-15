@@ -18,12 +18,27 @@ import {
   ShieldCheck,
   UserCircle,
   ChevronDown,
+  Menu,
+  FolderKanban,
+  Filter,
+  Check,
+  Layers,
 } from "lucide-react";
 import { listNotifications, markNotificationsRead, type NotificationItem } from "@/app/app/notifications-actions";
-import { switchActiveCompanyAction } from "@/app/app/company/multi-company-actions";
-import { accessLevelLabel, type AccessibleCompany, type UserProfileRecord } from "@/lib/company/rules";
+import {
+  setWorkspaceViewScopeAction,
+  switchActiveCompanyAction,
+} from "@/app/app/company/multi-company-actions";
+import {
+  accessLevelLabel,
+  type AccessibleCompany,
+  type UserProfileRecord,
+  type WorkspaceViewMode,
+} from "@/lib/company/rules";
 import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
 import { getPageHelp } from "@/lib/help/page-help";
+import { useSidebar } from "@/context/SidebarContext";
+import { ThemeToggleButton } from "@/components/ui/ThemeToggleButton";
 import { CenteredModalPortal } from "./CenteredModalPortal";
 import type { CompanyRoleMemberOption } from "./UserMenuModals";
 
@@ -45,9 +60,9 @@ function ago(iso: string) {
 }
 
 const SEVERITY_DOT: Record<string, string> = {
-  critical: "bg-red-500",
-  warning: "bg-amber-500",
-  info: "bg-brand-500",
+  critical: "bg-error-500",
+  warning: "bg-warning-500",
+  info: "bg-cyan-electric",
 };
 
 export function TopBar({
@@ -66,6 +81,11 @@ export function TopBar({
   companyDepartments = [],
   companyMembers = [],
   currentUserId = "",
+  viewMode = "company",
+  selectedWorkspaceIds = [],
+  isWorkspaceAdmin = false,
+  workspaceGroupName = "Workspace",
+  workspaceGroupLogoUrl = null,
 }: {
   userEmail: string;
   unreadCount: number;
@@ -82,13 +102,20 @@ export function TopBar({
   companyDepartments?: string[];
   companyMembers?: CompanyRoleMemberOption[];
   currentUserId?: string;
+  viewMode?: WorkspaceViewMode;
+  selectedWorkspaceIds?: string[];
+  isWorkspaceAdmin?: boolean;
+  workspaceGroupName?: string;
+  workspaceGroupLogoUrl?: string | null;
 }) {
   const router = useRouter();
   const rawPathname = usePathname() ?? "/app";
   const pathname = stripTenantPrefix(rawPathname, activeSlug);
   const searchParams = useSearchParams();
+  const { isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
   const [open, setOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [wsFilterOpen, setWsFilterOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -96,25 +123,76 @@ export function TopBar({
   const [unread, setUnread] = useState(unreadCount);
   const [pending, start] = useTransition();
   const [switchingCompany, startSwitch] = useTransition();
+  const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>(selectedWorkspaceIds);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const wsFilterRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const pageHelp = getPageHelp(pathname, searchParams?.toString());
 
+  useEffect(() => {
+    setDraftSelectedIds(
+      selectedWorkspaceIds.length > 0
+        ? selectedWorkspaceIds
+        : accessibleCompanies.map((c) => c.workspaceId),
+    );
+  }, [selectedWorkspaceIds, accessibleCompanies]);
+
+  function handleSidebarToggle() {
+    if (window.innerWidth >= 1280) {
+      toggleSidebar();
+    } else {
+      toggleMobileSidebar();
+    }
+  }
+
+  function currentNeutralAppPath() {
+    const qs = searchParams?.toString();
+    const base = pathname.startsWith("/app") ? pathname : "/app";
+    return qs ? `${base}?${qs}` : base;
+  }
+
   function onCompanyChange(nextId: string) {
-    if (!nextId || nextId === activeWorkspaceId) return;
+    if (!nextId) return;
+    if (viewMode === "company" && nextId === activeWorkspaceId) return;
     startSwitch(async () => {
+      setUserMenuOpen(false);
+      setWsFilterOpen(false);
       const res = await switchActiveCompanyAction(nextId);
       if (res.ok) {
         const nextSlug = res.data?.slug;
-        if (nextSlug && activeSlug && rawPathname.startsWith(`/${activeSlug}`)) {
-          const rest = rawPathname.slice(`/${activeSlug}`.length);
-          router.replace(`/${nextSlug}${rest}${searchParams?.toString() ? `?${searchParams.toString()}` : ""}`);
-        } else if (nextSlug && rawPathname.startsWith("/app")) {
-          router.replace(toTenantHref(rawPathname, nextSlug));
+        const appPath = pathname.startsWith("/app") ? pathname : "/app";
+        const qs = searchParams?.toString();
+        const target = nextSlug ? toTenantHref(appPath, nextSlug) : appPath;
+        router.replace(qs ? `${target}?${qs}` : target);
+        router.refresh();
+      }
+    });
+  }
+
+  function onEnterWorkspaceMode(targetIds?: string[]) {
+    startSwitch(async () => {
+      setUserMenuOpen(false);
+      setWsFilterOpen(false);
+      const allIds = accessibleCompanies.map((c) => c.workspaceId);
+      const ids = targetIds && targetIds.length > 0 ? targetIds : allIds;
+      const res = await setWorkspaceViewScopeAction({
+        mode: "workspace",
+        selectedWorkspaceIds: ids,
+      });
+      if (res.ok) {
+        if (activeSlug && rawPathname.startsWith(`/${activeSlug}`)) {
+          router.replace(currentNeutralAppPath());
         }
         router.refresh();
       }
     });
+  }
+
+  function toggleDraftCompany(id: string) {
+    setDraftSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
   }
 
   useEffect(() => setUnread(unreadCount), [unreadCount]);
@@ -123,9 +201,20 @@ export function TopBar({
     function onClick(e: MouseEvent) {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setOpen(false);
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
+      if (wsFilterRef.current && !wsFilterRef.current.contains(e.target as Node)) setWsFilterOpen(false);
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
     }
     document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   function toggleNotif() {
@@ -144,148 +233,327 @@ export function TopBar({
 
   const activeEntry = accessibleCompanies.find((c) => c.workspaceId === activeWorkspaceId) ?? accessibleCompanies[0];
   const companyDisplayName = activeEntry?.tradeName || activeEntry?.name || activeCompanyName || "Empresa";
-  const companyFullName = activeCompanyLegalName || (activeEntry?.name && activeEntry.name !== companyDisplayName ? activeEntry.name : null);
+  const companyFullName =
+    activeCompanyLegalName ||
+    (activeEntry?.name && activeEntry.name !== companyDisplayName ? activeEntry.name : null);
   const userDisplayName = userProfile?.full_name?.trim() || userEmail.split("@")[0] || "Usuário";
   const userInitial = userDisplayName.slice(0, 1).toUpperCase();
 
-  return (
-    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white/95 px-3 py-1.5 backdrop-blur sm:px-4">
-      {/* Esquerda: Seletor / Identificação da Empresa */}
-      <div className="flex min-w-0 items-center gap-2.5">
-        {activeCompanyLogoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={activeCompanyLogoUrl}
-            alt={companyDisplayName}
-            className="h-8 w-8 shrink-0 rounded-lg border border-zinc-200 bg-white object-contain p-0.5"
-          />
-        ) : (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 border border-brand-200/70">
-            <Building2 className="h-4 w-4" />
-          </div>
-        )}
-        <div className="min-w-0">
-          {accessibleCompanies.length > 1 ? (
-            <label className="flex items-center gap-1">
-              <span className="sr-only">Selecionar empresa</span>
-              <select
-                value={activeWorkspaceId ?? accessibleCompanies[0]?.workspaceId ?? ""}
-                disabled={switchingCompany}
-                onChange={(e) => onCompanyChange(e.target.value)}
-                aria-label="Filtrar aplicação por empresa"
-                className="max-w-52 truncate bg-transparent text-sm font-bold text-zinc-900 outline-none cursor-pointer disabled:opacity-60"
-              >
-                {accessibleCompanies.map((c) => (
-                  <option key={c.workspaceId} value={c.workspaceId}>
-                    {(c.tradeName || c.name)} ({accessLevelLabel(c.accessLevel)})
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <div className="truncate text-sm font-bold text-zinc-900 leading-tight">
-              {companyDisplayName}
-            </div>
-          )}
-          {companyFullName && companyFullName !== companyDisplayName && (
-            <div className="truncate text-[11px] font-medium text-zinc-600 leading-tight">
-              {companyFullName}
-            </div>
-          )}
-          {activeCompanySlogan && (
-            <div className="truncate text-[11px] text-zinc-400 leading-tight">
-              {activeCompanySlogan}
-            </div>
-          )}
-        </div>
+  const totalCompanies = accessibleCompanies.length;
+  const effectiveSelected =
+    selectedWorkspaceIds.length > 0
+      ? selectedWorkspaceIds
+      : accessibleCompanies.map((c) => c.workspaceId);
 
-        {isReadOnlyGroupViewer && (
-          <span
-            className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
-            title="Visualização pelo Grupo em modo somente leitura"
-          >
-            <Eye className="h-3 w-3" />
-            Somente leitura
-          </span>
+  let workspaceFilterSummary = `Todas as empresas (${totalCompanies})`;
+  if (totalCompanies > 0 && effectiveSelected.length === 1 && totalCompanies > 1) {
+    const single = accessibleCompanies.find((c) => c.workspaceId === effectiveSelected[0]);
+    workspaceFilterSummary = `Filtrado: ${single?.tradeName || single?.name || "1 empresa"} (1 de ${totalCompanies})`;
+  } else if (totalCompanies > 0 && effectiveSelected.length < totalCompanies) {
+    workspaceFilterSummary = `${effectiveSelected.length} de ${totalCompanies} empresas selecionadas`;
+  }
+
+  const workspaceDisplayTitle =
+    workspaceGroupName && workspaceGroupName !== "Workspace"
+      ? `Workspace · ${workspaceGroupName}`
+      : "Workspace";
+
+  return (
+    <header className="sticky top-0 z-30 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white/95 px-4 py-1.5 backdrop-blur sm:px-6 dark:border-gray-800 dark:bg-charcoal-900/95">
+      {/* Esquerda: Botão Sidebar TailAdmin + Identificação Workspace ou Empresa */}
+      <div className="flex min-w-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={handleSidebarToggle}
+          aria-label={isMobileOpen ? "Fechar menu lateral" : "Alternar menu lateral"}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 shadow-theme-xs transition hover:bg-gray-100 hover:text-navy-900 dark:border-gray-800 dark:bg-charcoal-900 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
+        >
+          {isMobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+
+        {viewMode === "workspace" ? (
+          <div className="relative flex min-w-0 items-center gap-2.5" ref={wsFilterRef}>
+            {workspaceGroupLogoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={workspaceGroupLogoUrl}
+                alt={workspaceDisplayTitle}
+                className="h-11 w-auto max-w-[175px] shrink-0 rounded-xl border border-gray-200/80 bg-white object-contain px-1 py-0 sm:h-12 sm:max-w-[215px] dark:border-gray-700"
+              />
+            ) : (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-cyan-electric ring-1 ring-cyan-electric/35">
+                <FolderKanban className="h-5 w-5" />
+              </div>
+            )}
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-bold leading-tight text-navy-900 dark:text-white">
+                  {workspaceDisplayTitle}
+                </span>
+                <span className="hidden rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-semibold text-cyan-700 ring-1 ring-cyan-electric/30 sm:inline-flex dark:bg-cyan-electric/15 dark:text-cyan-electric">
+                  Consolidado
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={switchingCompany}
+                onClick={() => setWsFilterOpen((v) => !v)}
+                aria-expanded={wsFilterOpen}
+                className="mt-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md text-[11px] font-medium text-brand-600 transition hover:text-brand-700 disabled:opacity-60 dark:text-cyan-electric dark:hover:text-cyan-300"
+                title="Filtrar quais empresas entram na visão consolidada"
+              >
+                <Filter className="h-3 w-3 shrink-0" />
+                <span className="truncate">{workspaceFilterSummary}</span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </button>
+            </div>
+
+            {wsFilterOpen && (
+              <div className="absolute start-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-theme-xl dark:border-gray-800 dark:bg-charcoal-900">
+                <div className="flex items-center justify-between border-b border-gray-100 bg-navy-900 px-4 py-3 text-white dark:border-gray-800">
+                  <div>
+                    <div className="text-xs font-bold">Filtrar empresas do Workspace</div>
+                    <div className="text-[11px] text-slate-300">Selecione 1, várias ou todas para consolidar</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWsFilterOpen(false)}
+                    className="rounded-lg p-1 text-white/70 hover:bg-white/10 hover:text-white"
+                    aria-label="Fechar filtro"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50/70 px-3 py-2 text-[11px] dark:border-gray-800 dark:bg-white/[0.02]">
+                  <button
+                    type="button"
+                    onClick={() => setDraftSelectedIds(accessibleCompanies.map((c) => c.workspaceId))}
+                    className="font-semibold text-brand-600 hover:underline dark:text-cyan-electric"
+                  >
+                    Todas ({totalCompanies})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftSelectedIds([])}
+                    className="font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white"
+                  >
+                    Limpar seleção
+                  </button>
+                </div>
+
+                <div className="max-h-60 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
+                  {accessibleCompanies.map((c) => {
+                    const checked = draftSelectedIds.includes(c.workspaceId);
+                    return (
+                      <label
+                        key={c.workspaceId}
+                        className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs hover:bg-gray-50 dark:hover:bg-white/[0.03]"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDraftCompany(c.workspaceId)}
+                            className="h-4 w-4 shrink-0 rounded border-gray-300 accent-brand-500"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-navy-900 dark:text-white">
+                              {c.tradeName || c.name}
+                            </div>
+                            <div className="truncate text-[10px] text-gray-500 dark:text-gray-400">
+                              {accessLevelLabel(c.accessLevel)}
+                            </div>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/80 px-3.5 py-2.5 dark:border-gray-800 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                    {draftSelectedIds.length} selecionada(s)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={switchingCompany || draftSelectedIds.length === 0}
+                    onClick={() => onEnterWorkspaceMode(draftSelectedIds)}
+                    className="btn-primary px-3 py-1.5 text-xs"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Aplicar filtro
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {activeCompanyLogoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={activeCompanyLogoUrl}
+                alt={companyDisplayName}
+                className="h-11 w-auto max-w-[175px] shrink-0 rounded-xl border border-gray-200/80 bg-white object-contain px-1 py-0 sm:h-12 sm:max-w-[225px] dark:border-gray-700"
+              />
+            ) : (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-brand-200/80 bg-brand-50 text-brand-600 dark:border-brand-500/30 dark:bg-brand-500/15 dark:text-cyan-electric">
+                <Building2 className="h-5 w-5" />
+              </div>
+            )}
+
+            <div className="min-w-0">
+              {accessibleCompanies.length > 1 ? (
+                <label className="flex items-center gap-1">
+                  <span className="sr-only">Selecionar empresa</span>
+                  <select
+                    value={activeWorkspaceId ?? accessibleCompanies[0]?.workspaceId ?? ""}
+                    disabled={switchingCompany}
+                    onChange={(e) => onCompanyChange(e.target.value)}
+                    aria-label="Filtrar aplicação por empresa"
+                    className="max-w-52 cursor-pointer truncate bg-transparent text-sm font-bold text-navy-900 outline-none disabled:opacity-60 dark:text-white"
+                  >
+                    {accessibleCompanies.map((c) => (
+                      <option key={c.workspaceId} value={c.workspaceId}>
+                        {c.tradeName || c.name} ({accessLevelLabel(c.accessLevel)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <div className="truncate text-sm font-bold leading-tight text-navy-900 dark:text-white">
+                  {companyDisplayName}
+                </div>
+              )}
+              {companyFullName && companyFullName !== companyDisplayName && (
+                <div className="truncate text-[11px] font-medium leading-tight text-gray-500 dark:text-gray-400">
+                  {companyFullName}
+                </div>
+              )}
+              {activeCompanySlogan && (
+                <div className="truncate text-[11px] leading-tight text-gray-400 dark:text-gray-500">
+                  {activeCompanySlogan}
+                </div>
+              )}
+            </div>
+
+            {isReadOnlyGroupViewer && (
+              <span
+                className="hidden items-center gap-1 rounded-lg border border-warning-200 bg-warning-50 px-2.5 py-0.5 text-[11px] font-semibold text-warning-800 lg:inline-flex dark:border-warning-500/30 dark:bg-warning-500/15 dark:text-warning-300"
+                title="Visualização pelo Grupo em modo somente leitura"
+              >
+                <Eye className="h-3 w-3" />
+                Somente leitura
+              </span>
+            )}
+          </>
         )}
       </div>
 
-      {/* Centro: Barra de pesquisa centralizada */}
-      <form action={toTenantHref("/app/search", activeSlug)} method="get" className="hidden md:flex flex-1 justify-center px-2" role="search">
-        <label className="relative flex w-full max-w-md items-center">
-          <Search className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400" />
+      {/* Centro: Barra de pesquisa global TailAdmin com atalho ⌘ K */}
+      <form
+        action={toTenantHref("/app/search", activeSlug)}
+        method="get"
+        className="hidden flex-1 justify-center px-2 md:flex"
+        role="search"
+      >
+        <div className="relative flex w-full max-w-md items-center">
+          <Search className="pointer-events-none absolute start-3.5 h-4 w-4 text-gray-400 dark:text-gray-500" />
           <span className="sr-only">Busca global</span>
           <input
+            ref={searchInputRef}
             name="q"
             placeholder="Buscar contatos, clientes, negócios, chamados..."
-            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-1.5 pl-9 pr-3 text-sm outline-none focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-100"
+            className="h-10 w-full rounded-xl border border-gray-200 bg-gray-50/80 py-2 ps-10 pe-16 text-sm text-navy-900 shadow-theme-xs outline-none transition placeholder:text-gray-400 focus:border-brand-500 focus:bg-white focus:ring-3 focus:ring-brand-500/15 dark:border-gray-800 dark:bg-white/[0.03] dark:text-white/90 dark:placeholder:text-gray-500 dark:focus:border-cyan-electric"
           />
-        </label>
+          <kbd className="pointer-events-none absolute end-2.5 hidden items-center gap-0.5 rounded-lg border border-gray-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-500 sm:inline-flex dark:border-gray-700 dark:bg-charcoal-800 dark:text-gray-400">
+            ⌘ K
+          </kbd>
+        </div>
       </form>
 
-      {/* Direita: Ajuda, Notificações e Menu do Usuário */}
-      <div className="flex shrink-0 items-center gap-1.5">
+      {/* Direita: Tema, Ajuda (somente ícone), Notificações e Usuário */}
+      <div className="flex shrink-0 items-center gap-2">
+        <ThemeToggleButton />
+
         <button
           type="button"
           onClick={() => setHelpOpen(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-theme-xs transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-gray-800 dark:bg-charcoal-900 dark:text-gray-300 dark:hover:border-cyan-electric/40 dark:hover:bg-white/5 dark:hover:text-cyan-electric"
           title="Ajuda sobre esta página"
           aria-label="Ajuda sobre esta página"
         >
           <HelpCircle className="h-4 w-4" />
-          <span className="hidden sm:inline">Ajuda</span>
         </button>
 
         <div className="relative" ref={notifRef}>
           <button
             type="button"
             onClick={toggleNotif}
-            className="relative rounded-lg p-2 text-zinc-600 hover:bg-zinc-100"
+            className="relative flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-theme-xs transition hover:bg-gray-100 hover:text-navy-900 dark:border-gray-800 dark:bg-charcoal-900 dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white"
             aria-label={`Notificações${unread ? ` (${unread} não lidas)` : ""}`}
             aria-expanded={open}
           >
-            <Bell className="h-5 w-5" />
+            <Bell className="h-4 w-4" />
             {unread > 0 && (
-              <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+              <span className="absolute -end-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-error-500 px-1 text-[9px] font-bold text-white ring-2 ring-white dark:ring-charcoal-900">
                 {unread > 9 ? "9+" : unread}
               </span>
             )}
           </button>
           {open && (
-            <div className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-lg">
-              <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
-                <span className="text-sm font-semibold">Notificações</span>
-                <button type="button" onClick={markAll} disabled={pending} className="flex items-center gap-1 text-[11px] font-medium text-brand-600 hover:text-brand-800">
+            <div className="absolute end-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-theme-lg dark:border-gray-800 dark:bg-charcoal-900">
+              <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+                <span className="text-sm font-semibold text-navy-900 dark:text-white">Notificações</span>
+                <button
+                  type="button"
+                  onClick={markAll}
+                  disabled={pending}
+                  className="flex items-center gap-1 text-[11px] font-medium text-brand-500 hover:text-brand-700 dark:text-cyan-electric"
+                >
                   <CheckCheck className="h-3.5 w-3.5" /> Marcar como lidas
                 </button>
               </div>
-              <ul className="max-h-96 divide-y divide-zinc-100 overflow-y-auto">
-                {items === null && <li className="p-4 text-center text-xs text-zinc-500">Carregando...</li>}
-                {items?.length === 0 && <li className="p-4 text-center text-xs text-zinc-500">Nenhuma notificação.</li>}
+              <ul className="max-h-96 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
+                {items === null && <li className="p-4 text-center text-xs text-gray-500">Carregando...</li>}
+                {items?.length === 0 && <li className="p-4 text-center text-xs text-gray-500">Nenhuma notificação.</li>}
                 {items?.map((n) => {
                   const content = (
-                    <div className={`flex gap-2 px-3 py-2.5 hover:bg-zinc-50 ${n.read_at ? "opacity-60" : ""}`}>
+                    <div className={`flex gap-2.5 px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/[0.03] ${n.read_at ? "opacity-60" : ""}`}>
                       <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${SEVERITY_DOT[n.severity] ?? SEVERITY_DOT.info}`} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-zinc-900">{n.title}</div>
-                        {n.body && <div className="line-clamp-2 text-[11px] text-zinc-500">{n.body}</div>}
-                        <div className="mt-0.5 text-[10px] text-zinc-400">{ago(n.created_at)}</div>
+                        <div className="truncate text-xs font-medium text-navy-900 dark:text-white/90">{n.title}</div>
+                        {n.body && <div className="line-clamp-2 text-[11px] text-gray-500 dark:text-gray-400">{n.body}</div>}
+                        <div className="mt-0.5 text-[10px] text-gray-400 dark:text-gray-500">{ago(n.created_at)}</div>
                       </div>
                     </div>
                   );
-                  return <li key={n.id}>{n.link ? <Link href={toTenantHref(n.link, activeSlug)} onClick={() => setOpen(false)}>{content}</Link> : content}</li>;
+                  return (
+                    <li key={n.id}>
+                      {n.link ? (
+                        <Link href={toTenantHref(n.link, activeSlug)} onClick={() => setOpen(false)}>
+                          {content}
+                        </Link>
+                      ) : (
+                        content
+                      )}
+                    </li>
+                  );
                 })}
               </ul>
             </div>
           )}
         </div>
 
-        {/* Menu do Usuário (Foto + Nome) */}
+        {/* Menu do Usuário (Padrão TailAdmin + Seletor Workspace / Empresas para Admin) */}
         <div className="relative" ref={userMenuRef}>
           <button
             type="button"
             onClick={() => setUserMenuOpen((v) => !v)}
-            className="flex items-center gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2 py-1 text-left hover:border-brand-300 hover:bg-white transition-colors"
+            className="flex items-center gap-2.5 rounded-full border border-gray-200 bg-white py-1 ps-1 pe-2.5 text-start shadow-theme-xs transition-colors hover:border-brand-300 hover:bg-gray-50 dark:border-gray-800 dark:bg-charcoal-900 dark:hover:border-cyan-electric/40 dark:hover:bg-white/5"
             aria-expanded={userMenuOpen}
             aria-label="Menu do usuário"
           >
@@ -294,38 +562,91 @@ export function TopBar({
               <img
                 src={userProfile.avatar_url}
                 alt={userDisplayName}
-                className="h-7 w-7 shrink-0 rounded-lg border border-zinc-200 object-cover"
+                className="h-8 w-8 shrink-0 rounded-full border border-gray-200 object-cover dark:border-gray-700"
               />
             ) : (
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-100 text-xs font-bold text-brand-700">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-900 text-xs font-bold text-white ring-1 ring-cyan-electric/30 dark:bg-brand-500">
                 {userInitial}
               </div>
             )}
-            <div className="hidden sm:block max-w-32">
-              <div className="truncate text-xs font-semibold text-zinc-800 leading-tight">{userDisplayName}</div>
+            <div className="hidden max-w-32 sm:block">
+              <div className="truncate text-xs font-semibold leading-tight text-navy-900 dark:text-white/90">{userDisplayName}</div>
               {userProfile?.job_title && (
-                <div className="truncate text-[10px] text-zinc-500 leading-tight">{userProfile.job_title}</div>
+                <div className="truncate text-[10px] leading-tight text-gray-500 dark:text-gray-400">{userProfile.job_title}</div>
               )}
             </div>
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
           </button>
 
           {userMenuOpen && (
-            <div className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl">
-              <div className="border-b border-zinc-100 px-3.5 py-2.5">
-                <div className="truncate text-xs font-bold text-zinc-900">{userDisplayName}</div>
-                <div className="truncate text-[11px] text-zinc-500">{userEmail}</div>
+            <div className="absolute end-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-theme-xl dark:border-gray-800 dark:bg-charcoal-900">
+              <div className="border-b border-gray-100 bg-navy-900 px-4 py-3 text-white dark:border-gray-800">
+                <div className="truncate text-xs font-bold">{userDisplayName}</div>
+                <div className="truncate text-[11px] text-gray-300">{userEmail}</div>
               </div>
-              <div className="p-1.5 space-y-0.5 text-xs">
+
+              {isWorkspaceAdmin && accessibleCompanies.length > 0 && (
+                <div className="border-b border-gray-100 p-2 dark:border-gray-800">
+                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                    Workspace & Empresas
+                  </div>
+                  <button
+                    type="button"
+                    disabled={switchingCompany}
+                    onClick={() => onEnterWorkspaceMode()}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                      viewMode === "workspace"
+                        ? "bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-cyan-electric"
+                        : "text-navy-900 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <Layers className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Modo Workspace (Consolidado)</span>
+                    </span>
+                    {viewMode === "workspace" && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+
+                  <div className="mt-1.5 px-2 pb-1 text-[10px] font-medium text-gray-400 dark:text-gray-500">
+                    Acessar empresa individual
+                  </div>
+                  <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                    {accessibleCompanies.map((c) => {
+                      const isCurrentSingle = viewMode === "company" && c.workspaceId === activeWorkspaceId;
+                      return (
+                        <button
+                          key={c.workspaceId}
+                          type="button"
+                          disabled={switchingCompany}
+                          onClick={() => onCompanyChange(c.workspaceId)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition ${
+                            isCurrentSingle
+                              ? "bg-brand-50 font-semibold text-brand-600 dark:bg-brand-500/15 dark:text-cyan-electric"
+                              : "text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5"
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Building2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                            <span className="truncate">{c.tradeName || c.name}</span>
+                          </span>
+                          {isCurrentSingle && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-0.5 p-2 text-xs">
                 <button
                   type="button"
                   onClick={() => {
                     setUserMenuOpen(false);
                     setProfileModalOpen(true);
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-zinc-700 hover:bg-zinc-100"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
                 >
-                  <UserCircle className="h-4 w-4 text-brand-600" />
+                  <UserCircle className="h-4 w-4 text-brand-500 dark:text-cyan-electric" />
                   <span>Perfil</span>
                 </button>
                 <button
@@ -334,16 +655,16 @@ export function TopBar({
                     setUserMenuOpen(false);
                     setSecurityModalOpen(true);
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-zinc-700 hover:bg-zinc-100"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
                 >
-                  <ShieldCheck className="h-4 w-4 text-brand-600" />
+                  <ShieldCheck className="h-4 w-4 text-brand-500 dark:text-cyan-electric" />
                   <span>Segurança</span>
                 </button>
-                <div className="my-1 border-t border-zinc-100" />
+                <div className="my-1 border-t border-gray-100 dark:border-gray-800" />
                 <form action={signOutAction}>
                   <button
                     type="submit"
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-red-600 hover:bg-red-50"
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-error-600 hover:bg-error-50 dark:text-error-400 dark:hover:bg-error-500/15"
                   >
                     <LogOut className="h-4 w-4" />
                     <span>Sair</span>
@@ -355,45 +676,45 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Modal de Ajuda (Portal centralizado com fade) */}
+      {/* Modal de Ajuda (Cabeçalho Institucional Deep Navy) */}
       <CenteredModalPortal open={helpOpen} onClose={() => setHelpOpen(false)} maxWidthClass="max-w-lg">
-        <div className="flex items-start justify-between border-b border-zinc-100 bg-zinc-50/80 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+        <div className="flex items-start justify-between border-b border-cyan-electric/25 bg-navy-900 px-6 py-4 text-white">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-cyan-electric ring-1 ring-cyan-electric/30">
               <HelpCircle className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">{pageHelp.module}</div>
-              <h2 className="text-base font-bold text-zinc-900">{pageHelp.title}</h2>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-electric">{pageHelp.module}</div>
+              <h2 className="text-base font-bold text-white">{pageHelp.title}</h2>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setHelpOpen(false)}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700"
+            className="rounded-lg p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white"
             aria-label="Fechar ajuda"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="space-y-4 p-5 text-sm">
+        <div className="space-y-4 p-6 text-sm">
           <div>
-            <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">O que esta página faz</div>
-            <p className="mt-1 text-zinc-700 leading-relaxed">{pageHelp.whatItDoes}</p>
+            <div className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">O que esta página faz</div>
+            <p className="mt-1 leading-relaxed text-gray-700 dark:text-gray-200">{pageHelp.whatItDoes}</p>
           </div>
 
           <div>
-            <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">Objetivo</div>
-            <p className="mt-1 text-zinc-700 leading-relaxed">{pageHelp.objective}</p>
+            <div className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">Objetivo</div>
+            <p className="mt-1 leading-relaxed text-gray-700 dark:text-gray-200">{pageHelp.objective}</p>
           </div>
 
           <div>
-            <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">Informações necessárias e como usar</div>
+            <div className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">Informações necessárias e como usar</div>
             <ul className="mt-1.5 space-y-1.5">
               {pageHelp.requiredInfo.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-zinc-700">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <li key={idx} className="flex items-start gap-2 text-gray-700 dark:text-gray-200">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success-600 dark:text-success-400" />
                   <span>{item}</span>
                 </li>
               ))}
@@ -401,14 +722,14 @@ export function TopBar({
           </div>
 
           {pageHelp.tips && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div className="flex items-start gap-2 rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900 dark:border-warning-500/30 dark:bg-warning-500/15 dark:text-warning-200">
+              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-warning-600 dark:text-warning-400" />
               <span>{pageHelp.tips}</span>
             </div>
           )}
         </div>
 
-        <div className="flex justify-end border-t border-zinc-100 bg-zinc-50/60 px-5 py-3">
+        <div className="flex justify-end border-t border-gray-100 bg-gray-50/80 px-6 py-3 dark:border-gray-800 dark:bg-white/[0.02]">
           <button type="button" onClick={() => setHelpOpen(false)} className="btn-primary text-xs">
             Entendi
           </button>
@@ -423,6 +744,8 @@ export function TopBar({
           departments={companyDepartments}
           members={companyMembers}
           currentUserId={currentUserId}
+          accessibleCompanies={accessibleCompanies}
+          isWorkspaceAdmin={isWorkspaceAdmin}
         />
       )}
 

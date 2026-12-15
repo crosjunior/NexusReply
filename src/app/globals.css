@@ -1,40 +1,405 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:is(.dark *));
+
 @theme {
-  --color-brand-50: #f5f3ff;
-  --color-brand-100: #ede9fe;
-  --color-brand-200: #ddd6fe;
-  --color-brand-300: #c4b5fd;
-  --color-brand-500: #8b5cf6;
-  --color-brand-600: #7c3aed;
-  --color-brand-700: #6d28d9;
-  --color-brand-800: #5b21b6;
-  --color-brand-secondary: #a78bfa;
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-outfit: var(--font-outfit), "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: var(--font-outfit), "Outfit", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --breakpoint-2xsm: 375px;
+  --breakpoint-xsm: 425px;
+  --breakpoint-3xl: 2000px;
+
+  --text-title-2xl: 72px;
+  --text-title-2xl--line-height: 90px;
+  --text-title-xl: 60px;
+  --text-title-xl--line-height: 72px;
+  --text-title-lg: 48px;
+  --text-title-lg--line-height: 60px;
+  --text-title-md: 36px;
+  --text-title-md--line-height: 44px;
+  --text-title-sm: 30px;
+  --text-title-sm--line-height: 38px;
+  --text-theme-xl: 20px;
+  --text-theme-xl--line-height: 30px;
+  --text-theme-sm: 14px;
+  --text-theme-sm--line-height: 20px;
+  --text-theme-xs: 12px;
+  --text-theme-xs--line-height: 18px;
+
+  /* Paleta Oficial: Deep Navy (#0B1F3A) */
+  --color-navy-950: #061224;
+  --color-navy-900: #0B1F3A;
+  --color-navy-800: #112D52;
+  --color-navy-700: #1A3F70;
+  --color-navy-600: #235391;
+
+  /* Paleta Oficial: Electric Cyan (#00D4FF) */
+  --color-cyan-electric: #00D4FF;
+  --color-cyan-50: #ECFEFF;
+  --color-cyan-100: #CFFAFE;
+  --color-cyan-200: #A5F3FC;
+  --color-cyan-300: #67E8F9;
+  --color-cyan-400: #22D3EE;
+  --color-cyan-500: #00D4FF;
+  --color-cyan-600: #0891B2;
+
+  /* Paleta Oficial: Charcoal Tech (#18181B) */
+  --color-charcoal-950: #0F0F12;
+  --color-charcoal-900: #18181B;
+  --color-charcoal-800: #222227;
+  --color-charcoal-700: #2E2E35;
+
+  /* Paleta Oficial: Dynamic Blue (#3B82F6) */
+  --color-brand-25: #F5F9FF;
+  --color-brand-50: #EFF6FF;
+  --color-brand-100: #DBEAFE;
+  --color-brand-200: #BFDBFE;
+  --color-brand-300: #93C5FD;
+  --color-brand-400: #60A5FA;
+  --color-brand-500: #3B82F6;
+  --color-brand-600: #2563EB;
+  --color-brand-700: #1D4ED8;
+  --color-brand-800: #1E40AF;
+  --color-brand-900: #0B1F3A;
+  --color-brand-950: #061224;
+  --color-brand-secondary: #00D4FF;
+
+  /* TailAdmin Gray + Charcoal & Navy Harmony */
+  --color-gray-25: #FCFCFD;
+  --color-gray-50: #F9FAFB;
+  --color-gray-100: #F2F4F7;
+  --color-gray-200: #E4E7EC;
+  --color-gray-300: #D0D5DD;
+  --color-gray-400: #98A2B3;
+  --color-gray-500: #667085;
+  --color-gray-600: #475467;
+  --color-gray-700: #344054;
+  --color-gray-800: #1D2939;
+  --color-gray-900: #0B1F3A;
+  --color-gray-950: #061224;
+  --color-gray-dark: #18181B;
+
+  /* Remapeamento zinc para identidade TailAdmin + Deep Navy / Charcoal Tech */
+  --color-zinc-50: #F9FAFB;
+  --color-zinc-100: #F2F4F7;
+  --color-zinc-200: #E4E7EC;
+  --color-zinc-300: #D0D5DD;
+  --color-zinc-400: #98A2B3;
+  --color-zinc-500: #667085;
+  --color-zinc-600: #475467;
+  --color-zinc-700: #344054;
+  --color-zinc-800: #1D2939;
+  --color-zinc-900: #0B1F3A;
+  --color-zinc-950: #061224;
+
+  --color-blue-light-25: #F5FBFF;
+  --color-blue-light-50: #F0F9FF;
+  --color-blue-light-100: #E0F2FE;
+  --color-blue-light-200: #B9E6FE;
+  --color-blue-light-300: #7CD4FD;
+  --color-blue-light-400: #36BFFA;
+  --color-blue-light-500: #0BA5EC;
+  --color-blue-light-600: #0086C9;
+  --color-blue-light-700: #026AA2;
+  --color-blue-light-800: #065986;
+  --color-blue-light-900: #0B4A6F;
+  --color-blue-light-950: #062C41;
+
+  --color-success-25: #F6FEF9;
+  --color-success-50: #ECFDF3;
+  --color-success-100: #D1FADF;
+  --color-success-200: #A6F4C5;
+  --color-success-300: #6CE9A6;
+  --color-success-400: #32D583;
+  --color-success-500: #12B76A;
+  --color-success-600: #039855;
+  --color-success-700: #027A48;
+  --color-success-800: #05603A;
+  --color-success-900: #054F31;
+  --color-success-950: #053321;
+
+  --color-error-25: #FFFBFA;
+  --color-error-50: #FEF3F2;
+  --color-error-100: #FEE4E2;
+  --color-error-200: #FECDCA;
+  --color-error-300: #FDA29B;
+  --color-error-400: #F97066;
+  --color-error-500: #F04438;
+  --color-error-600: #D92D20;
+  --color-error-700: #B42318;
+  --color-error-800: #912018;
+  --color-error-900: #7A271A;
+  --color-error-950: #55160C;
+
+  --color-warning-25: #FFFCF5;
+  --color-warning-50: #FFFAEB;
+  --color-warning-100: #FEF0C7;
+  --color-warning-200: #FEDF89;
+  --color-warning-300: #FEC84B;
+  --color-warning-400: #FDB022;
+  --color-warning-500: #F79009;
+  --color-warning-600: #DC6803;
+  --color-warning-700: #B54708;
+  --color-warning-800: #93370D;
+  --color-warning-900: #7A2E0E;
+  --color-warning-950: #4E1D09;
+
+  --color-orange-25: #FFFAF5;
+  --color-orange-50: #FFF6ED;
+  --color-orange-100: #FFEAD5;
+  --color-orange-200: #FDDCAB;
+  --color-orange-300: #FEB273;
+  --color-orange-400: #FD853A;
+  --color-orange-500: #FB6514;
+  --color-orange-600: #EC4A0A;
+  --color-orange-700: #C4320A;
+  --color-orange-800: #9C2A10;
+  --color-orange-900: #7E2410;
+  --color-orange-950: #511C10;
+
+  --shadow-theme-xs: 0px 1px 2px 0px rgba(11, 31, 58, 0.05);
+  --shadow-theme-sm: 0px 1px 3px 0px rgba(11, 31, 58, 0.09), 0px 1px 2px 0px rgba(11, 31, 58, 0.05);
+  --shadow-theme-md: 0px 4px 8px -2px rgba(11, 31, 58, 0.1), 0px 2px 4px -2px rgba(11, 31, 58, 0.06);
+  --shadow-theme-lg: 0px 12px 16px -4px rgba(11, 31, 58, 0.08), 0px 4px 6px -2px rgba(11, 31, 58, 0.03);
+  --shadow-theme-xl: 0px 20px 24px -4px rgba(11, 31, 58, 0.1), 0px 8px 8px -4px rgba(11, 31, 58, 0.04);
+  --shadow-focus-ring: 0px 0px 0px 4px rgba(59, 130, 246, 0.14);
+  --shadow-cyan-glow: 0px 0px 18px rgba(0, 212, 255, 0.24);
+
+  --z-index-1: 1;
+  --z-index-9: 9;
+  --z-index-99: 99;
+  --z-index-999: 999;
+  --z-index-9999: 9999;
+  --z-index-99999: 99999;
+  --z-index-999999: 999999;
 }
 
-html, body { height: 100%; }
-body { @apply bg-zinc-50 text-zinc-900 antialiased; }
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
 
+  html.dark *,
+  html.dark ::after,
+  html.dark ::before {
+    border-color: #27272A;
+  }
+
+  html, body {
+    height: 100%;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  body {
+    @apply relative bg-gray-50 font-sans text-navy-900 antialiased dark:bg-charcoal-950 dark:text-white/90;
+  }
+
+  table {
+    @apply w-full border-collapse;
+  }
+
+  thead th {
+    @apply border-b border-gray-100 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:text-gray-400;
+  }
+
+  tbody td {
+    @apply border-b border-gray-100 px-4 py-3 text-sm text-gray-700 dark:border-gray-800/80 dark:text-gray-300;
+  }
+
+  tbody tr:last-child td {
+    border-bottom-width: 0;
+  }
+
+  tbody tr:hover {
+    @apply bg-gray-50/70 dark:bg-white/[0.02];
+  }
+}
+
+/* Utilities globais (aplicam automaticamente em toda a plataforma) */
 @utility input {
-  @apply w-full rounded-lg border border-zinc-300/90 bg-white px-3 py-1.5 text-sm outline-none transition
-         placeholder:text-zinc-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-100;
+  @apply w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm text-navy-900 shadow-theme-xs outline-none transition
+         placeholder:text-gray-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15
+         dark:border-gray-700 dark:bg-charcoal-900 dark:text-white/90 dark:placeholder:text-gray-500 dark:focus:border-cyan-electric;
 }
-@utility label { @apply mb-1 block text-xs font-medium text-zinc-600; }
+
+@utility label {
+  @apply mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300;
+}
+
 @utility btn {
   @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition
          disabled:cursor-not-allowed disabled:opacity-50;
 }
-@utility btn-primary { @apply btn bg-brand-600 text-white shadow-xs hover:bg-brand-700; }
-@utility btn-secondary { @apply btn border border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50; }
-@utility btn-ghost { @apply btn text-zinc-600 hover:bg-zinc-100; }
-@utility btn-danger { @apply btn text-red-600 hover:bg-red-50; }
-@utility card { @apply rounded-xl border border-zinc-200/90 bg-white; }
+
+@utility btn-primary {
+  @apply btn bg-brand-500 text-white shadow-theme-xs hover:bg-brand-600 active:bg-brand-700;
+}
+
+@utility btn-navy {
+  @apply btn bg-navy-900 text-white shadow-theme-sm ring-1 ring-cyan-electric/25 hover:bg-navy-800
+         dark:bg-brand-500 dark:ring-cyan-electric/35 dark:hover:bg-brand-600;
+}
+
+@utility btn-secondary {
+  @apply btn border border-gray-300 bg-white text-gray-700 shadow-theme-xs hover:bg-gray-50
+         dark:border-gray-700 dark:bg-charcoal-900 dark:text-gray-200 dark:hover:bg-white/5;
+}
+
+@utility btn-ghost {
+  @apply btn text-gray-600 hover:bg-gray-100 hover:text-navy-900
+         dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white;
+}
+
+@utility btn-danger {
+  @apply btn bg-error-50 text-error-600 hover:bg-error-100
+         dark:bg-error-500/15 dark:text-error-400 dark:hover:bg-error-500/25;
+}
+
+@utility card {
+  @apply rounded-2xl border border-gray-200/90 bg-white shadow-theme-xs transition-colors
+         dark:border-gray-800 dark:bg-charcoal-900;
+}
+
+@utility card-highlight {
+  @apply rounded-2xl border border-cyan-electric/50 bg-white shadow-cyan-glow transition-all
+         dark:border-cyan-electric/45 dark:bg-charcoal-900;
+}
+
+/* TailAdmin Sidebar & Menu Utilities */
+@utility menu-item {
+  @apply relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-theme-sm font-medium transition-colors;
+}
+
+@utility menu-item-active {
+  @apply bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-cyan-electric;
+}
+
+@utility menu-item-inactive {
+  @apply text-gray-700 hover:bg-gray-100 hover:text-navy-900 dark:text-gray-300 dark:hover:bg-white/5 dark:hover:text-white;
+}
+
+@utility menu-item-icon {
+  @apply text-gray-500 group-hover:text-navy-900 dark:text-gray-400 dark:group-hover:text-white;
+}
+
+@utility menu-item-icon-active {
+  @apply text-brand-500 dark:text-cyan-electric;
+}
+
+@utility menu-item-icon-inactive {
+  @apply text-gray-500 group-hover:text-navy-900 dark:text-gray-400 dark:group-hover:text-white;
+}
+
+@utility menu-dropdown-item {
+  @apply relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors;
+}
+
+@utility menu-dropdown-item-active {
+  @apply bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-cyan-electric;
+}
+
+@utility menu-dropdown-item-inactive {
+  @apply text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5;
+}
+
+@utility menu-dropdown-badge {
+  @apply block rounded-full px-2.5 py-0.5 text-xs font-medium uppercase;
+}
+
+@utility no-scrollbar {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@utility custom-scrollbar {
+  &::-webkit-scrollbar {
+    @apply size-1.5;
+  }
+  &::-webkit-scrollbar-track {
+    @apply rounded-full;
+  }
+  &::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-gray-200 dark:bg-gray-700;
+  }
+}
+
+/* Compatibilidade automática do tema escuro (Charcoal Tech #18181B) para telas com classes legadas */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark .bg-white:not([class*="dark:bg-"]) {
+  background-color: #18181B;
+}
+
+html.dark .bg-zinc-50:not([class*="dark:bg-"]),
+html.dark .bg-gray-50:not([class*="dark:bg-"]) {
+  background-color: #121216;
+}
+
+html.dark .bg-zinc-100:not([class*="dark:bg-"]),
+html.dark .bg-gray-100:not([class*="dark:bg-"]) {
+  background-color: #222227;
+}
+
+html.dark .border-zinc-100:not([class*="dark:border-"]),
+html.dark .border-zinc-200:not([class*="dark:border-"]),
+html.dark .border-zinc-300:not([class*="dark:border-"]),
+html.dark .border-gray-100:not([class*="dark:border-"]),
+html.dark .border-gray-200:not([class*="dark:border-"]),
+html.dark .border-gray-300:not([class*="dark:border-"]) {
+  border-color: #27272A;
+}
+
+html.dark .divide-zinc-100 > :not(:last-child),
+html.dark .divide-zinc-200 > :not(:last-child) {
+  border-color: #27272A;
+}
+
+html.dark .text-zinc-900:not([class*="dark:text-"]),
+html.dark .text-zinc-800:not([class*="dark:text-"]),
+html.dark .text-gray-900:not([class*="dark:text-"]),
+html.dark .text-gray-800:not([class*="dark:text-"]) {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+html.dark .text-zinc-700:not([class*="dark:text-"]),
+html.dark .text-zinc-600:not([class*="dark:text-"]),
+html.dark .text-gray-700:not([class*="dark:text-"]),
+html.dark .text-gray-600:not([class*="dark:text-"]) {
+  color: #D0D5DD;
+}
+
+html.dark .text-zinc-500:not([class*="dark:text-"]),
+html.dark .text-zinc-400:not([class*="dark:text-"]),
+html.dark .text-gray-500:not([class*="dark:text-"]),
+html.dark .text-gray-400:not([class*="dark:text-"]) {
+  color: #98A2B3;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([class*="dark:bg-"]),
+html.dark select:not([class*="dark:bg-"]),
+html.dark textarea:not([class*="dark:bg-"]) {
+  background-color: #18181B;
+  color: rgba(255, 255, 255, 0.92);
+}
 
 /* React Flow: alças maiores no mobile */
 .react-flow__handle { width: 12px !important; height: 12px !important; border: 2px solid white !important; }
 
 @media print {
   aside, header { display: none !important; }
-  body { background: #ffffff !important; color: #18181b !important; }
+  body { background: #ffffff !important; color: #0B1F3A !important; }
 }

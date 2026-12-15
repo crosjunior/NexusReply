@@ -123,6 +123,12 @@ export interface CompanyWorkspace {
     portal_greeting?: string;
     support_email?: string;
     slogan?: string;
+    login_bg_url?: string;
+    login_bg_overlay?: number;
+    login_show_right_logo?: boolean;
+    login_badge_text?: string;
+    login_headline?: string;
+    login_description?: string;
   } | null;
   settings: ({
     business_hours?: {
@@ -260,10 +266,11 @@ const ADMIN_TAB_HELP: Record<
   brand: {
     title: "Marca & Portal White-Label",
     whatItDoes:
-      "Personaliza as cores primária e secundária, logotipo e textos do portal do cliente e da tela de login personalizada (/slug).",
+      "Personaliza as cores primária e secundária, logotipo ampliado, textos do portal e o painel direito da página de login (/slug), incluindo imagem de fundo, exibição do logo e textos.",
     requiredInfo: [
       "Cor primária e secundária (hexadecimal ou escolha de paleta).",
       "Logotipo (upload com recorte ou URL pública) e título do portal.",
+      "Para a página de login exclusiva: imagem de fundo opcional, visibilidade do logo no lado direito e textos de boas-vindas.",
     ],
   },
   teams: {
@@ -348,6 +355,38 @@ const WEEK_DAYS = [
   { n: 0, label: "Dom" },
 ];
 
+function compressBackgroundImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Falha ao ler a imagem."));
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? "");
+      const img = new Image();
+      img.onerror = () => reject(new Error("Arquivo de imagem inválido."));
+      img.onload = () => {
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx2d = canvas.getContext("2d");
+        if (!ctx2d) return resolve(dataUrl);
+        ctx2d.drawImage(img, 0, 0, targetW, targetH);
+        const webp = canvas.toDataURL("image/webp", 0.82);
+        if (webp.startsWith("data:image/webp")) {
+          resolve(webp);
+        } else {
+          resolve(canvas.toDataURL("image/jpeg", 0.84));
+        }
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function CompanyAdminManager({
   workspace,
   teams,
@@ -430,7 +469,7 @@ export function CompanyAdminManager({
 
   // Marca / White-label
   const [brand, setBrand] = useState({
-    primary_color: workspace.brand?.primary_color || "#7c3aed",
+    primary_color: workspace.brand?.primary_color || "#3B82F6",
     secondary_color: workspace.brand?.secondary_color || "#0284c7",
     logo_url: workspace.brand?.logo_url || "",
     logo_format: (workspace.brand?.logo_format || "square") as LogoFormat,
@@ -438,6 +477,12 @@ export function CompanyAdminManager({
     portal_title: workspace.brand?.portal_title || `Central de Atendimento — ${workspace.trade_name || workspace.name}`,
     portal_greeting: workspace.brand?.portal_greeting || "Abra um chamado ou acompanhe o andamento pelo código de protocolo.",
     support_email: workspace.brand?.support_email || workspace.contact_email || "",
+    login_bg_url: workspace.brand?.login_bg_url || "",
+    login_bg_overlay: typeof workspace.brand?.login_bg_overlay === "number" ? workspace.brand.login_bg_overlay : 55,
+    login_show_right_logo: workspace.brand?.login_show_right_logo !== false,
+    login_badge_text: workspace.brand?.login_badge_text ?? "",
+    login_headline: workspace.brand?.login_headline ?? (workspace.trade_name || workspace.name || ""),
+    login_description: workspace.brand?.login_description ?? (workspace.brand?.portal_greeting || ""),
   });
   const [siteForBrand, setSiteForBrand] = useState(workspace.website || "");
   const [extractingBrand, setExtractingBrand] = useState(false);
@@ -577,39 +622,37 @@ export function CompanyAdminManager({
       </div>
 
       <CenteredModalPortal open={helpOpen} onClose={() => setHelpOpen(false)} maxWidthClass="max-w-lg">
-        <div className="p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
-                <HelpCircle className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900">{ADMIN_TAB_HELP[tab].title}</h3>
-                <p className="text-[11px] text-zinc-500">Guia rápido da administração</p>
-              </div>
+        <div className="flex items-start justify-between gap-3 border-b border-cyan-electric/25 bg-navy-900 px-6 py-4 text-white">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-cyan-electric ring-1 ring-cyan-electric/30">
+              <HelpCircle className="h-4 w-4" />
             </div>
-            <button
-              type="button"
-              onClick={() => setHelpOpen(false)}
-              className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
-              aria-label="Fechar ajuda"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="space-y-3 text-xs text-zinc-700">
             <div>
-              <p className="font-semibold text-zinc-900 mb-1">O que esta página faz:</p>
-              <p className="leading-relaxed text-zinc-600">{ADMIN_TAB_HELP[tab].whatItDoes}</p>
+              <h3 className="text-sm font-bold text-white">{ADMIN_TAB_HELP[tab].title}</h3>
+              <p className="text-[11px] text-slate-300">Guia rápido da administração</p>
             </div>
-            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
-              <p className="font-semibold text-zinc-900 mb-1.5">Informações necessárias / recomendadas:</p>
-              <ul className="list-disc pl-4 space-y-1 text-zinc-600">
-                {ADMIN_TAB_HELP[tab].requiredInfo.map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ul>
-            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(false)}
+            className="rounded-lg p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white"
+            aria-label="Fechar ajuda"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="space-y-4 p-6 text-xs text-gray-700 dark:text-gray-200">
+          <div>
+            <p className="mb-1 font-semibold text-navy-900 dark:text-white">O que esta página faz:</p>
+            <p className="leading-relaxed text-gray-600 dark:text-gray-300">{ADMIN_TAB_HELP[tab].whatItDoes}</p>
+          </div>
+          <div className="rounded-xl border border-gray-200/80 bg-gray-50 p-3.5 dark:border-gray-800 dark:bg-white/[0.03]">
+            <p className="mb-1.5 font-semibold text-navy-900 dark:text-white">Informações necessárias / recomendadas:</p>
+            <ul className="list-disc space-y-1 pl-4 text-gray-600 dark:text-gray-300">
+              {ADMIN_TAB_HELP[tab].requiredInfo.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
           </div>
           <div className="flex justify-end pt-1">
             <button type="button" onClick={() => setHelpOpen(false)} className="btn-primary text-xs">
@@ -643,17 +686,36 @@ export function CompanyAdminManager({
       {tab === "overview" && (
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="card space-y-4 p-5">
-            <h2 className="text-base font-bold text-zinc-900">Portal Público de Chamados (White-Label)</h2>
+            <h2 className="text-base font-bold text-zinc-900">Portal Público & Login Exclusivo (White-Label)</h2>
             <p className="text-xs text-zinc-500">
-              Compartilhe este link com seus clientes para que eles abram chamados diretamente na fila e acompanhem o protocolo e SLA em tempo real.
+              Compartilhe o portal de chamados com clientes ou a página de login personalizada com a identidade visual da sua empresa.
             </p>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-              <code className="truncate text-xs text-zinc-700">/portal/{workspace.id}</code>
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Portal de Chamados</div>
+                <code className="truncate text-xs text-zinc-700">/portal/{workspace.id}</code>
+              </div>
               <Link href={`/portal/${workspace.id}`} target="_blank" className="btn-secondary text-xs">
                 <ExternalLink className="h-3.5 w-3.5" /> Abrir Portal
               </Link>
             </div>
-            <div className="flex flex-wrap gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Página de Login Exclusiva</div>
+                <code className="truncate text-xs text-zinc-700">/{prof.slug || workspace.slug || "definir-slug"}</code>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {(prof.slug || workspace.slug) && (
+                  <Link href={`/${prof.slug || workspace.slug}`} target="_blank" className="btn-secondary text-xs">
+                    <ExternalLink className="h-3.5 w-3.5" /> Abrir Login
+                  </Link>
+                )}
+                <button type="button" onClick={() => setTab("brand")} className="btn-primary text-xs">
+                  <Palette className="h-3.5 w-3.5" /> Personalizar Login & Marca
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
               <Link href="/app/wizard" className="btn-primary text-xs">
                 Abrir Wizard de Implantação (12 passos)
               </Link>
@@ -668,6 +730,7 @@ export function CompanyAdminManager({
             <ul className="space-y-2 text-xs">
               {[
                 { ok: !!workspace.cnpj, text: "CNPJ e Razão Social cadastrados" },
+                { ok: !!(brand.logo_url || brand.login_bg_url), text: "Identidade visual e página de login personalizada configuradas" },
                 { ok: !!workspace.dpo_email, text: "Encarregado de Dados (DPO) e política de privacidade informados" },
                 { ok: teams.length > 0 && queues.length > 0, text: "Equipes e filas de atendimento configuradas" },
                 { ok: slas.length > 0, text: "Políticas de SLA e horário comercial definidos" },
@@ -778,8 +841,9 @@ export function CompanyAdminManager({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {[
+                { label: "Dynamic Blue & Cyan (Oficial)", p: "#3B82F6", s: "#00D4FF" },
+                { label: "Deep Navy Executivo", p: "#0B1F3A", s: "#00D4FF" },
                 { label: "Azul Oceano", p: "#0c4a6e", s: "#0284c7" },
-                { label: "Violeta Padrão", p: "#7c3aed", s: "#a78bfa" },
                 { label: "Esmeralda", p: "#047857", s: "#10b981" },
                 { label: "Grafite & Ouro", p: "#1e293b", s: "#d97706" },
               ].map((pal) => (
@@ -877,14 +941,12 @@ export function CompanyAdminManager({
                 </p>
               </div>
               {brand.logo_url && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={brand.logo_url}
                     alt="Logotipo atual"
-                    className={`h-11 border border-zinc-200 bg-white object-contain p-1 ${
-                      brand.logo_format === "square" ? "w-11 rounded-lg" : "w-20 rounded-md"
-                    }`}
+                    className="h-20 w-auto max-w-[260px] rounded-xl border border-zinc-200 bg-white object-contain p-2 sm:h-24"
                   />
                   <button
                     type="button"
@@ -902,6 +964,14 @@ export function CompanyAdminManager({
                     className="btn-secondary text-[11px]"
                   >
                     <Crop className="h-3.5 w-3.5" /> Ajustar / Cortar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canManageCompany}
+                    onClick={() => setBrand((prev) => ({ ...prev, logo_url: "" }))}
+                    className="btn-danger text-[11px]"
+                  >
+                    Remover logo
                   </button>
                 </div>
               )}
@@ -966,6 +1036,237 @@ export function CompanyAdminManager({
           <Field label="Mensagem de boas-vindas do Portal">
             <textarea rows={2} className="input text-sm" value={brand.portal_greeting} onChange={(e) => setBrand({ ...brand, portal_greeting: e.target.value })} disabled={!canManageCompany} />
           </Field>
+
+          {/* Personalização do Painel Direito da Página de Login Exclusiva (/{slug}) */}
+          <div className="space-y-4 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">
+                  Página de Login Exclusiva ({prof.slug || workspace.slug ? `/${prof.slug || workspace.slug}` : "/slug"})
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Configure a imagem de fundo do lado direito, se o logotipo aparece à direita e os textos institucionais exibidos no login.
+                </p>
+              </div>
+              {(prof.slug || workspace.slug) && (
+                <Link
+                  href={`/${prof.slug || workspace.slug}`}
+                  target="_blank"
+                  className="btn-secondary text-xs"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Visualizar página de login
+                </Link>
+              )}
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-zinc-800">Imagem de Background (Lado Direito)</div>
+                  <p className="text-[11px] text-zinc-500">
+                    Envie uma foto da empresa/empreendimento (otimizada automaticamente) ou informe uma URL pública. Se vazio, usa o painel Deep Navy padrão.
+                  </p>
+                </div>
+                {brand.login_bg_url && (
+                  <button
+                    type="button"
+                    disabled={!canManageCompany}
+                    onClick={() => setBrand((prev) => ({ ...prev, login_bg_url: "" }))}
+                    className="btn-danger text-[11px]"
+                  >
+                    Remover fundo
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  className="input flex-1 text-sm"
+                  value={brand.login_bg_url}
+                  onChange={(e) => setBrand({ ...brand, login_bg_url: e.target.value })}
+                  disabled={!canManageCompany}
+                  placeholder="Cole a URL da imagem de fundo (https://...) ou envie ao lado"
+                />
+                <label
+                  className={`btn-secondary shrink-0 cursor-pointer text-xs ${!canManageCompany ? "pointer-events-none opacity-50" : ""}`}
+                >
+                  <Upload className="h-3.5 w-3.5" /> Enviar imagem de fundo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={!canManageCompany}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      try {
+                        const compressed = await compressBackgroundImage(file);
+                        setBrand((prev) => ({ ...prev, login_bg_url: compressed }));
+                      } catch (err) {
+                        setFeedback({
+                          ok: false,
+                          text: err instanceof Error ? err.message : "Não foi possível processar a imagem de fundo.",
+                        });
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid gap-3 pt-1 sm:grid-cols-2 sm:items-center">
+                <Field label={`Escurecimento sobre a imagem (contraste do texto): ${brand.login_bg_overlay}%`}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={85}
+                    step={5}
+                    value={brand.login_bg_overlay}
+                    onChange={(e) => setBrand({ ...brand, login_bg_overlay: Number(e.target.value) })}
+                    disabled={!canManageCompany}
+                    className="w-full accent-brand-500"
+                  />
+                </Field>
+
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs font-medium text-zinc-800">
+                  <input
+                    type="checkbox"
+                    checked={brand.login_show_right_logo}
+                    onChange={(e) => setBrand({ ...brand, login_show_right_logo: e.target.checked })}
+                    disabled={!canManageCompany}
+                    className="h-4 w-4 rounded border-zinc-300 accent-brand-500"
+                  />
+                  <span>Exibir logotipo da empresa no painel direito</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Selo / Destaque superior do lado direito (opcional)" hint="Deixe em branco para ocultar o selo">
+                <input
+                  className="input text-sm"
+                  value={brand.login_badge_text}
+                  onChange={(e) => setBrand({ ...brand, login_badge_text: e.target.value })}
+                  disabled={!canManageCompany}
+                  placeholder="Ex.: Portal Corporativo · Atendimento Digital"
+                />
+              </Field>
+              <Field label="Título de destaque do lado direito" hint="Deixe vazio caso queira exibir apenas a foto">
+                <input
+                  className="input text-sm"
+                  value={brand.login_headline}
+                  onChange={(e) => setBrand({ ...brand, login_headline: e.target.value })}
+                  disabled={!canManageCompany}
+                  placeholder="Ex.: Bem-vindo à nossa central digital"
+                />
+              </Field>
+              <Field label="Texto / Mensagem do lado direito" className="sm:col-span-2">
+                <textarea
+                  rows={2}
+                  className="input text-sm"
+                  value={brand.login_description}
+                  onChange={(e) => setBrand({ ...brand, login_description: e.target.value })}
+                  disabled={!canManageCompany}
+                  placeholder="Descreva a mensagem exibida sobre o painel direito da página de login..."
+                />
+              </Field>
+            </div>
+
+            {/* Pré-visualização em tempo real do Split-Screen */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-zinc-700">Pré-visualização em tempo real</div>
+              <div className="grid overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-theme-sm lg:grid-cols-2">
+                {/* Lado esquerdo da prévia */}
+                <div className="flex flex-col justify-center bg-white p-6">
+                  <div className="mx-auto w-full max-w-xs space-y-3">
+                    {brand.logo_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={brand.logo_url}
+                        alt="Logo na tela de login"
+                        className="h-16 w-auto max-w-[200px] object-contain sm:h-20"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-14 w-14 items-center justify-center rounded-xl text-base font-extrabold text-white"
+                        style={{ backgroundColor: brand.primary_color || "#0B1F3A" }}
+                      >
+                        {(workspace.trade_name || workspace.name || "NR").slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-sm font-bold text-navy-900">{brand.portal_title || workspace.trade_name || workspace.name}</div>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-zinc-500">{brand.portal_greeting}</p>
+                    </div>
+                    <div className="space-y-1.5 pt-1">
+                      <div className="h-7 rounded-lg border border-zinc-200 bg-zinc-50" />
+                      <div className="h-7 rounded-lg border border-zinc-200 bg-zinc-50" />
+                      <div
+                        className="flex h-8 items-center justify-center rounded-lg text-[11px] font-semibold text-white"
+                        style={{ backgroundColor: brand.primary_color || "#3B82F6" }}
+                      >
+                        Acessar Plataforma
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Lado direito da prévia */}
+                <div className="relative flex min-h-56 flex-col items-center justify-center overflow-hidden bg-navy-900 p-6 text-center">
+                  {brand.login_bg_url ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={brand.login_bg_url}
+                        alt="Prévia background"
+                        className="absolute inset-0 h-full w-full object-cover object-center"
+                      />
+                      <div
+                        className="pointer-events-none absolute inset-0"
+                        style={{ backgroundColor: `rgba(6, 18, 36, ${brand.login_bg_overlay / 100})` }}
+                      />
+                    </>
+                  ) : (
+                    <div
+                      className="pointer-events-none absolute inset-0 opacity-20"
+                      style={{ background: "radial-gradient(circle at top right, #00D4FF 0%, transparent 55%)" }}
+                    />
+                  )}
+                  <div className="relative z-10 max-w-xs space-y-2">
+                    {brand.login_show_right_logo && (
+                      <div className="mx-auto flex justify-center">
+                        {brand.logo_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={brand.logo_url}
+                            alt="Logo direito"
+                            className="max-h-20 w-auto max-w-[190px] rounded-xl bg-white/95 object-contain p-2 shadow-md"
+                          />
+                        ) : (
+                          <div className="inline-flex items-center gap-2 rounded-xl border border-cyan-electric/30 bg-white/10 px-3 py-1.5 text-xs font-bold text-white">
+                            {workspace.trade_name || workspace.name}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {brand.login_badge_text.trim() && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-cyan-electric/35 bg-navy-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-electric">
+                        <Sparkles className="h-3 w-3" />
+                        {brand.login_badge_text}
+                      </span>
+                    )}
+                    {brand.login_headline.trim() && (
+                      <div className="text-sm font-bold text-white">{brand.login_headline}</div>
+                    )}
+                    {brand.login_description.trim() && (
+                      <p className="line-clamp-3 text-[11px] text-slate-200">{brand.login_description}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           {canManageCompany && (
             <button onClick={() => run(() => updateCompanyBrand(brand), "Identidade visual atualizada.")} disabled={pending} className="btn-primary text-xs">
               <Save className="h-4 w-4" /> Salvar marca e portal

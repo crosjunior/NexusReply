@@ -13,14 +13,16 @@ export interface NotificationItem {
   severity: string;
   read_at: string | null;
   created_at: string;
+  workspace_id?: string | null;
 }
 
 export async function listNotifications(): Promise<NotificationItem[]> {
-  const { workspaceId, user } = await requireSession();
+  const { workspaceId, selectedWorkspaceIds, user } = await requireSession();
+  const ids = selectedWorkspaceIds.length > 0 ? selectedWorkspaceIds : [workspaceId];
   const { data } = await admin()
     .from("notifications")
-    .select("id, title, body, link, severity, read_at, created_at")
-    .eq("workspace_id", workspaceId)
+    .select("id, title, body, link, severity, read_at, created_at, workspace_id")
+    .in("workspace_id", ids)
     .or(`user_id.is.null,user_id.eq.${user.id}`)
     .order("created_at", { ascending: false })
     .limit(20);
@@ -28,13 +30,16 @@ export async function listNotifications(): Promise<NotificationItem[]> {
 }
 
 export async function markNotificationsRead(): Promise<void> {
-  const { workspaceId, user } = await requireSession();
+  const { workspaceId, selectedWorkspaceIds, user } = await requireSession();
+  const ids = selectedWorkspaceIds.length > 0 ? selectedWorkspaceIds : [workspaceId];
   await admin()
     .from("notifications")
     .update({ read_at: new Date().toISOString() })
-    .eq("workspace_id", workspaceId)
+    .in("workspace_id", ids)
     .or(`user_id.is.null,user_id.eq.${user.id}`)
     .is("read_at", null);
-  invalidateNotificationsCache(workspaceId);
+  for (const id of ids) {
+    invalidateNotificationsCache(id);
+  }
   revalidatePath("/app", "layout");
 }

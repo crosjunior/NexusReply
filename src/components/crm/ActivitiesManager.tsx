@@ -10,6 +10,7 @@ import { ACTIVITY_TYPE_LABELS, fmtDateTime } from "@/lib/crm/format";
 
 export interface ActivityRow {
   id: string;
+  workspace_id?: string | null;
   type: string;
   title: string;
   description: string | null;
@@ -56,6 +57,8 @@ export function ActivitiesManager({
   defaultContactId,
   defaultDealId,
   compact,
+  isWorkspaceMode = false,
+  companyNameById = {},
 }: {
   initial: ActivityRow[];
   contacts: Opt[];
@@ -65,6 +68,8 @@ export function ActivitiesManager({
   defaultContactId?: string;
   defaultDealId?: string;
   compact?: boolean;
+  isWorkspaceMode?: boolean;
+  companyNameById?: Record<string, string>;
 }) {
   const [items, setItems] = useState<ActivityRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
@@ -193,6 +198,11 @@ export function ActivitiesManager({
                     <Icon className="h-3.5 w-3.5 text-zinc-500" />
                     <span className={`text-sm font-medium ${a.completed_at ? "text-zinc-400 line-through" : "text-zinc-900"}`}>{a.title}</span>
                     <Badge className={PRIORITY[a.priority] ?? PRIORITY.medium}>{PRIORITY_LABEL[a.priority] ?? a.priority}</Badge>
+                    {isWorkspaceMode && a.workspace_id && companyNameById[a.workspace_id] && (
+                      <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                        {companyNameById[a.workspace_id]}
+                      </Badge>
+                    )}
                     <span className="text-[11px] text-zinc-400">{ACTIVITY_TYPE_LABELS[a.type] ?? a.type}</span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-zinc-500">

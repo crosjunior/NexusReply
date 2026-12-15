@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ChevronDown, PanelLeftClose, PanelLeft } from "lucide-react";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
 import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
+import type { WorkspaceViewMode } from "@/lib/company/rules";
+import { useSidebar } from "@/context/SidebarContext";
 
 export function Sidebar({
   allowed,
@@ -16,6 +18,8 @@ export function Sidebar({
   isSuperAdmin,
   profileLabel,
   brandColor,
+  viewMode = "company",
+  selectedCount = 1,
 }: {
   allowed: string[];
   workspaceName: string;
@@ -26,123 +30,158 @@ export function Sidebar({
   profileLabel: string;
   brandColor?: string | null;
   logoUrl?: string | null;
+  viewMode?: WorkspaceViewMode;
+  selectedCount?: number;
 }) {
   const rawPath = usePathname();
   const path = stripTenantPrefix(rawPath, activeSlug);
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? "";
-  const [collapsed, setCollapsed] = useState(false);
+  const { isExpanded, isMobileOpen, isHovered, setIsHovered, setIsMobileOpen } = useSidebar();
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
 
   useEffect(() => {
     try {
-      setCollapsed(localStorage.getItem("nx.sidebar.collapsed") === "1");
       setClosedGroups(JSON.parse(localStorage.getItem("nx.sidebar.closed") ?? "[]"));
     } catch {
       /* ignore */
     }
   }, []);
 
-  function toggleCollapsed() {
-    setCollapsed((v) => {
-      localStorage.setItem("nx.sidebar.collapsed", v ? "0" : "1");
-      return !v;
-    });
-  }
+  useEffect(() => {
+    if (isMobileOpen) {
+      setIsMobileOpen(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawPath]);
 
   function toggleGroup(key: string) {
     setClosedGroups((cur) => {
       const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
-      localStorage.setItem("nx.sidebar.closed", JSON.stringify(next));
+      try {
+        localStorage.setItem("nx.sidebar.closed", JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   }
 
   const allowedSet = new Set(allowed);
+  const showFull = isExpanded || isHovered || isMobileOpen;
 
   return (
     <aside
-      className={`hidden shrink-0 flex-col border-r border-zinc-200 bg-white transition-[width] duration-200 md:flex ${
-        collapsed ? "w-16" : "w-64"
-      }`}
+      className={`fixed inset-y-0 start-0 z-50 flex flex-col border-e border-gray-200 bg-white px-3.5 text-navy-900 transition-all duration-300 ease-in-out xl:translate-x-0 dark:border-gray-800 dark:bg-charcoal-900 dark:text-white/90 ${
+        showFull ? "w-[280px]" : "w-[88px]"
+      } ${isMobileOpen ? "translate-x-0 shadow-theme-xl" : "-translate-x-full"}`}
+      onMouseEnter={() => !isExpanded && setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       aria-label="Navegação principal"
     >
-      <div className="flex h-14 items-center gap-2 border-b border-zinc-100 px-3">
-        {!collapsed && (
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            {platformLogoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={platformLogoUrl} alt={platformAppName} className="h-7 w-7 shrink-0 rounded-lg border border-zinc-200 object-contain" />
-            ) : (
-              <div
-                style={brandColor ? { backgroundColor: brandColor } : undefined}
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-black text-white ${brandColor ? "" : "bg-brand-600"}`}
-              >
-                {platformAppName.slice(0, 1).toUpperCase()}
-              </div>
-            )}
+      {/* Topo institucional TailAdmin */}
+      <div
+        className={`flex h-16 shrink-0 items-center border-b border-gray-100 px-1.5 dark:border-gray-800 ${
+          !showFull ? "xl:justify-center" : "justify-start"
+        }`}
+      >
+        <Link href={toTenantHref("/app", activeSlug)} className="flex min-w-0 items-center gap-3">
+          {platformLogoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={platformLogoUrl}
+              alt={platformAppName}
+              className="h-9 w-9 shrink-0 rounded-xl border border-gray-200 bg-white object-contain p-0.5 dark:border-gray-700"
+            />
+          ) : (
+            <div
+              style={brandColor ? { backgroundColor: brandColor } : undefined}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white shadow-theme-xs ring-1 ring-cyan-electric/30 ${
+                brandColor ? "" : "bg-navy-900 dark:bg-brand-500"
+              }`}
+            >
+              {platformAppName.slice(0, 1).toUpperCase()}
+            </div>
+          )}
+          {showFull && (
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-base font-semibold truncate">
-                <span className="truncate text-zinc-900">{platformAppName}</span>
+              <div className="flex items-center gap-1.5 truncate text-base font-bold tracking-tight">
+                <span className="truncate text-navy-900 dark:text-white">{platformAppName}</span>
                 {isSuperAdmin && (
-                  <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">ADMIN</span>
+                  <span className="shrink-0 rounded-full bg-navy-900 px-2 py-0.5 text-[9px] font-bold tracking-wider text-cyan-electric ring-1 ring-cyan-electric/35 dark:bg-brand-500/20">
+                    ADMIN
+                  </span>
                 )}
               </div>
-              <div className="truncate text-[11px] text-zinc-500">
-                {workspaceName} · {profileLabel}
+              <div className="truncate text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                {viewMode === "workspace"
+                  ? `Modo Workspace · ${selectedCount} empresa(s)`
+                  : `${workspaceName} · ${profileLabel}`}
               </div>
             </div>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          className="ml-auto rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
-          aria-label={collapsed ? "Expandir menu" : "Recolher menu"}
-          title={collapsed ? "Expandir menu" : "Recolher menu"}
-        >
-          {collapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
+          )}
+        </Link>
       </div>
 
-      <nav className="flex-1 space-y-3 overflow-y-auto px-2 py-3">
+      {/* Navegação agrupada TailAdmin */}
+      <nav className="no-scrollbar flex-1 space-y-5 overflow-y-auto py-4">
         {NAV_GROUPS.map((group) => {
           const items = group.items.filter((i) => (i.superAdminOnly ? isSuperAdmin : allowedSet.has(i.href)));
           if (!items.length) return null;
-          const closed = closedGroups.includes(group.key) && !collapsed;
+          const closed = closedGroups.includes(group.key) && showFull;
           const groupActive = items.some((i) => isActive(path, i.href, i.exact, search));
+
           return (
             <div key={group.key}>
-              {group.label && !collapsed && (
-                <button
-                  type="button"
-                  onClick={() => toggleGroup(group.key)}
-                  className={`mb-1 flex w-full items-center justify-between rounded px-2 py-1 text-[10px] font-semibold uppercase tracking-wider ${
-                    groupActive ? "text-brand-700" : "text-zinc-400 hover:text-zinc-600"
-                  }`}
-                  aria-expanded={!closed}
-                >
-                  {group.label}
-                  <ChevronDown className={`h-3 w-3 transition-transform ${closed ? "-rotate-90" : ""}`} />
-                </button>
+              {group.label && (
+                <div className="mb-2">
+                  {showFull ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.key)}
+                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition ${
+                        groupActive
+                          ? "text-brand-600 dark:text-cyan-electric"
+                          : "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+                      }`}
+                      aria-expanded={!closed}
+                    >
+                      <span>{group.label}</span>
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${closed ? "-rotate-90" : ""}`} />
+                    </button>
+                  ) : (
+                    <div className="flex justify-center py-1 text-gray-400 dark:text-gray-600">
+                      <MoreHorizontal className="h-4 w-4" />
+                    </div>
+                  )}
+                </div>
               )}
-              {group.label && collapsed && <div className="mx-3 mb-2 border-t border-zinc-100" />}
+
               {!closed && (
-                <ul className="space-y-0.5">
+                <ul className="flex flex-col gap-1">
                   {items.map((i) => {
                     const active = isActive(path, i.href, i.exact, search);
                     return (
                       <li key={i.href}>
                         <Link
                           href={toTenantHref(i.href, activeSlug)}
-                          title={collapsed ? i.label : undefined}
+                          title={!showFull ? i.label : undefined}
                           aria-current={active ? "page" : undefined}
-                          className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
-                            active ? "bg-brand-50 font-medium text-brand-700" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-                          } ${collapsed ? "justify-center px-0" : ""}`}
+                          onClick={() => {
+                            if (isMobileOpen) setIsMobileOpen(false);
+                          }}
+                          className={`group menu-item ${
+                            active
+                              ? "menu-item-active before:absolute before:inset-y-1.5 before:start-0 before:w-1 before:rounded-e-full before:bg-cyan-electric"
+                              : "menu-item-inactive"
+                          } ${!showFull ? "xl:justify-center xl:px-0" : ""}`}
                         >
-                          <i.icon className="h-4 w-4 shrink-0" />
-                          {!collapsed && <span className="truncate">{i.label}</span>}
+                          <i.icon
+                            className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                              active ? "menu-item-icon-active" : "menu-item-icon-inactive"
+                            }`}
+                          />
+                          {showFull && <span className="truncate">{i.label}</span>}
                         </Link>
                       </li>
                     );

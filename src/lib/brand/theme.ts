@@ -41,14 +41,18 @@ export function buildBrandCssVars(primaryHex?: string | null, secondaryHex?: str
   const secondary = parseHex(secondaryHex);
 
   return {
+    "--color-brand-25": mix(primary, white, 0.96),
     "--color-brand-50": mix(primary, white, 0.92),
     "--color-brand-100": mix(primary, white, 0.84),
     "--color-brand-200": mix(primary, white, 0.68),
     "--color-brand-300": mix(primary, white, 0.48),
+    "--color-brand-400": mix(primary, white, 0.28),
     "--color-brand-500": mix(primary, white, 0.14),
     "--color-brand-600": toHex(primary),
     "--color-brand-700": mix(primary, black, 0.16),
     "--color-brand-800": mix(primary, black, 0.3),
+    "--color-brand-900": mix(primary, black, 0.5),
+    "--color-brand-950": mix(primary, black, 0.68),
     "--color-brand-secondary": secondary ? toHex(secondary) : mix(primary, white, 0.25),
   };
 }

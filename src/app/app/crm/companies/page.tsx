@@ -14,6 +14,7 @@ export const dynamic = "force-dynamic";
 
 export default async function CompaniesPage() {
   const ctx = await getCrmContext();
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
   const db = admin();
 
   const [ownershipOptions, groupIds] = await Promise.all([
@@ -29,11 +30,26 @@ export default async function CompaniesPage() {
   const baseCols =
     "id, workspace_id, name, trade_name, cnpj, segment, size, website, phone, email, parent_id, tags, notes, created_at";
 
+  const sharedOrFilter = (() => {
+    if (scopeIds.length === 1) return buildSharedDomainOrFilter(scopeIds[0], groupIds);
+    const allGroupIds = Array.from(
+      new Set([...groupIds, ...ctx.accessibleCompanies.flatMap((c) => c.groupIds ?? [])].filter(Boolean)),
+    );
+    const parts = [
+      `workspace_id.in.(${scopeIds.join(",")})`,
+      ...scopeIds.map((id) => `shared_workspace_ids.cs.{${id}}`),
+    ];
+    if (allGroupIds.length > 0) {
+      parts.push(`and(visibility_scope.eq.workspace_group,owner_group_id.in.(${allGroupIds.join(",")}))`);
+    }
+    return parts.join(",");
+  })();
+
   let companiesData: Array<Record<string, unknown>> = [];
   const extRes = await db
     .from("companies")
     .select(extendedCols)
-    .or(buildSharedDomainOrFilter(ctx.workspaceId, groupIds))
+    .or(sharedOrFilter)
     .is("deleted_at", null)
     .order("name");
 
@@ -43,15 +59,15 @@ export default async function CompaniesPage() {
     const fbRes = await db
       .from("companies")
       .select(baseCols)
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .is("deleted_at", null)
       .order("name");
     companiesData = (fbRes.data ?? []) as Array<Record<string, unknown>>;
   }
 
   const [contactsRes, dealsRes] = await Promise.all([
-    db.from("contacts").select("company_id").eq("workspace_id", ctx.workspaceId).not("company_id", "is", null),
-    db.from("deals").select("company_id, value, status").eq("workspace_id", ctx.workspaceId).not("company_id", "is", null),
+    db.from("contacts").select("company_id").in("workspace_id", scopeIds).not("company_id", "is", null),
+    db.from("deals").select("company_id, value, status").in("workspace_id", scopeIds).not("company_id", "is", null),
   ]);
 
   const contactCount = new Map<string, number>();

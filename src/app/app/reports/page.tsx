@@ -12,7 +12,7 @@ import {
   formatSecondsCompact,
   type AnalyticsConversationRow,
 } from "@/lib/crm/agent-analytics";
-import { BarList, PageHeader, StatCard } from "@/components/ui/page";
+import { BarList, Badge, PageHeader, StatCard } from "@/components/ui/page";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +31,7 @@ export default async function ReportsPage({
   const sinceIso = new Date(Date.now() - periodDays * 86400_000).toISOString();
 
   const db = admin();
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
 
   const [
     dealsRes,
@@ -47,53 +48,53 @@ export default async function ReportsPage({
     db
       .from("deals")
       .select("id, value, status, stage_id, expected_close_date")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .is("deleted_at", null)
       .limit(2000),
     db
       .from("pipeline_stages")
       .select("id, name, probability, color")
-      .eq("workspace_id", ctx.workspaceId)
-      .limit(100),
+      .in("workspace_id", scopeIds)
+      .limit(300),
     db
       .from("tickets")
       .select("id, status, priority, channel, sla_breached, csat, queue_id")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .is("deleted_at", null)
       .limit(2000),
     db
       .from("conversations")
       .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at, topic, first_inbound_at, first_response_at, resolved_at, human_handoff, reopen_count")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .gte("last_message_at", sinceIso)
       .limit(1000),
     db
       .from("ai_token_usage")
       .select("estimated_usd, channel")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .gte("created_at", sinceIso)
       .limit(2000),
-    db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId).limit(100),
+    db.from("queues").select("id, name").in("workspace_id", scopeIds).limit(200),
     db
       .from("knowledge_documents")
       .select("id, status, valid_until")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .limit(500),
     db
       .from("automations")
       .select("id, status, run_count")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .limit(200),
     db
       .from("audit_logs")
       .select("id, action, entity, summary, created_at, severity")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .order("created_at", { ascending: false })
       .limit(8),
     db
       .from("privacy_requests")
       .select("id, status")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .limit(500),
   ]);
 
@@ -122,16 +123,40 @@ export default async function ReportsPage({
     openDealsByStage.set(sid, prev);
   }
 
-  const stageBreakdown = stages
-    .map((s) => {
+  const stageBreakdown = (() => {
+    if (scopeIds.length <= 1) {
+      return stages
+        .map((s) => {
+          const agg = openDealsByStage.get(s.id as string);
+          return {
+            label: `${s.name} (${agg?.count ?? 0})`,
+            value: agg?.value ?? 0,
+            color: (s.color as string) || "#3B82F6",
+          };
+        })
+        .filter((i) => i.value > 0);
+    }
+    const grouped = new Map<string, { name: string; count: number; value: number; color: string }>();
+    for (const s of stages) {
       const agg = openDealsByStage.get(s.id as string);
-      return {
-        label: `${s.name} (${agg?.count ?? 0})`,
-        value: agg?.value ?? 0,
-        color: (s.color as string) || "#7c3aed",
+      if (!agg || agg.value <= 0) continue;
+      const key = String(s.name || "").trim().toLowerCase();
+      const prev = grouped.get(key) ?? {
+        name: String(s.name),
+        count: 0,
+        value: 0,
+        color: (s.color as string) || "#3B82F6",
       };
-    })
-    .filter((i) => i.value > 0);
+      prev.count += agg.count;
+      prev.value += agg.value;
+      grouped.set(key, prev);
+    }
+    return Array.from(grouped.values()).map((g) => ({
+      label: `${g.name} (${g.count})`,
+      value: g.value,
+      color: g.color,
+    }));
+  })();
 
   const forecast = forecastByMonth(
     openDeals.map((d) => ({
@@ -163,7 +188,7 @@ export default async function ReportsPage({
     const fb = await db
       .from("conversations")
       .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .gte("last_message_at", sinceIso)
       .limit(1000);
     rawConvs = ((fb.data ?? []) as typeof rawConvs).map((c) => ({
@@ -202,7 +227,7 @@ export default async function ReportsPage({
     { label: "WhatsApp", value: convs.filter((c) => c.channel === "whatsapp").length, color: "#16a34a" },
     { label: "Instagram", value: convs.filter((c) => c.channel === "instagram").length, color: "#db2777" },
     ...(convs.some((c) => c.channel === "site")
-      ? [{ label: "Site", value: convs.filter((c) => c.channel === "site").length, color: "#7c3aed" }]
+      ? [{ label: "Site", value: convs.filter((c) => c.channel === "site").length, color: "#00D4FF" }]
       : []),
   ];
 
@@ -242,16 +267,23 @@ export default async function ReportsPage({
   const openPrivacy = (privacyRes.data ?? []).filter((p) => p.status === "open" || p.status === "in_progress").length;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
+    <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
       <PageHeader
         icon={BarChart3}
         title="Relatórios e Analytics"
         description="Visão consolidada de receita, funil comercial, SLA de chamados, canais, conhecimento, IA e governança."
         breadcrumb={[{ label: "Operação" }, { label: "Relatórios" }]}
         actions={
-          <Link href="/app/reports/pilot" className="btn-secondary text-xs">
-            Dashboard do Piloto
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {ctx.viewMode === "workspace" && (
+              <Badge color="cyan" variant="light">
+                Consolidado: {scopeIds.length} {scopeIds.length === 1 ? "empresa" : "empresas"}
+              </Badge>
+            )}
+            <Link href="/app/reports/pilot" className="btn-secondary text-xs">
+              Dashboard do Piloto
+            </Link>
+          </div>
         }
       />
 

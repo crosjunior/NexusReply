@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { canMutateCompany, type AccessibleCompany, type CompanyAccessLevel } from "../company/rules";
+import { canMutateCompany, type AccessibleCompany, type CompanyAccessLevel, type WorkspaceViewMode } from "../company/rules";
 import { requireSession } from "../supabase/server";
 import { can, normalizeProfile, type AccessProfile, type Action, type Resource } from "./rbac";
 
@@ -14,6 +14,12 @@ export interface CrmContext {
   companyAccessLevel: CompanyAccessLevel;
   isReadOnlyGroupViewer: boolean;
   accessibleCompanies: AccessibleCompany[];
+  viewMode: WorkspaceViewMode;
+  selectedWorkspaceIds: string[];
+  isWorkspaceAdmin: boolean;
+  workspaceGroupName: string;
+  workspaceGroupLogoUrl: string | null;
+  companyNameById: Record<string, string>;
   settings: Record<string, unknown>;
   can: (resource: Resource, action: Action) => boolean;
 }
@@ -38,6 +44,12 @@ export const getCrmContext = cache(async (): Promise<CrmContext> => {
     companyAccessLevel: session.companyAccessLevel ?? "admin",
     isReadOnlyGroupViewer,
     accessibleCompanies: session.accessibleCompanies ?? [],
+    viewMode: session.viewMode ?? "company",
+    selectedWorkspaceIds: session.selectedWorkspaceIds ?? [session.workspaceId],
+    isWorkspaceAdmin: Boolean(session.isWorkspaceAdmin),
+    workspaceGroupName: session.workspaceGroupName ?? "Workspace",
+    workspaceGroupLogoUrl: session.workspaceGroupLogoUrl ?? null,
+    companyNameById: session.companyNameById ?? { [session.workspaceId]: session.workspaceName },
     settings: session.settings,
     can: (resource, action) => {
       if (!canMutateCompany(session.companyAccessLevel ?? "admin") && action !== "R") {

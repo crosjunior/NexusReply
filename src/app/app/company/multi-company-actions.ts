@@ -10,13 +10,16 @@ import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { invalidateUserCompanyCache, invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 import {
   ACTIVE_COMPANY_COOKIE,
+  WORKSPACE_SELECTED_IDS_COOKIE,
+  WORKSPACE_VIEW_MODE_COOKIE,
   canApproveGroupLink,
   normalizeCnpjDigits,
+  resolveWorkspaceViewScope,
   type GroupAccessMode,
   type GroupLinkDirection,
   type WorkspaceGroupType,
 } from "@/lib/company/rules";
-import { listAccessibleCompaniesForUser } from "@/lib/company/multi-company";
+import { listAccessibleCompaniesForUser, loadUserProfile } from "@/lib/company/multi-company";
 import { ACTIVE_SLUG_COOKIE } from "@/lib/company/slug";
 import { generateUniqueCompanySlug } from "@/lib/company/tenant";
 
@@ -47,6 +50,13 @@ export async function switchActiveCompanyAction(
       path: "/",
       maxAge: 60 * 60 * 24 * 30,
     });
+    cookieStore.set(WORKSPACE_VIEW_MODE_COOKIE, "company", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 30,
+    });
+    cookieStore.delete(WORKSPACE_SELECTED_IDS_COOKIE);
     if (targetCompany.slug) {
       cookieStore.set(ACTIVE_SLUG_COOKIE, targetCompany.slug, {
         httpOnly: true,
@@ -67,6 +77,115 @@ export async function switchActiveCompanyAction(
   }
 }
 
+export async function setWorkspaceViewScopeAction(input: {
+  mode: "company" | "workspace";
+  workspaceId?: string;
+  selectedWorkspaceIds?: string[];
+}): Promise<ActionResult<{ mode: "company" | "workspace"; slug: string | null; selectedWorkspaceIds: string[] }>> {
+  try {
+    const session = await requireSession();
+    const companies = await listAccessibleCompaniesForUser(
+      session.user.id,
+      session.user.email,
+      session.workspace.isSuperAdmin,
+    );
+
+    if (input.mode === "company") {
+      const targetId = input.workspaceId?.trim() || session.workspaceId;
+      const targetCompany = companies.find((c) => c.workspaceId === targetId);
+      if (!targetCompany) {
+        return { ok: false, error: "Você não possui permissão para acessar esta empresa." };
+      }
+      const cookieStore = await cookies();
+      cookieStore.set(ACTIVE_COMPANY_COOKIE, targetCompany.workspaceId, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+      cookieStore.set(WORKSPACE_VIEW_MODE_COOKIE, "company", {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+      cookieStore.delete(WORKSPACE_SELECTED_IDS_COOKIE);
+      if (targetCompany.slug) {
+        cookieStore.set(ACTIVE_SLUG_COOKIE, targetCompany.slug, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 30,
+        });
+      } else {
+        cookieStore.delete(ACTIVE_SLUG_COOKIE);
+      }
+      invalidateUserCompanyCache(session.user.id);
+      revalidatePath("/app", "layout");
+      return {
+        ok: true,
+        data: { mode: "company", slug: targetCompany.slug ?? null, selectedWorkspaceIds: [targetCompany.workspaceId] },
+      };
+    }
+
+    const scopeCheck = resolveWorkspaceViewScope({
+      accessibleCompanies: companies,
+      activeWorkspaceId: session.workspaceId,
+      rawViewMode: "workspace",
+      isSuperAdmin: session.workspace.isSuperAdmin,
+    });
+    if (!scopeCheck.isWorkspaceAdmin) {
+      return { ok: false, error: "Apenas administradores do Workspace podem ativar a visão consolidada." };
+    }
+
+    const allIds = companies.map((c) => c.workspaceId);
+    const allowedSet = new Set(allIds);
+    const requestedValid = Array.from(
+      new Set((input.selectedWorkspaceIds ?? []).map((id) => id.trim()).filter((id) => allowedSet.has(id))),
+    );
+    const effectiveSelected = requestedValid.length > 0 ? requestedValid : allIds;
+    const isAll = effectiveSelected.length === allIds.length;
+    const anchorId =
+      effectiveSelected.includes(session.workspaceId) ? session.workspaceId : effectiveSelected[0] || session.workspaceId;
+
+    const cookieStore = await cookies();
+    cookieStore.set(WORKSPACE_VIEW_MODE_COOKIE, "workspace", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 30,
+    });
+    if (isAll) {
+      cookieStore.delete(WORKSPACE_SELECTED_IDS_COOKIE);
+    } else {
+      cookieStore.set(WORKSPACE_SELECTED_IDS_COOKIE, effectiveSelected.join(","), {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+    if (anchorId) {
+      cookieStore.set(ACTIVE_COMPANY_COOKIE, anchorId, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+    cookieStore.delete(ACTIVE_SLUG_COOKIE);
+
+    invalidateUserCompanyCache(session.user.id);
+    revalidatePath("/app", "layout");
+    return {
+      ok: true,
+      data: { mode: "workspace", slug: null, selectedWorkspaceIds: effectiveSelected },
+    };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 export async function saveUserProfileAction(input: {
   full_name: string;
   email: string;
@@ -77,6 +196,7 @@ export async function saveUserProfileAction(input: {
   bio?: string;
   phone?: string;
   manager_user_id?: string | null;
+  default_entry_mode?: string | null;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
@@ -84,6 +204,17 @@ export async function saveUserProfileAction(input: {
     const email = (input.email.trim() || ctx.userEmail).toLowerCase();
     if (!fullName || !email.includes("@")) {
       return { ok: false, error: "Informe nome completo e um e-mail válido." };
+    }
+
+    let cleanEntryMode: string | null = input.default_entry_mode?.trim() || null;
+    if (cleanEntryMode === "workspace" && !ctx.isWorkspaceAdmin) {
+      cleanEntryMode = null;
+    } else if (
+      cleanEntryMode &&
+      cleanEntryMode !== "workspace" &&
+      !ctx.accessibleCompanies.some((c) => c.workspaceId === cleanEntryMode)
+    ) {
+      cleanEntryMode = null;
     }
 
     const db = admin();
@@ -100,14 +231,33 @@ export async function saveUserProfileAction(input: {
       updated_at: new Date().toISOString(),
     };
 
-    const withManager = await db.from("user_profiles").upsert({
+    const withAll = await db.from("user_profiles").upsert({
       ...basePayload,
       manager_user_id: input.manager_user_id?.trim() || null,
+      default_entry_mode: cleanEntryMode,
     });
-    if (withManager.error) {
-      // Fallback caso a migration 0029 ainda não tenha sido aplicada
-      const fallback = await db.from("user_profiles").upsert(basePayload);
-      if (fallback.error) throw fallback.error;
+    if (withAll.error) {
+      const withManager = await db.from("user_profiles").upsert({
+        ...basePayload,
+        manager_user_id: input.manager_user_id?.trim() || null,
+      });
+      if (withManager.error) {
+        const fallback = await db.from("user_profiles").upsert(basePayload);
+        if (fallback.error) throw fallback.error;
+      }
+    }
+
+    try {
+      const { data: userRes } = await db.auth.admin.getUserById(ctx.userId);
+      const prevMeta = (userRes?.user?.user_metadata as Record<string, unknown> | undefined) ?? {};
+      await db.auth.admin.updateUserById(ctx.userId, {
+        user_metadata: {
+          ...prevMeta,
+          default_entry_mode: cleanEntryMode,
+        },
+      });
+    } catch {
+      // Metadata é redundância de compatibilidade; nunca bloqueia o salvamento do perfil
     }
 
     // Atualiza também display_name e job_title nos vínculos ativos de workspace_members
@@ -124,6 +274,62 @@ export async function saveUserProfileAction(input: {
     revalidatePath("/app/company");
     revalidatePath("/app", "layout");
     return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function applyPostLoginEntryModeAction(opts?: {
+  fromBrandedSlug?: string | null;
+}): Promise<ActionResult<{ redirectPath: string }>> {
+  try {
+    const session = await requireSession();
+    const companies = session.accessibleCompanies;
+    const cookieStore = await cookies();
+
+    if (opts?.fromBrandedSlug) {
+      const matched = companies.find((c) => c.slug === opts.fromBrandedSlug);
+      if (matched) {
+        cookieStore.set(ACTIVE_COMPANY_COOKIE, matched.workspaceId, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+        cookieStore.set(WORKSPACE_VIEW_MODE_COOKIE, "company", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+        cookieStore.delete(WORKSPACE_SELECTED_IDS_COOKIE);
+        if (matched.slug) {
+          cookieStore.set(ACTIVE_SLUG_COOKIE, matched.slug, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+        }
+        invalidateUserCompanyCache(session.user.id);
+        return { ok: true, data: { redirectPath: matched.slug ? `/${matched.slug}` : "/app" } };
+      }
+    }
+
+    const metaDefault = (session.user.user_metadata?.default_entry_mode as string | undefined) ?? null;
+    const profile = await loadUserProfile(session.user.id, session.user.email ?? "", metaDefault);
+    const pref = profile.default_entry_mode?.trim() || null;
+
+    if (pref === "workspace" && session.isWorkspaceAdmin) {
+      cookieStore.set(WORKSPACE_VIEW_MODE_COOKIE, "workspace", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+      cookieStore.delete(WORKSPACE_SELECTED_IDS_COOKIE);
+      cookieStore.delete(ACTIVE_SLUG_COOKIE);
+      invalidateUserCompanyCache(session.user.id);
+      return { ok: true, data: { redirectPath: "/app" } };
+    }
+
+    if (pref && pref !== "workspace") {
+      const target = companies.find((c) => c.workspaceId === pref);
+      if (target) {
+        cookieStore.set(ACTIVE_COMPANY_COOKIE, target.workspaceId, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+        cookieStore.set(WORKSPACE_VIEW_MODE_COOKIE, "company", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+        cookieStore.delete(WORKSPACE_SELECTED_IDS_COOKIE);
+        if (target.slug) {
+          cookieStore.set(ACTIVE_SLUG_COOKIE, target.slug, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+        } else {
+          cookieStore.delete(ACTIVE_SLUG_COOKIE);
+        }
+        invalidateUserCompanyCache(session.user.id);
+        return { ok: true, data: { redirectPath: target.slug ? `/${target.slug}` : "/app" } };
+      }
+    }
+
+    return { ok: true, data: { redirectPath: session.viewMode === "workspace" ? "/app" : session.activeSlug ? `/${session.activeSlug}` : "/app" } };
   } catch (err) {
     return fail(err);
   }

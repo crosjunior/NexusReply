@@ -176,14 +176,50 @@ export async function updateCompanyBrand(brand: {
   portal_title?: string;
   portal_greeting?: string;
   support_email?: string;
+  login_bg_url?: string;
+  login_bg_overlay?: number;
+  login_show_right_logo?: boolean;
+  login_badge_text?: string;
+  login_headline?: string;
+  login_description?: string;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "brand", "U");
     const db = admin();
+    const { data: wsRow } = await db
+      .from("workspaces")
+      .select("brand, slug")
+      .eq("id", ctx.workspaceId)
+      .maybeSingle();
+
+    const currentBrand = ((wsRow?.brand as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const overlayRaw = Number(brand.login_bg_overlay);
+    const normalizedOverlay = Number.isFinite(overlayRaw)
+      ? Math.max(0, Math.min(85, Math.round(overlayRaw)))
+      : 55;
+
+    const mergedBrand = {
+      ...currentBrand,
+      primary_color: brand.primary_color?.trim() || "#3B82F6",
+      secondary_color: brand.secondary_color?.trim() || "",
+      logo_url: brand.logo_url?.trim() || "",
+      logo_format: brand.logo_format ?? "square",
+      font_family: brand.font_family?.trim() || "",
+      portal_title: brand.portal_title?.trim() || "",
+      portal_greeting: brand.portal_greeting?.trim() || "",
+      support_email: brand.support_email?.trim() || "",
+      login_bg_url: brand.login_bg_url?.trim() || "",
+      login_bg_overlay: normalizedOverlay,
+      login_show_right_logo: brand.login_show_right_logo !== false,
+      login_badge_text: brand.login_badge_text?.trim() ?? "",
+      login_headline: brand.login_headline?.trim() ?? "",
+      login_description: brand.login_description?.trim() ?? "",
+    };
+
     const { error } = await db
       .from("workspaces")
-      .update({ brand, updated_at: new Date().toISOString() })
+      .update({ brand: mergedBrand, updated_at: new Date().toISOString() })
       .eq("id", ctx.workspaceId);
     if (error) throw error;
     await logAudit(ctx.workspaceId, {
@@ -198,6 +234,9 @@ export async function updateCompanyBrand(brand: {
     invalidateTenantSlugCache();
     revalidatePath("/app/company");
     revalidatePath("/app", "layout");
+    if (wsRow?.slug) {
+      revalidatePath(`/${wsRow.slug}`);
+    }
     return { ok: true };
   } catch (err) {
     return fail(err);

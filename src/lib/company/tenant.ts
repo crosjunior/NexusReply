@@ -16,8 +16,15 @@ export interface ResolvedTenantBrand {
   primaryColor: string | null;
   secondaryColor: string | null;
   logoUrl: string | null;
+  logoFormat?: "square" | "rect" | null;
   portalTitle: string | null;
   portalGreeting: string | null;
+  loginBgUrl?: string | null;
+  loginBgOverlay?: number | null;
+  loginShowRightLogo?: boolean;
+  loginBadgeText?: string | null;
+  loginHeadline?: string | null;
+  loginDescription?: string | null;
 }
 
 const TENANT_CACHE_TTL_MS = 60_000;
@@ -42,8 +49,15 @@ type WsBrandRow = {
     primary_color?: string;
     secondary_color?: string;
     logo_url?: string;
+    logo_format?: "square" | "rect";
     portal_title?: string;
     portal_greeting?: string;
+    login_bg_url?: string;
+    login_bg_overlay?: number;
+    login_show_right_logo?: boolean;
+    login_badge_text?: string;
+    login_headline?: string;
+    login_description?: string;
   } | null;
 };
 
@@ -142,8 +156,15 @@ export async function resolveTenantBySlug(rawSlug: string): Promise<ResolvedTena
         primaryColor: brand.primary_color || null,
         secondaryColor: brand.secondary_color || null,
         logoUrl: brand.logo_url || null,
+        logoFormat: brand.logo_format ?? null,
         portalTitle: brand.portal_title || ws.trade_name || ws.name,
         portalGreeting: brand.portal_greeting || null,
+        loginBgUrl: brand.login_bg_url || null,
+        loginBgOverlay: typeof brand.login_bg_overlay === "number" ? brand.login_bg_overlay : null,
+        loginShowRightLogo: brand.login_show_right_logo !== false,
+        loginBadgeText: brand.login_badge_text ?? null,
+        loginHeadline: brand.login_headline ?? null,
+        loginDescription: brand.login_description ?? null,
       };
       tenantSlugCache.set(cleanSlug, resolved, TENANT_CACHE_TTL_MS);
       return resolved;
@@ -185,8 +206,15 @@ export async function resolveTenantBySlug(rawSlug: string): Promise<ResolvedTena
         primaryColor: brand.primary_color || null,
         secondaryColor: brand.secondary_color || null,
         logoUrl: brand.logo_url || grp.logo_url || null,
+        logoFormat: brand.logo_format ?? null,
         portalTitle: brand.portal_title || grp.name,
         portalGreeting: brand.portal_greeting || null,
+        loginBgUrl: brand.login_bg_url || null,
+        loginBgOverlay: typeof brand.login_bg_overlay === "number" ? brand.login_bg_overlay : null,
+        loginShowRightLogo: brand.login_show_right_logo !== false,
+        loginBadgeText: brand.login_badge_text ?? null,
+        loginHeadline: brand.login_headline ?? null,
+        loginDescription: brand.login_description ?? null,
       };
       tenantSlugCache.set(cleanSlug, resolved, TENANT_CACHE_TTL_MS);
       return resolved;

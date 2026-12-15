@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { assertCan, getCrmContext } from "@/lib/crm/context";
+import { canMutateCompany } from "@/lib/company/rules";
 import { logAudit } from "@/lib/crm/audit";
 import { TEMPLATES } from "@/lib/flow-templates";
 import { validateGraph } from "@/lib/engine/validate";
@@ -144,10 +145,151 @@ export async function deleteFlow(id: string) {
 // ---------------------------------------------------------------------
 // Inbox
 // ---------------------------------------------------------------------
+function canAccessConversationWorkspace(
+  ctx: Awaited<ReturnType<typeof getCrmContext>>,
+  wsId: string,
+  requireWrite: boolean,
+): boolean {
+  const companies = ctx.accessibleCompanies ?? [];
+  const match = companies.find((c) => c.workspaceId === wsId);
+  if (match) return requireWrite ? canMutateCompany(match.accessLevel) : true;
+  if (wsId === ctx.workspaceId) return requireWrite ? !ctx.isReadOnlyGroupViewer : true;
+  return false;
+}
+
+export async function listWorkspaceConversationsAction(opts: {
+  workspaceIds?: string[];
+  filter?: string;
+  queueId?: string | null;
+  limit?: number;
+  targetConversationId?: string | null;
+}): Promise<{ ok: true; data: unknown[] } | { ok: false; error: string }> {
+  const ctx = await getCrmContext();
+  const accessibleSet = new Set(ctx.accessibleCompanies.map((c) => c.workspaceId));
+  accessibleSet.add(ctx.workspaceId);
+
+  const requested = opts.workspaceIds && opts.workspaceIds.length > 0 ? opts.workspaceIds : ctx.selectedWorkspaceIds;
+  const allowedIds = Array.from(new Set(requested.filter((id) => accessibleSet.has(id))));
+  const scopeIds = allowedIds.length > 0 ? allowedIds : [ctx.workspaceId];
+  const limit = Math.min(Math.max(Number(opts.limit) || 30, 1), 200);
+  const db = admin();
+
+  const buildCols = (withArea: boolean, withP3: boolean) => {
+    const convParts = [
+      "id",
+      "workspace_id",
+      "status",
+      ...(withP3 ? ["bot_paused_until"] : []),
+      "channel",
+      ...(withArea ? ["area"] : []),
+      "queue_id",
+      "conv_tags",
+      "last_message_at",
+      "last_message_preview",
+      "unread_count",
+    ];
+    const contactParts = [
+      "id",
+      "username",
+      "name",
+      "phone_number",
+      "channel",
+      "profile_pic",
+      "tags",
+      "last_interaction_at",
+      ...(withP3 ? ["opted_out_at"] : []),
+    ];
+    return `${convParts.join(", ")}, contacts(${contactParts.join(", ")})`;
+  };
+
+  const runQuery = async (withArea: boolean, withP3: boolean) => {
+    let q = db
+      .from("conversations")
+      .select(buildCols(withArea, withP3))
+      .in("workspace_id", scopeIds)
+      .order("last_message_at", { ascending: false })
+      .limit(limit);
+    if (opts.filter === "archived") {
+      q = q.contains("conv_tags", ["archived"]);
+    } else if (opts.filter === "no_reply") {
+      q = q.eq("status", "human").gt("unread_count", 0);
+    } else if (opts.filter && opts.filter !== "all") {
+      q = q.eq("status", opts.filter);
+    }
+    if (opts.queueId && opts.queueId !== "all") q = q.eq("queue_id", opts.queueId);
+    return q;
+  };
+
+  let withArea = true;
+  let withP3 = true;
+  let res = await runQuery(withArea, withP3);
+  if (res.error) {
+    const errMsg = res.error.message ?? "";
+    if (/(bot_paused_until|opted_out_at)/i.test(errMsg)) withP3 = false;
+    else if (/\barea\b/i.test(errMsg)) withArea = false;
+    else {
+      withArea = false;
+      withP3 = false;
+    }
+    res = await runQuery(withArea, withP3);
+    if (res.error) {
+      withArea = false;
+      withP3 = false;
+      res = await runQuery(false, false);
+    }
+  }
+
+  let list = ((res.data ?? []) as unknown as Array<Record<string, unknown>>);
+  const targetId = opts.targetConversationId?.trim();
+  if (targetId && !list.some((c) => c.id === targetId)) {
+    const { data: targeted } = await db
+      .from("conversations")
+      .select(buildCols(withArea, withP3))
+      .in("workspace_id", scopeIds)
+      .eq("id", targetId)
+      .maybeSingle();
+    if (targeted) {
+      list = [targeted as unknown as Record<string, unknown>, ...list];
+    }
+  }
+
+  return { ok: true, data: list };
+}
+
+export async function listWorkspaceMessagesAction(
+  conversationId: string,
+): Promise<{ ok: true; data: unknown[] } | { ok: false; error: string }> {
+  const ctx = await getCrmContext();
+  const db = admin();
+  const { data: conv } = await db
+    .from("conversations")
+    .select("id, workspace_id")
+    .eq("id", conversationId)
+    .maybeSingle();
+  if (!conv || !canAccessConversationWorkspace(ctx, String(conv.workspace_id), false)) {
+    return { ok: false, error: "Conversa não encontrada" };
+  }
+  const { data } = await db
+    .from("messages")
+    .select("id, conversation_id, direction, source, kind, text, payload, created_at")
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: true })
+    .limit(300);
+  return { ok: true, data: data ?? [] };
+}
+
 export async function setConversationStatus(id: string, status: "bot" | "human" | "closed") {
   const ctx = await getCrmContext();
   assertCan(ctx, "conversations", "U");
-  const { supabase } = await requireSession();
+  const db = admin();
+  const { data: conv } = await db
+    .from("conversations")
+    .select("id, workspace_id, contact_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (!conv || !canAccessConversationWorkspace(ctx, String(conv.workspace_id), true)) {
+    throw new Error("Conversa não encontrada ou sem permissão de edição.");
+  }
   const nowIso = new Date().toISOString();
   const metricsPatch =
     status === "human"
@@ -155,15 +297,14 @@ export async function setConversationStatus(id: string, status: "bot" | "human" 
       : status === "closed"
         ? { resolved_at: nowIso }
         : { resolved_at: null };
-  const { error } = await supabase.from("conversations").update({ status, ...metricsPatch }).eq("id", id);
+  const { error } = await db.from("conversations").update({ status, ...metricsPatch }).eq("id", id);
   if (error) {
-    await supabase.from("conversations").update({ status }).eq("id", id);
+    await db.from("conversations").update({ status }).eq("id", id);
   }
   if (status === "closed") {
     // Pesquisa de satisfação do agente: o worker só envia se houve atendimento de agente
     try {
-      const { data: conv } = await supabase.from("conversations").select("contact_id").eq("id", id).maybeSingle();
-      if (conv?.contact_id) {
+      if (conv.contact_id) {
         await enqueue("agent_survey", { conversationId: id, contactId: conv.contact_id, trigger: "closed" });
       }
     } catch (err) {
@@ -176,8 +317,10 @@ export async function setConversationStatus(id: string, status: "bot" | "human" 
 export async function markRead(id: string) {
   const ctx = await getCrmContext();
   assertCan(ctx, "conversations", "U");
-  const { supabase } = await requireSession();
-  await supabase.from("conversations").update({ unread_count: 0 }).eq("id", id);
+  const db = admin();
+  const { data: conv } = await db.from("conversations").select("id, workspace_id").eq("id", id).maybeSingle();
+  if (!conv || !canAccessConversationWorkspace(ctx, String(conv.workspace_id), true)) return;
+  await db.from("conversations").update({ unread_count: 0 }).eq("id", id);
 }
 
 export async function sendAgentMessage(conversationId: string, text: string) {
@@ -189,12 +332,32 @@ export async function sendAgentMessage(conversationId: string, text: string) {
   const body = text.trim();
   if (!body) return { ok: false, error: "Mensagem vazia" };
 
-  // RLS: só encontra se for do workspace do usuário
-  const { data: conv } = await supabase
+  const db = admin();
+  const convSelect =
+    "id, workspace_id, contact_id, status, channel, wa_account_id, ig_account_id, contacts(id, igsid, phone_number, wa_jid, channel, window_expires_at, last_interaction_at, ig_account_id, wa_account_id)";
+
+  const { data: rlsConv } = await supabase
     .from("conversations")
-    .select("id, workspace_id, contact_id, status, channel, wa_account_id, ig_account_id, contacts(id, igsid, phone_number, wa_jid, channel, window_expires_at, last_interaction_at, ig_account_id, wa_account_id)")
+    .select(convSelect)
     .eq("id", conversationId)
     .single();
+  let conv = rlsConv;
+  if (conv) {
+    const matched = (crmCtx.accessibleCompanies ?? []).find((c) => c.workspaceId === String(conv!.workspace_id));
+    if (matched && !canMutateCompany(matched.accessLevel)) {
+      return { ok: false, error: "Conversa não encontrada" };
+    }
+  } else {
+    const { data: adminConv } = await db
+      .from("conversations")
+      .select(convSelect)
+      .eq("id", conversationId)
+      .maybeSingle();
+    if (!adminConv || !canAccessConversationWorkspace(crmCtx, String(adminConv.workspace_id), true)) {
+      return { ok: false, error: "Conversa não encontrada" };
+    }
+    conv = adminConv;
+  }
   if (!conv) return { ok: false, error: "Conversa não encontrada" };
   const contact = conv.contacts as unknown as {
     id: string;
@@ -210,7 +373,6 @@ export async function sendAgentMessage(conversationId: string, text: string) {
 
   const isWa = conv.channel === "whatsapp" || contact.channel === "whatsapp";
   const isSite = conv.channel === "site" || contact.channel === "site";
-  const db = admin();
 
   let wsSettings: Record<string, unknown> = {};
   try {

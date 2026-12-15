@@ -2,6 +2,7 @@ import { after } from "next/server";
 import Link from "next/link";
 import { BellRing, Ticket } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
+import { canMutateCompany } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { loadMembers } from "@/lib/crm/members";
@@ -13,6 +14,7 @@ export const dynamic = "force-dynamic";
 
 export default async function TicketsPage() {
   const ctx = await getCrmContext();
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
   await ensureCrmDefaults(ctx.workspaceId);
   after(() => checkWorkspaceSlas(ctx.workspaceId));
   const db = admin();
@@ -20,17 +22,21 @@ export default async function TicketsPage() {
   const [ticketsRes, contactsRes, companiesRes, productsRes, queuesRes, members] = await Promise.all([
     db
       .from("tickets")
-      .select("id, number, subject, category, type, priority, status, channel, impact, urgency, contact_id, company_id, queue_id, assignee_user_id, resolution_due_at, first_response_due_at, first_response_at, sla_breached, sla_paused_at, sla_paused_minutes, resolved_at, created_at, contacts(name, username, phone_number), companies(name, trade_name)")
-      .eq("workspace_id", ctx.workspaceId)
+      .select("id, workspace_id, number, subject, category, type, priority, status, channel, impact, urgency, contact_id, company_id, queue_id, assignee_user_id, resolution_due_at, first_response_due_at, first_response_at, sla_breached, sla_paused_at, sla_paused_minutes, resolved_at, created_at, contacts(name, username, phone_number), companies(name, trade_name)")
+      .in("workspace_id", scopeIds)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
-      .limit(100),
-    db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(150),
-    db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(150),
-    db.from("products").select("id, name").eq("workspace_id", ctx.workspaceId).eq("status", "active").order("name"),
-    db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId).order("name"),
-    loadMembers(ctx.workspaceId),
+      .limit(150),
+    db.from("contacts").select("id, name, username, phone_number").in("workspace_id", scopeIds).order("name").limit(200),
+    db.from("companies").select("id, name, trade_name").in("workspace_id", scopeIds).is("deleted_at", null).order("name").limit(200),
+    db.from("products").select("id, name").in("workspace_id", scopeIds).eq("status", "active").order("name"),
+    db.from("queues").select("id, name").in("workspace_id", scopeIds).order("name"),
+    loadMembers(scopeIds),
   ]);
+
+  const workspaceOptions = ctx.accessibleCompanies
+    .filter((c) => canMutateCompany(c.accessLevel))
+    .map((c) => ({ id: c.workspaceId, label: c.tradeName || c.name }));
 
   const tickets = (ticketsRes.data ?? []) as unknown as TicketRow[];
   const queueNameMap = new Map((queuesRes.data ?? []).map((q) => [q.id as string, q.name as string]));
@@ -82,6 +88,10 @@ export default async function TicketsPage() {
         currentUserId={ctx.userId}
         canCreate={ctx.can("tickets", "C")}
         canExport={ctx.can("exports", "E")}
+        isWorkspaceMode={ctx.viewMode === "workspace"}
+        companyNameById={ctx.companyNameById}
+        workspaceOptions={workspaceOptions}
+        defaultWorkspaceId={ctx.workspaceId}
       />
     </div>
   );

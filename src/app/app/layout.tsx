@@ -11,6 +11,8 @@ import { Clock, AlertTriangle, Lock } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { TopBar } from "@/components/layout/TopBar";
+import { AppShellClient } from "@/components/layout/AppShellClient";
+import { WorkspaceUnitBanner } from "@/components/layout/WorkspaceUnitBanner";
 import { NAV_GROUPS } from "@/components/layout/nav-config";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
 import { hasVerifiedTotpFactor, shouldRequireMfaEnrollment } from "@/lib/crm/mfa";
@@ -39,6 +41,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     settings,
     accessibleCompanies,
     isReadOnlyGroupViewer,
+    viewMode,
+    selectedWorkspaceIds,
+    isWorkspaceAdmin,
+    workspaceGroupName,
+    workspaceGroupLogoUrl,
   } = await requireSession();
 
   const supportEmail = getPlatformSupportEmail();
@@ -101,7 +108,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const brandLogoUrl = brandObj.logo_url || null;
   const brandVars = buildBrandCssVars(brandObj.primary_color, brandObj.secondary_color) as CSSProperties;
 
-  const notifKey = `${workspaceId}:${user.id}`;
+  const notifKey = `${viewMode}:${selectedWorkspaceIds.join(",")}:${user.id}`;
   const cachedUnread = unreadNotifCache.get(notifKey);
   const cachedTeams = workspaceTeamsCache.get(workspaceId);
   const cachedMembers = workspaceRoleMembersCache.get(workspaceId) as CompanyRoleMemberOption[] | undefined;
@@ -114,7 +121,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         : admin()
             .from("notifications")
             .select("id", { count: "exact", head: true })
-            .eq("workspace_id", workspaceId)
+            .in("workspace_id", selectedWorkspaceIds)
             .or(`user_id.is.null,user_id.eq.${user.id}`)
             .is("read_at", null)
             .then(({ count }) => {
@@ -129,7 +136,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             .catch(() => false)
         : Promise.resolve(false),
       getPlatformBrandConfig(),
-      loadUserProfile(user.id, user.email ?? ""),
+      loadUserProfile(
+        user.id,
+        user.email ?? "",
+        (user.user_metadata?.default_entry_mode as string | undefined) ?? null,
+      ),
       cachedTeams !== undefined
         ? Promise.resolve(cachedTeams)
         : admin()
@@ -162,21 +173,74 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const activeCompanyLegalName = workspaceLegalName ?? null;
   const activeCompanySlogan = brandObj.slogan || null;
 
-  return (
-    <div className="flex h-full flex-col md:flex-row" style={brandVars}>
-      <Sidebar
-        allowed={allowed}
-        workspaceName={workspaceName}
-        platformAppName={platformBrand.appName}
-        platformLogoUrl={platformBrand.logoUrl}
-        activeSlug={activeSlug}
-        isSuperAdmin={workspace.isSuperAdmin}
-        profileLabel={profileLabel}
-        brandColor={brandColor}
-        logoUrl={brandLogoUrl}
-      />
+  const trialBanner = !workspace.isUnlimited ? (
+    <div
+      className={`flex items-center justify-between border-b px-4 py-2 text-xs font-medium ${
+        workspace.isTrialExpired
+          ? "border-warning-200 bg-warning-50 text-warning-900 dark:border-warning-500/30 dark:bg-warning-500/15 dark:text-warning-200"
+          : "border-brand-200 bg-brand-50 text-navy-900 dark:border-brand-500/30 dark:bg-brand-500/15 dark:text-white/90"
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        {workspace.isTrialExpired ? (
+          <>
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning-600 dark:text-warning-400" />
+            <span>
+              <strong>Período de teste gratuito expirado.</strong> Seus fluxos existentes continuam salvos. Para desbloquear novos fluxos e WhatsApp, fale com o administrador.
+            </span>
+          </>
+        ) : (
+          <>
+            <Clock className="h-4 w-4 shrink-0 text-brand-500 dark:text-cyan-electric" />
+            <span>
+              Período de Teste Gratuito: <strong>{workspace.daysLeft} dias restantes</strong> (limite: 1 fluxo • 1 conta Instagram).
+            </span>
+          </>
+        )}
+      </div>
+      {supportEmail && (
+        <a
+          href={`mailto:${supportEmail}?subject=${encodeURIComponent(`Upgrade ${platformBrand.appName} - Plano VIP`)}`}
+          className="ms-3 shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-navy-900 shadow-theme-xs hover:bg-gray-100 dark:border-gray-700 dark:bg-charcoal-800 dark:text-white dark:hover:bg-charcoal-700"
+        >
+          Liberar Ilimitado
+        </a>
+      )}
+    </div>
+  ) : null;
 
-      <main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0 flex flex-col">
+  const topBanner = (
+    <>
+      {trialBanner}
+      <WorkspaceUnitBanner
+        viewMode={viewMode}
+        activeWorkspaceId={workspaceId}
+        activeCompanyName={workspaceName}
+        accessibleCompanies={accessibleCompanies}
+        activeSlug={activeSlug}
+      />
+    </>
+  );
+
+  return (
+    <AppShellClient
+      brandVars={brandVars}
+      sidebar={
+        <Sidebar
+          allowed={allowed}
+          workspaceName={workspaceName}
+          platformAppName={platformBrand.appName}
+          platformLogoUrl={platformBrand.logoUrl}
+          activeSlug={activeSlug}
+          isSuperAdmin={workspace.isSuperAdmin}
+          profileLabel={profileLabel}
+          brandColor={brandColor}
+          logoUrl={brandLogoUrl}
+          viewMode={viewMode}
+          selectedCount={selectedWorkspaceIds.length}
+        />
+      }
+      topBar={
         <TopBar
           userEmail={user.email ?? ""}
           unreadCount={unreadCount}
@@ -193,49 +257,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           companyDepartments={companyDepartments}
           companyMembers={companyMembers}
           currentUserId={user.id}
+          viewMode={viewMode}
+          selectedWorkspaceIds={selectedWorkspaceIds}
+          isWorkspaceAdmin={isWorkspaceAdmin}
+          workspaceGroupName={workspaceGroupName}
+          workspaceGroupLogoUrl={workspaceGroupLogoUrl}
         />
-
-        {/* Banner de Período de Teste Gratuito */}
-        {!workspace.isUnlimited && (
-          <div
-            className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b ${
-              workspace.isTrialExpired
-                ? "bg-amber-50 border-amber-200 text-amber-900"
-                : "bg-blue-50 border-blue-200 text-blue-900"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {workspace.isTrialExpired ? (
-                <>
-                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-                  <span>
-                    <strong>Período de teste gratuito expirado.</strong> Seus fluxos existentes continuam salvos. Para desbloquear novos fluxos e WhatsApp, fale com o administrador.
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Clock className="h-4 w-4 text-blue-600 shrink-0" />
-                  <span>
-                    Período de Teste Gratuito: <strong>{workspace.daysLeft} dias restantes</strong> (limite: 1 fluxo • 1 conta Instagram).
-                  </span>
-                </>
-              )}
-            </div>
-            {supportEmail && (
-              <a
-                href={`mailto:${supportEmail}?subject=${encodeURIComponent(`Upgrade ${platformBrand.appName} - Plano VIP`)}`}
-                className="ml-3 shrink-0 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-800 shadow-xs hover:bg-zinc-100 border border-zinc-200"
-              >
-                Liberar Ilimitado
-              </a>
-            )}
-          </div>
-        )}
-
-        <div className="flex-1">{needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}</div>
-      </main>
-
-      <MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} activeSlug={activeSlug} />
-    </div>
+      }
+      banner={topBanner}
+      mobileNav={<MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} activeSlug={activeSlug} />}
+    >
+      {needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}
+    </AppShellClient>
   );
 }

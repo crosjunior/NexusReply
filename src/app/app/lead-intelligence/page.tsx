@@ -13,6 +13,8 @@ export const dynamic = "force-dynamic";
 
 export default async function LeadIntelligencePage() {
   const ctx = await getCrmContext();
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
+  const isWorkspaceMode = ctx.viewMode === "workspace";
   await ensureLeadScoringModel(ctx.workspaceId);
   const db = admin();
 
@@ -24,8 +26,8 @@ export default async function LeadIntelligencePage() {
       .order("version", { ascending: false }),
     db
       .from("contacts")
-      .select("id, name, username, phone_number, email, channel, score, score_details, last_interaction_at")
-      .eq("workspace_id", ctx.workspaceId)
+      .select("id, workspace_id, name, username, phone_number, email, channel, score, score_details, last_interaction_at")
+      .in("workspace_id", scopeIds)
       .is("deleted_at", null)
       .order("score", { ascending: false, nullsFirst: false })
       .order("last_interaction_at", { ascending: false, nullsFirst: false })
@@ -33,13 +35,13 @@ export default async function LeadIntelligencePage() {
     db
       .from("lead_scores")
       .select("contact_id, reason_codes, recommended_action, scored_at")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .order("scored_at", { ascending: false })
       .limit(400),
     db
       .from("qualification_responses")
       .select("contact_id, score, summary")
-      .eq("workspace_id", ctx.workspaceId)
+      .in("workspace_id", scopeIds)
       .order("updated_at", { ascending: false })
       .limit(400)
       .then(
@@ -73,8 +75,10 @@ export default async function LeadIntelligencePage() {
   const leads: RankedContactRow[] = (contactsRes.data ?? []).map((c) => {
     const extra = reasonByContact.get(c.id as string);
     const qual = qualByContact.get(c.id as string);
+    const wsId = (c.workspace_id as string | null) ?? ctx.workspaceId;
     return {
       id: c.id as string,
+      company_name: isWorkspaceMode ? ctx.companyNameById[wsId] || null : null,
       name: (c.name as string) ?? null,
       username: (c.username as string) ?? null,
       phone_number: (c.phone_number as string) ?? null,

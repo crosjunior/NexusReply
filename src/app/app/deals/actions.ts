@@ -266,7 +266,7 @@ export async function saveStages(pipelineId: string, stages: StageInput[]): Prom
         name: s.name.trim(),
         position: i,
         probability: Math.max(0, Math.min(100, Number(s.probability) || 0)),
-        color: s.color || "#7c3aed",
+        color: s.color || "#3B82F6",
         max_days: s.max_days ? Number(s.max_days) : null,
         entry_criteria: s.entry_criteria || null,
         exit_criteria: s.exit_criteria || null,

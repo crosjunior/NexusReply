@@ -387,6 +387,7 @@ function emptyPayload(startIso: string, endIso: string): PilotKpisPayload {
  */
 export async function loadPilotKpis(opts: {
   workspaceId: string;
+  workspaceIds?: string[];
   startIso: string;
   endIso: string;
   channel?: PilotChannelFilter;
@@ -395,21 +396,26 @@ export async function loadPilotKpis(opts: {
   const { startIso, endIso } = clampPilotRange(opts.startIso, opts.endIso);
   const channel = normalizeChannelFilter(opts.channel);
   const ownerId = opts.ownerId?.trim() || null;
+  const ids = Array.from(
+    new Set((opts.workspaceIds && opts.workspaceIds.length > 0 ? opts.workspaceIds : [opts.workspaceId]).filter(Boolean)),
+  );
   const db = admin();
 
-  try {
-    const { data, error } = await db.rpc("get_pilot_kpis", {
-      p_workspace_id: opts.workspaceId,
-      p_start: startIso,
-      p_end: endIso,
-      p_channel: channel === "all" ? null : channel,
-      p_owner_id: ownerId,
-    });
-    if (!error && data && typeof data === "object") {
-      return { kpis: data as PilotKpisPayload, source: "rpc" };
+  if (ids.length === 1) {
+    try {
+      const { data, error } = await db.rpc("get_pilot_kpis", {
+        p_workspace_id: ids[0],
+        p_start: startIso,
+        p_end: endIso,
+        p_channel: channel === "all" ? null : channel,
+        p_owner_id: ownerId,
+      });
+      if (!error && data && typeof data === "object") {
+        return { kpis: data as PilotKpisPayload, source: "rpc" };
+      }
+    } catch {
+      // segue para fallback abaixo
     }
-  } catch {
-    // segue para fallback abaixo
   }
 
   try {
@@ -417,14 +423,14 @@ export async function loadPilotKpis(opts: {
       db
         .from("conversations")
         .select("id, channel, assigned_to, human_handoff, created_at")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .gte("created_at", startIso)
         .lte("created_at", endIso)
         .limit(1500),
       db
         .from("contacts")
         .select("id, channel, owner_user_id, created_at")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .is("deleted_at", null)
         .gte("created_at", startIso)
         .lte("created_at", endIso)
@@ -432,7 +438,7 @@ export async function loadPilotKpis(opts: {
       db
         .from("deals")
         .select("id, contact_id, stage_id, owner_user_id, status, value, created_at, closed_at, updated_at")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .is("deleted_at", null)
         .gte("created_at", startIso)
         .lte("created_at", endIso)
@@ -440,23 +446,23 @@ export async function loadPilotKpis(opts: {
       db
         .from("pipeline_stages")
         .select("id, name, color, position")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .order("position"),
       db
         .from("appointments")
         .select("id, contact_id, user_id, status, attendance_status, start_time")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .gte("start_time", startIso)
         .lte("start_time", endIso)
         .limit(1500),
       db
         .from("workspace_members")
         .select("user_id, display_name, email")
-        .eq("workspace_id", opts.workspaceId),
+        .in("workspace_id", ids),
       db
         .from("ai_token_usage")
         .select("estimated_usd, channel")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .gte("created_at", startIso)
         .lte("created_at", endIso)
         .limit(3000),
@@ -475,7 +481,7 @@ export async function loadPilotKpis(opts: {
       const { data: msgRows } = await db
         .from("messages")
         .select("conversation_id, direction, source, created_at")
-        .eq("workspace_id", opts.workspaceId)
+        .in("workspace_id", ids)
         .in("conversation_id", chunk)
         .limit(10_000);
       for (const m of msgRows ?? []) {
@@ -497,20 +503,22 @@ export async function loadPilotKpis(opts: {
 
     const qualifiedSet = new Set<string>();
     try {
-      const { data: qCfg } = await db
+      const { data: qCfgs } = await db
         .from("qualification_configs")
-        .select("min_handoff_score")
-        .eq("workspace_id", opts.workspaceId)
-        .maybeSingle();
-      const minScore = Number(qCfg?.min_handoff_score) || 70;
+        .select("workspace_id, min_handoff_score")
+        .in("workspace_id", ids);
+      const minScoreByWs = new Map<string, number>();
+      for (const cfg of qCfgs ?? []) {
+        if (cfg.workspace_id) minScoreByWs.set(String(cfg.workspace_id), Number(cfg.min_handoff_score) || 70);
+      }
       const { data: qRows } = await db
         .from("qualification_responses")
-        .select("contact_id, score")
-        .eq("workspace_id", opts.workspaceId)
-        .gte("score", minScore)
+        .select("contact_id, workspace_id, score")
+        .in("workspace_id", ids)
         .limit(2000);
       for (const q of qRows ?? []) {
-        if (q.contact_id) qualifiedSet.add(String(q.contact_id));
+        const minScore = (q.workspace_id && minScoreByWs.get(String(q.workspace_id))) || 70;
+        if (q.contact_id && Number(q.score ?? 0) >= minScore) qualifiedSet.add(String(q.contact_id));
       }
     } catch {
       // tabela P7 opcional no fallback
@@ -539,21 +547,51 @@ export async function loadPilotKpis(opts: {
     const lostDeals = deals.filter((d) => d.status === "lost");
     const wonValue = wonDeals.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
 
-    const byStage: FunnelStageStat[] = (stagesRes.data ?? [])
-      .map((s) => {
+    const byStage: FunnelStageStat[] = (() => {
+      if (ids.length <= 1) {
+        return (stagesRes.data ?? [])
+          .map((s) => {
+            const matching = deals.filter((d) => d.stage_id === s.id);
+            return {
+              stage_id: String(s.id),
+              name: String(s.name),
+              color: String(s.color || "#3B82F6"),
+              position: Number(s.position) || 0,
+              count: matching.length,
+              value: matching.reduce((sum, d) => sum + (Number(d.value) || 0), 0),
+            };
+          })
+          .filter((s) => s.count > 0);
+      }
+      const grouped = new Map<string, FunnelStageStat>();
+      for (const s of stagesRes.data ?? []) {
         const matching = deals.filter((d) => d.stage_id === s.id);
-        return {
+        if (matching.length === 0) continue;
+        const key = String(s.name || "").trim().toLowerCase();
+        const prev = grouped.get(key) ?? {
           stage_id: String(s.id),
           name: String(s.name),
-          color: String(s.color || "#7c3aed"),
+          color: String(s.color || "#3B82F6"),
           position: Number(s.position) || 0,
-          count: matching.length,
-          value: matching.reduce((sum, d) => sum + (Number(d.value) || 0), 0),
+          count: 0,
+          value: 0,
         };
-      })
-      .filter((s) => s.count > 0);
+        prev.count += matching.length;
+        prev.value += matching.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
+        grouped.set(key, prev);
+      }
+      return Array.from(grouped.values()).sort((a, b) => a.position - b.position);
+    })();
 
-    const members = (membersRes.data ?? []).filter((m) => !ownerId || m.user_id === ownerId);
+    const uniqueMembersMap = new Map<string, { user_id: string; display_name?: string | null; email?: string | null }>();
+    for (const m of membersRes.data ?? []) {
+      const uid = String(m.user_id || "");
+      if (!uid || (ownerId && uid !== ownerId)) continue;
+      if (!uniqueMembersMap.has(uid)) {
+        uniqueMembersMap.set(uid, m as { user_id: string; display_name?: string | null; email?: string | null });
+      }
+    }
+    const members = Array.from(uniqueMembersMap.values());
     const agentsPerf: AgentPerformanceRow[] = members
       .map((m) => {
         const uid = String(m.user_id);

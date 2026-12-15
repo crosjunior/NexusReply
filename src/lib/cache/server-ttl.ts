@@ -112,4 +112,5 @@ export function invalidateUserCompanyCache(userId: string): void {
 
 export function invalidateNotificationsCache(workspaceId: string): void {
   unreadNotifCache.deletePrefix(`${workspaceId}:`);
+  unreadNotifCache.deleteWhere((_, key) => key.includes(workspaceId));
 }

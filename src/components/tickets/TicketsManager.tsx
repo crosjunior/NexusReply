@@ -25,6 +25,7 @@ import { toCsv } from "@/lib/crm/import";
 
 export interface TicketRow {
   id: string;
+  workspace_id?: string | null;
   number: number;
   subject: string;
   category: string | null;
@@ -93,6 +94,10 @@ export function TicketsManager({
   canCreate,
   canExport = false,
   defaults,
+  isWorkspaceMode = false,
+  companyNameById = {},
+  workspaceOptions = [],
+  defaultWorkspaceId = "",
 }: {
   initial: TicketRow[];
   contacts: Opt[];
@@ -104,6 +109,10 @@ export function TicketsManager({
   canCreate: boolean;
   canExport?: boolean;
   defaults?: { contactId?: string; conversationId?: string; subject?: string };
+  isWorkspaceMode?: boolean;
+  companyNameById?: Record<string, string>;
+  workspaceOptions?: Opt[];
+  defaultWorkspaceId?: string;
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("open");
@@ -112,6 +121,7 @@ export function TicketsManager({
   const [queue, setQueue] = useState("");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
+    workspaceId: defaultWorkspaceId || workspaceOptions[0]?.id || "",
     subject: defaults?.subject ?? "",
     description: "",
     category: "",
@@ -161,6 +171,7 @@ export function TicketsManager({
     e.preventDefault();
     start(async () => {
       const r = await createTicket({
+        workspaceId: form.workspaceId || undefined,
         subject: form.subject,
         description: form.description,
         category: form.category || null,
@@ -260,7 +271,14 @@ export function TicketsManager({
                   <tr key={t.id} className={`hover:bg-zinc-50/60 ${sla.ev.state === "breached" ? "bg-red-50/40" : ""}`}>
                     <td className="px-4 py-2.5 font-mono text-xs text-zinc-500">#{t.number}</td>
                     <td className="px-4 py-2.5">
-                      <Link href={`/app/tickets/${t.id}`} className="font-medium hover:text-brand-700">{t.subject}</Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link href={`/app/tickets/${t.id}`} className="font-medium hover:text-brand-700">{t.subject}</Link>
+                        {isWorkspaceMode && t.workspace_id && companyNameById[t.workspace_id] && (
+                          <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                            {companyNameById[t.workspace_id]}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-zinc-500">{[TYPE_LABELS[t.type] ?? t.type, t.category, queueName.get(t.queue_id ?? ""), timeAgo(t.created_at)].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td className="px-4 py-2.5"><span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${PRIORITY_STYLES[t.priority]}`}>{t.priority}</span></td>
@@ -294,6 +312,11 @@ export function TicketsManager({
                           <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${PRIORITY_STYLES[t.priority]}`}>{t.priority}</span>
                         </div>
                         <div className="mt-1 text-sm font-medium leading-tight">{t.subject}</div>
+                        {isWorkspaceMode && t.workspace_id && companyNameById[t.workspace_id] && (
+                          <span className="mt-1 inline-block rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                            {companyNameById[t.workspace_id]}
+                          </span>
+                        )}
                         <div className={`mt-1.5 flex items-center gap-1 text-[11px] ${sla.cls}`}><sla.icon className="h-3 w-3" />{sla.label}</div>
                       </Link>
                     );
@@ -320,6 +343,22 @@ export function TicketsManager({
         <form id="ticket-form" onSubmit={submit} className="space-y-3">
           <Feedback message={msg} onClose={() => setMsg(null)} />
           <div className="grid gap-3 sm:grid-cols-3">
+            {workspaceOptions.length > 1 && (
+              <Field label="Empresa" required className="sm:col-span-3">
+                <select
+                  className="input"
+                  value={form.workspaceId}
+                  onChange={(e) => setForm({ ...form, workspaceId: e.target.value })}
+                  required
+                >
+                  {workspaceOptions.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label="Assunto" required className="sm:col-span-2">
               <input className="input" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
             </Field>

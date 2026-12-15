@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bot, Send, Trash2, User, CheckCheck, FileText, PanelRight, Kanban, Ticket, ExternalLink, Plus, Layers } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { markRead, sendAgentMessage, setConversationStatus } from "@/app/app/actions";
+import {
+  listWorkspaceConversationsAction,
+  listWorkspaceMessagesAction,
+  markRead,
+  sendAgentMessage,
+  setConversationStatus,
+} from "@/app/app/actions";
 import {
   archiveConversationAction,
   deleteConversationAction,
@@ -29,6 +35,7 @@ export interface InboxQueue {
 
 interface Conv {
   id: string;
+  workspace_id?: string;
   status: "bot" | "human" | "closed";
   bot_paused_until?: string | null;
   channel?: "instagram" | "whatsapp" | "site";
@@ -120,6 +127,9 @@ function formatBotPauseRemaining(iso: string | null | undefined): string | null 
 
 export function Inbox({
   workspaceId,
+  workspaceIds,
+  viewMode = "company",
+  companyNameById = {},
   initialArea = "all",
   initialQueueId = null,
   initialConversationId = null,
@@ -127,12 +137,20 @@ export function Inbox({
   isAdmin = false,
 }: {
   workspaceId: string;
+  workspaceIds?: string[];
+  viewMode?: "company" | "workspace";
+  companyNameById?: Record<string, string>;
   initialArea?: ServiceArea | "all";
   initialQueueId?: string | null;
   initialConversationId?: string | null;
   queues?: InboxQueue[];
   isAdmin?: boolean;
 }) {
+  const effectiveWorkspaceIds = useMemo(
+    () => (workspaceIds && workspaceIds.length > 0 ? workspaceIds : [workspaceId]),
+    [workspaceIds, workspaceId],
+  );
+  const useServerWorkspaceLoader = viewMode === "workspace" || effectiveWorkspaceIds.length > 1;
   const supabase = useMemo(() => createClient(), []);
   const [convs, setConvs] = useState<Conv[]>([]);
   const [areaFilter, setAreaFilter] = useState<ServiceArea | "all">(initialArea);
@@ -169,9 +187,24 @@ export function Inbox({
   }, [initialArea, initialQueueId, initialConversationId]);
 
   const loadConvs = useCallback(async () => {
+    if (useServerWorkspaceLoader) {
+      const res = await listWorkspaceConversationsAction({
+        workspaceIds: effectiveWorkspaceIds,
+        filter,
+        queueId: queueFilter,
+        limit: pageLimit,
+        targetConversationId: activeRef.current,
+      });
+      if (res.ok) {
+        setConvs((res.data as unknown as Conv[]) ?? []);
+      }
+      return;
+    }
+
     const buildCols = (withArea: boolean, withP3: boolean) => {
       const convParts = [
         "id",
+        "workspace_id",
         "status",
         ...(withP3 ? ["bot_paused_until"] : []),
         "channel",
@@ -250,10 +283,17 @@ export function Inbox({
     }
 
     setConvs(list);
-  }, [supabase, workspaceId, filter, queueFilter, pageLimit]);
+  }, [supabase, workspaceId, filter, queueFilter, pageLimit, useServerWorkspaceLoader, effectiveWorkspaceIds]);
 
   const loadMsgs = useCallback(
     async (id: string) => {
+      if (useServerWorkspaceLoader) {
+        const res = await listWorkspaceMessagesAction(id);
+        if (res.ok) {
+          setMsgs((res.data as Msg[]) ?? []);
+        }
+        return;
+      }
       const { data } = await supabase
         .from("messages")
         .select("id, conversation_id, direction, source, kind, text, payload, created_at")
@@ -262,7 +302,7 @@ export function Inbox({
         .limit(300);
       setMsgs((data as Msg[]) ?? []);
     },
-    [supabase],
+    [supabase, useServerWorkspaceLoader],
   );
 
   useEffect(() => {
@@ -553,7 +593,12 @@ export function Inbox({
                       <span className="truncate text-sm font-medium">{getContactDisplay(c)}</span>
                       <span className="ml-auto shrink-0 text-[11px] text-zinc-400">{timeAgo(c.last_message_at)}</span>
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      {viewMode === "workspace" && c.workspace_id && companyNameById[c.workspace_id] && (
+                        <span className="truncate rounded bg-sky-50 px-1.5 py-0.2 text-[9px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                          {companyNameById[c.workspace_id]}
+                        </span>
+                      )}
                       <span className={`shrink-0 rounded border px-1.5 py-0.2 text-[9px] font-semibold ${areaMeta.badgeClass}`}>
                         {areaMeta.tagLabel}
                       </span>

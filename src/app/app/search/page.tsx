@@ -15,6 +15,8 @@ export default async function GlobalSearchPage({
   const { q: rawQ } = await searchParams;
   const q = (rawQ ?? "").trim();
   const ctx = await getCrmContext();
+  const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
+  const isWorkspaceMode = ctx.viewMode === "workspace";
   const db = admin();
 
   const like = `%${q.replace(/[%_]/g, "")}%`;
@@ -22,42 +24,42 @@ export default async function GlobalSearchPage({
     ? await Promise.all([
         db
           .from("contacts")
-          .select("id, name, username, phone_number, email, channel, score")
-          .eq("workspace_id", ctx.workspaceId)
+          .select("id, workspace_id, name, username, phone_number, email, channel, score")
+          .in("workspace_id", scopeIds)
           .is("deleted_at", null)
           .or(`name.ilike.${like},email.ilike.${like},phone_number.ilike.${like},username.ilike.${like}`)
           .limit(20),
         db
           .from("companies")
-          .select("id, name, trade_name, cnpj, segment")
-          .eq("workspace_id", ctx.workspaceId)
+          .select("id, workspace_id, name, trade_name, cnpj, segment")
+          .in("workspace_id", scopeIds)
           .is("deleted_at", null)
           .or(`name.ilike.${like},trade_name.ilike.${like},cnpj.ilike.${like},segment.ilike.${like}`)
           .limit(20),
         db
           .from("deals")
-          .select("id, title, value, status, currency")
-          .eq("workspace_id", ctx.workspaceId)
+          .select("id, workspace_id, title, value, status, currency")
+          .in("workspace_id", scopeIds)
           .is("deleted_at", null)
           .ilike("title", like)
           .limit(20),
         db
           .from("tickets")
-          .select("id, number, subject, priority, status")
-          .eq("workspace_id", ctx.workspaceId)
+          .select("id, workspace_id, number, subject, priority, status")
+          .in("workspace_id", scopeIds)
           .is("deleted_at", null)
           .or(Number.isFinite(Number(q)) ? `subject.ilike.${like},number.eq.${Number(q)}` : `subject.ilike.${like}`)
           .limit(20),
         db
           .from("products")
-          .select("id, name, sku, kind, price")
-          .eq("workspace_id", ctx.workspaceId)
+          .select("id, workspace_id, name, sku, kind, price")
+          .in("workspace_id", scopeIds)
           .or(`name.ilike.${like},sku.ilike.${like},category.ilike.${like}`)
           .limit(20),
         db
           .from("knowledge_documents")
-          .select("id, knowledge_base_id, title, source_type, knowledge_bases!inner(archived_at)")
-          .eq("workspace_id", ctx.workspaceId)
+          .select("id, workspace_id, knowledge_base_id, title, source_type, knowledge_bases!inner(archived_at)")
+          .in("workspace_id", scopeIds)
           .is("knowledge_bases.archived_at", null)
           .ilike("title", like)
           .limit(15),
@@ -128,6 +130,11 @@ export default async function GlobalSearchPage({
                       <div className="text-zinc-500">{[c.phone_number, c.email].filter(Boolean).join(" · ") || "Sem contato"}</div>
                     </div>
                     <div className="flex items-center gap-2">
+                      {isWorkspaceMode && c.workspace_id && ctx.companyNameById[c.workspace_id] && (
+                        <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                          {ctx.companyNameById[c.workspace_id]}
+                        </Badge>
+                      )}
                       <Badge className="bg-zinc-100 text-zinc-600">{c.channel}</Badge>
                       <Badge className="bg-brand-50 text-brand-700">Score {c.score ?? 0}</Badge>
                     </div>
@@ -153,6 +160,11 @@ export default async function GlobalSearchPage({
                       <div className="font-semibold text-zinc-900">{c.trade_name || c.name}</div>
                       <div className="text-zinc-500">{[c.cnpj, c.segment].filter(Boolean).join(" · ") || "Empresa B2B"}</div>
                     </div>
+                    {isWorkspaceMode && c.workspace_id && ctx.companyNameById[c.workspace_id] && (
+                      <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                        {ctx.companyNameById[c.workspace_id]}
+                      </Badge>
+                    )}
                   </Link>
                 ))}
               </div>
@@ -173,6 +185,11 @@ export default async function GlobalSearchPage({
                   >
                     <div className="font-semibold text-zinc-900">{d.title}</div>
                     <div className="flex items-center gap-2">
+                      {isWorkspaceMode && d.workspace_id && ctx.companyNameById[d.workspace_id] && (
+                        <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                          {ctx.companyNameById[d.workspace_id]}
+                        </Badge>
+                      )}
                       <span className="font-mono font-bold text-zinc-800">{fmtMoney(Number(d.value) || 0)}</span>
                       <Badge className="bg-zinc-100 text-zinc-700">{d.status}</Badge>
                     </div>
@@ -199,6 +216,11 @@ export default async function GlobalSearchPage({
                       <span className="font-semibold text-zinc-900">{t.subject}</span>
                     </div>
                     <div className="flex items-center gap-2">
+                      {isWorkspaceMode && t.workspace_id && ctx.companyNameById[t.workspace_id] && (
+                        <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                          {ctx.companyNameById[t.workspace_id]}
+                        </Badge>
+                      )}
                       <Badge className="bg-zinc-100 text-zinc-700">{t.priority}</Badge>
                       <Badge className="bg-zinc-100 text-zinc-700">{t.status}</Badge>
                     </div>
@@ -224,7 +246,14 @@ export default async function GlobalSearchPage({
                       <span className="font-semibold text-zinc-900">{p.name}</span>
                       {p.sku && <span className="ml-2 font-mono text-zinc-400">({p.sku})</span>}
                     </div>
-                    <span className="font-mono font-bold text-zinc-800">{fmtMoney(Number(p.price) || 0)}</span>
+                    <div className="flex items-center gap-2">
+                      {isWorkspaceMode && p.workspace_id && ctx.companyNameById[p.workspace_id] && (
+                        <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                          {ctx.companyNameById[p.workspace_id]}
+                        </Badge>
+                      )}
+                      <span className="font-mono font-bold text-zinc-800">{fmtMoney(Number(p.price) || 0)}</span>
+                    </div>
                   </Link>
                 ))}
               </div>
@@ -244,7 +273,14 @@ export default async function GlobalSearchPage({
                     className="flex items-center justify-between gap-3 py-2 text-xs hover:bg-zinc-50"
                   >
                     <span className="font-semibold text-zinc-900">{doc.title}</span>
-                    <Badge className="bg-zinc-100 text-zinc-600">{doc.source_type}</Badge>
+                    <div className="flex items-center gap-2">
+                      {isWorkspaceMode && doc.workspace_id && ctx.companyNameById[doc.workspace_id] && (
+                        <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                          {ctx.companyNameById[doc.workspace_id]}
+                        </Badge>
+                      )}
+                      <Badge className="bg-zinc-100 text-zinc-600">{doc.source_type}</Badge>
+                    </div>
                   </Link>
                 ))}
               </div>

@@ -74,14 +74,20 @@ export interface ActiveWaSender {
   phoneNumberId: string;
 }
 
-export async function listActiveWaSenders(workspaceId: string): Promise<ActiveWaSender[]> {
-  const cached = waSendersCache.get(workspaceId) as ActiveWaSender[] | undefined;
+export async function listActiveWaSenders(workspaceIdOrIds: string | string[]): Promise<ActiveWaSender[]> {
+  const ids = Array.from(
+    new Set((Array.isArray(workspaceIdOrIds) ? workspaceIdOrIds : [workspaceIdOrIds]).filter(Boolean)),
+  );
+  if (ids.length === 0) return [];
+
+  const cacheKey = ids.join(",");
+  const cached = waSendersCache.get(cacheKey) as ActiveWaSender[] | undefined;
   if (cached) return cached;
 
   const { data } = await admin()
     .from("whatsapp_accounts")
     .select("id, name, display_phone_number, provider, instance_name, phone_number_id, status")
-    .eq("workspace_id", workspaceId)
+    .in("workspace_id", ids)
     .eq("status", "active")
     .limit(50);
 
@@ -108,7 +114,7 @@ export async function listActiveWaSenders(workspaceId: string): Promise<ActiveWa
     }
   }
 
-  waSendersCache.set(workspaceId, senders, 30_000);
+  waSendersCache.set(cacheKey, senders, 30_000);
   return senders;
 }
 

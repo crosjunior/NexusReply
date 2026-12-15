@@ -146,7 +146,7 @@ export function PilotDashboardClient({
   const maxStageCount = Math.max(1, ...kpis.funnel.by_stage.map((s) => s.count));
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8 print:max-w-none print:space-y-4 print:p-0">
+    <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6 print:max-w-none print:space-y-4 print:p-0">
       {/* Cabeçalho */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
@@ -366,10 +366,10 @@ export function PilotDashboardClient({
 
       {/* Cards principais de KPI */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="card p-4 print:break-inside-avoid">
+        <div className="card-highlight p-4 print:break-inside-avoid">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500">1ª Resposta — Bot (IA)</span>
-            <Bot className="h-4 w-4 text-brand-600" />
+            <Bot className="h-4 w-4 text-brand-500 dark:text-cyan-electric" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-zinc-900">
             {fmtSec(kpis.first_response.bot_median_sec)}
@@ -531,7 +531,7 @@ export function PilotDashboardClient({
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.round((s.count / maxStageCount) * 100)}%`,
-                        backgroundColor: s.color || "#7c3aed",
+                        backgroundColor: s.color || "#3B82F6",
                       }}
                     />
                   </div>

@@ -83,7 +83,7 @@ export default async function CompanyAdminPage({
     ]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
+    <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
       <PageHeader
         icon={Building}
         title="Administração da Empresa"

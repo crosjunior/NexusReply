@@ -84,9 +84,14 @@ export async function listAccessibleCompaniesForUser(
     Promise.resolve(
       db
         .from("workspace_group_admins")
+        .select("group_id, workspace_groups(id, name, logo_url)")
+        .eq("user_id", userId),
+    ).catch(async () =>
+      db
+        .from("workspace_group_admins")
         .select("group_id, workspace_groups(id, name)")
         .eq("user_id", userId),
-    ).catch(() => ({ data: null, error: { message: "fallback" } })),
+    ),
     shouldFetchSuperAdminWs
       ? db
           .from("workspaces")
@@ -122,6 +127,8 @@ export async function listAccessibleCompaniesForUser(
       directStatus?: string | null;
       groupModes: GroupAccessMode[];
       groupNames: Set<string>;
+      groupIds: Set<string>;
+      groupLogoUrl: string | null;
     }
   >();
 
@@ -140,22 +147,40 @@ export async function listAccessibleCompaniesForUser(
       directStatus: (row.status as string | null) ?? "active",
       groupModes: [],
       groupNames: new Set<string>(),
+      groupIds: new Set<string>(),
+      groupLogoUrl: null,
     });
   }
 
   // Consulta grupos administrados pelo usuário (fallback silencioso se a migration 0019 ainda não existir)
   try {
-    const adminGroups = adminGroupsRes.data;
-    const gErr = adminGroupsRes.error;
+    let adminGroups = adminGroupsRes.data;
+    let gErr = adminGroupsRes.error;
+    if (gErr) {
+      const fbGrp = await db
+        .from("workspace_group_admins")
+        .select("group_id, workspace_groups(id, name)")
+        .eq("user_id", userId);
+      adminGroups = fbGrp.data as typeof adminGroups;
+      gErr = fbGrp.error;
+    }
 
     if (!gErr && adminGroups && adminGroups.length > 0) {
       const groupNameById = new Map<string, string>();
+      const groupLogoById = new Map<string, string | null>();
       const groupIds: string[] = [];
       for (const row of adminGroups) {
-        const g = firstRel(row.workspace_groups as { id?: string; name?: string } | { id?: string; name?: string }[] | null);
+        const g = firstRel(
+          row.workspace_groups as
+            | { id?: string; name?: string; logo_url?: string | null }
+            | { id?: string; name?: string; logo_url?: string | null }[]
+            | null,
+        );
         if (row.group_id) {
-          groupIds.push(row.group_id as string);
-          groupNameById.set(row.group_id as string, g?.name || "Grupo");
+          const gid = row.group_id as string;
+          groupIds.push(gid);
+          groupNameById.set(gid, g?.name || "Grupo");
+          groupLogoById.set(gid, g?.logo_url ?? null);
         }
       }
 
@@ -187,11 +212,18 @@ export async function listAccessibleCompaniesForUser(
             isActive: ws.is_active !== false,
             groupModes: [],
             groupNames: new Set<string>(),
+            groupIds: new Set<string>(),
+            groupLogoUrl: null,
           };
           const mode = (link.access_mode === "full_admin" ? "full_admin" : "read_only") as GroupAccessMode;
           entry.groupModes.push(mode);
-          const gName = groupNameById.get(link.group_id as string);
+          const gid = link.group_id as string;
+          const gName = groupNameById.get(gid);
           if (gName) entry.groupNames.add(gName);
+          if (gid) {
+            entry.groupIds.add(gid);
+            if (!entry.groupLogoUrl) entry.groupLogoUrl = groupLogoById.get(gid) ?? null;
+          }
           byWs.set(ws.id, entry);
         }
       }
@@ -226,6 +258,8 @@ export async function listAccessibleCompaniesForUser(
           directStatus: "active",
           groupModes: [],
           groupNames: new Set<string>(),
+          groupIds: new Set<string>(),
+          groupLogoUrl: null,
         });
       }
     }
@@ -254,6 +288,8 @@ export async function listAccessibleCompaniesForUser(
           ? "diretor"
           : item.directAccessProfile || (accessLevel === "admin" || accessLevel === "group_admin" ? "administrador" : "atendente"),
       groupNames: Array.from(item.groupNames),
+      groupIds: Array.from(item.groupIds),
+      groupLogoUrl: item.groupLogoUrl,
     });
   }
 
@@ -263,19 +299,47 @@ export async function listAccessibleCompaniesForUser(
   return result;
 }
 
-export async function loadUserProfile(userId: string, fallbackEmail: string): Promise<UserProfileRecord> {
+export async function loadUserProfile(
+  userId: string,
+  fallbackEmail: string,
+  fallbackDefaultEntryMode?: string | null,
+): Promise<UserProfileRecord> {
   const cached = userProfileCache.get(userId) as UserProfileRecord | undefined;
-  if (cached) return cached;
+  if (cached) {
+    return {
+      ...cached,
+      default_entry_mode: cached.default_entry_mode ?? fallbackDefaultEntryMode ?? null,
+    };
+  }
 
+  const db = admin();
   try {
-    const { data } = await admin()
+    let data: Record<string, unknown> | null = null;
+    const ext = await db
       .from("user_profiles")
-      .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone")
+      .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone, manager_user_id, default_entry_mode")
       .eq("user_id", userId)
       .maybeSingle();
 
+    if (!ext.error) {
+      data = ext.data as Record<string, unknown> | null;
+    } else {
+      const base = await db
+        .from("user_profiles")
+        .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone")
+        .eq("user_id", userId)
+        .maybeSingle();
+      data = base.data as Record<string, unknown> | null;
+    }
+
     if (data) {
-      const profile = data as UserProfileRecord;
+      const profile: UserProfileRecord = {
+        ...(data as unknown as UserProfileRecord),
+        default_entry_mode:
+          ((data as { default_entry_mode?: string | null }).default_entry_mode ??
+            fallbackDefaultEntryMode ??
+            null),
+      };
       userProfileCache.set(userId, profile, 60_000);
       return profile;
     }
@@ -293,6 +357,7 @@ export async function loadUserProfile(userId: string, fallbackEmail: string): Pr
     avatar_url: null,
     bio: null,
     phone: null,
+    default_entry_mode: fallbackDefaultEntryMode ?? null,
   };
   userProfileCache.set(userId, fallback, 30_000);
   return fallback;

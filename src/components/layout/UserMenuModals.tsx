@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { saveUserProfileAction } from "@/app/app/company/multi-company-actions";
 import { MfaSetupCard } from "@/components/company/MfaSetupCard";
 import { LogoCropModal } from "@/components/company/LogoCropModal";
-import type { UserProfileRecord } from "@/lib/company/rules";
+import type { AccessibleCompany, UserProfileRecord } from "@/lib/company/rules";
 import { Field } from "@/components/ui/Modal";
 import { CenteredModalPortal } from "./CenteredModalPortal";
 
@@ -57,6 +57,8 @@ export function UserProfileModal({
   departments,
   members,
   currentUserId,
+  accessibleCompanies = [],
+  isWorkspaceAdmin = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -64,6 +66,8 @@ export function UserProfileModal({
   departments: string[];
   members: CompanyRoleMemberOption[];
   currentUserId: string;
+  accessibleCompanies?: AccessibleCompany[];
+  isWorkspaceAdmin?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -79,6 +83,7 @@ export function UserProfileModal({
     bio: profile.bio || "",
     phone: profile.phone || "",
     manager_user_id: profile.manager_user_id || "",
+    default_entry_mode: profile.default_entry_mode || "",
   });
 
   useEffect(() => {
@@ -94,6 +99,7 @@ export function UserProfileModal({
         bio: profile.bio || "",
         phone: profile.phone || "",
         manager_user_id: profile.manager_user_id || "",
+        default_entry_mode: profile.default_entry_mode || "",
       });
     }
   }, [open, profile]);
@@ -148,6 +154,7 @@ export function UserProfileModal({
       const res = await saveUserProfileAction({
         ...form,
         manager_user_id: form.manager_user_id || null,
+        default_entry_mode: form.default_entry_mode || null,
       });
       if (!res.ok) {
         setMsg({ ok: false, text: res.error || "Não foi possível salvar." });
@@ -160,22 +167,22 @@ export function UserProfileModal({
 
   return (
     <CenteredModalPortal open={open} onClose={onClose} maxWidthClass="max-w-2xl">
-      <div className="flex items-start justify-between border-b border-zinc-100 bg-zinc-50/80 px-5 py-4">
+      <div className="flex items-start justify-between border-b border-cyan-electric/25 bg-navy-900 px-6 py-4 text-white">
         <div className="flex items-center gap-3">
           {form.avatar_url ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={form.avatar_url} alt={form.full_name} className="h-10 w-10 rounded-lg border border-zinc-200 object-cover" />
+            <img src={form.avatar_url} alt={form.full_name} className="h-10 w-10 rounded-xl border border-white/20 object-cover" />
           ) : (
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-cyan-electric ring-1 ring-cyan-electric/30">
               <UserCircle className="h-6 w-6" />
             </div>
           )}
           <div>
-            <h2 className="text-base font-bold text-zinc-900">Meu Perfil Profissional</h2>
-            <p className="text-xs text-zinc-500">Informações pessoais e vínculo organizacional</p>
+            <h2 className="text-base font-bold text-white">Meu Perfil Profissional</h2>
+            <p className="text-xs text-gray-300">Informações pessoais e vínculo organizacional</p>
           </div>
         </div>
-        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-200/70" aria-label="Fechar perfil">
+        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white" aria-label="Fechar perfil">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -277,6 +284,25 @@ export function UserProfileModal({
             </Field>
           </div>
           <div className="sm:col-span-2">
+            <Field label="Modo de entrada padrão ao fazer login" hint="Define qual visão abre automaticamente ao acessar a plataforma.">
+              <select
+                className="input w-full"
+                value={form.default_entry_mode}
+                onChange={(e) => setForm({ ...form, default_entry_mode: e.target.value })}
+              >
+                <option value="">Última seleção utilizada</option>
+                {isWorkspaceAdmin && (
+                  <option value="workspace">Modo Workspace (Todas as empresas agrupadas)</option>
+                )}
+                {accessibleCompanies.map((c) => (
+                  <option key={c.workspaceId} value={c.workspaceId}>
+                    Empresa: {c.tradeName || c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="sm:col-span-2">
             <Field label="Biografia / Observações">
               <textarea rows={2} className="input w-full" placeholder="Breve descrição da atuação e responsabilidades" value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} />
             </Field>
@@ -358,17 +384,17 @@ export function UserSecurityModal({
 
   return (
     <CenteredModalPortal open={open} onClose={onClose} maxWidthClass="max-w-2xl">
-      <div className="flex items-start justify-between border-b border-zinc-100 bg-zinc-50/80 px-5 py-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+      <div className="flex items-start justify-between border-b border-cyan-electric/25 bg-navy-900 px-6 py-4 text-white">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-cyan-electric ring-1 ring-cyan-electric/30">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-zinc-900">Segurança da Conta</h2>
-            <p className="text-xs text-zinc-500">Alteração de senha e métodos de autenticação</p>
+            <h2 className="text-base font-bold text-white">Segurança da Conta</h2>
+            <p className="text-xs text-gray-300">Alteração de senha e métodos de autenticação</p>
           </div>
         </div>
-        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-200/70" aria-label="Fechar segurança">
+        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white" aria-label="Fechar segurança">
           <X className="h-4 w-4" />
         </button>
       </div>

@@ -32,7 +32,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
     .maybeSingle();
 
   return (
-    <div className="fixed inset-0 z-40 bg-zinc-50 md:static md:z-auto md:h-[calc(100dvh-3.5rem)]">
+    <div className="fixed inset-0 z-40 bg-gray-50 dark:bg-charcoal-950 md:static md:z-auto md:h-[calc(100dvh-4rem)]">
       <FlowBuilder
         flow={{ ...flow, graph: flow.graph as FlowGraph }}
         knowledgeBases={knowledgeBases ?? []}

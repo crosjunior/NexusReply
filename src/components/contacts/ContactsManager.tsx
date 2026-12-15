@@ -75,6 +75,8 @@ export function ContactsManager({
   isAdmin = false,
   teamMembers = [],
   ownershipOptions,
+  isWorkspaceMode = false,
+  companyNameById = {},
 }: {
   initialContacts: CrmContact[];
   templates: MessageTemplateRow[];
@@ -84,6 +86,8 @@ export function ContactsManager({
   isAdmin?: boolean;
   teamMembers?: TeamMemberOption[];
   ownershipOptions?: DomainOwnershipOptions;
+  isWorkspaceMode?: boolean;
+  companyNameById?: Record<string, string>;
 }) {
   const [contacts, setContacts] = useState<CrmContact[]>(initialContacts);
   const [search, setSearch] = useState("");
@@ -572,6 +576,11 @@ export function ContactsManager({
                             igsid={c.igsid}
                             phoneNumber={c.phone_number}
                           />
+                          {isWorkspaceMode && c.workspace_id && (companyNameById[c.workspace_id] || ownershipOptions?.companyNamesById?.[c.workspace_id]) && (
+                            <span className="inline-block rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                              {companyNameById[c.workspace_id] || ownershipOptions?.companyNamesById?.[c.workspace_id]}
+                            </span>
+                          )}
                           {c.lead_source && (
                             <span className="inline-block rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
                               {c.lead_source}

@@ -10,8 +10,7 @@ export interface MemberLite {
   status: string;
 }
 
-/** Membros da empresa (com cache TTL 60s para seleção de responsável e exibição de autoria). */
-export async function loadMembers(workspaceId: string): Promise<MemberLite[]> {
+async function loadSingleWorkspaceMembers(workspaceId: string): Promise<MemberLite[]> {
   const cached = membersListCache.get(workspaceId);
   if (cached) return cached;
 
@@ -28,6 +27,24 @@ export async function loadMembers(workspaceId: string): Promise<MemberLite[]> {
   }));
   membersListCache.set(workspaceId, members, 60_000);
   return members;
+}
+
+/** Membros de uma ou mais empresas (com cache TTL 60s e deduplicação por user_id). */
+export async function loadMembers(workspaceIdOrIds: string | string[]): Promise<MemberLite[]> {
+  const ids = Array.from(
+    new Set((Array.isArray(workspaceIdOrIds) ? workspaceIdOrIds : [workspaceIdOrIds]).filter(Boolean)),
+  );
+  if (ids.length === 0) return [];
+  if (ids.length === 1) return loadSingleWorkspaceMembers(ids[0]);
+
+  const lists = await Promise.all(ids.map(loadSingleWorkspaceMembers));
+  const byUser = new Map<string, MemberLite>();
+  for (const list of lists) {
+    for (const m of list) {
+      if (!byUser.has(m.user_id)) byUser.set(m.user_id, m);
+    }
+  }
+  return Array.from(byUser.values());
 }
 
 export function memberName(members: MemberLite[], userId?: string | null) {

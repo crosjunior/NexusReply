@@ -57,6 +57,7 @@ export interface ModelRow {
 
 export interface RankedContactRow {
   id: string;
+  company_name?: string | null;
   name: string | null;
   username: string | null;
   phone_number: string | null;
@@ -463,6 +464,11 @@ export function LeadIntelligenceManager({
                           )}
                           <Badge className={CONFIDENCE_CLS[conf] ?? "bg-zinc-100 text-zinc-600"}>Confiança {conf}</Badge>
                           <Badge className={chMeta.cls}>{chMeta.label}</Badge>
+                          {l.company_name && (
+                            <Badge className="bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                              {l.company_name}
+                            </Badge>
+                          )}
                           {l.qualification_score != null && (
                             <Badge className="bg-indigo-50 text-indigo-700">
                               Qualificação IA: {l.qualification_score}/100

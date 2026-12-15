@@ -20,7 +20,7 @@ export const TOPIC_LABELS: Record<ConversationTopic, string> = {
 export const TOPIC_COLORS: Record<ConversationTopic, string> = {
   status: "#2563eb",
   segunda_via: "#d97706",
-  agendamento: "#7c3aed",
+  agendamento: "#00D4FF",
   suporte_tecnico: "#e11d48",
   comercial: "#059669",
   duvida_geral: "#0284c7",

@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
-import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
+import { assertCan, fail, getCrmContext, type ActionResult, type CrmContext } from "@/lib/crm/context";
+import { canMutateCompany } from "@/lib/company/rules";
 import { logAudit, notify } from "@/lib/crm/audit";
 import { createTicketRecord, type NewTicketInput } from "@/lib/crm/tickets-server";
 import { runAutomations } from "@/lib/crm/automation-runner";
@@ -24,21 +25,43 @@ function revalidateTicket(id?: string) {
   revalidatePath("/app");
 }
 
-export async function createTicket(input: NewTicketInput): Promise<ActionResult<{ id: string; number: number }>> {
+function getTicketScopeIds(ctx: CrmContext): string[] {
+  return ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
+}
+
+function isWritableWorkspace(ctx: CrmContext, wsId: string): boolean {
+  if (ctx.accessibleCompanies.some((c) => c.workspaceId === wsId && canMutateCompany(c.accessLevel))) {
+    return true;
+  }
+  return wsId === ctx.workspaceId && !ctx.isReadOnlyGroupViewer;
+}
+
+export async function createTicket(
+  input: NewTicketInput & { workspaceId?: string },
+): Promise<ActionResult<{ id: string; number: number }>> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "tickets", "C");
     if (!input.subject?.trim()) return { ok: false, error: "Informe o assunto do chamado." };
+    const targetWsId = input.workspaceId?.trim() || ctx.workspaceId;
+    if (!isWritableWorkspace(ctx, targetWsId)) {
+      return { ok: false, error: "Sem permissão para criar chamados nesta empresa." };
+    }
     if (input.priority && !ctx.can("tickets", "A") && input.priority === "P1") {
       // atendentes podem abrir P1 pela matriz, mas não forçar manualmente sem permissão
       input = { ...input, priority: null };
     }
     let contactId = input.contactId ?? null;
     if (!contactId && input.conversationId) {
-      const { data: conv } = await admin().from("conversations").select("contact_id").eq("id", input.conversationId).eq("workspace_id", ctx.workspaceId).maybeSingle();
+      const { data: conv } = await admin()
+        .from("conversations")
+        .select("contact_id")
+        .eq("id", input.conversationId)
+        .eq("workspace_id", targetWsId)
+        .maybeSingle();
       contactId = (conv?.contact_id as string) ?? null;
     }
-    const t = await createTicketRecord(ctx.workspaceId, { ...input, contactId }, { userId: ctx.userId, email: ctx.userEmail, source: "ui" });
+    const t = await createTicketRecord(targetWsId, { ...input, contactId }, { userId: ctx.userId, email: ctx.userEmail, source: "ui" });
     revalidateTicket();
     return { ok: true, data: { id: t.id, number: t.number } };
   } catch (err) {
@@ -51,8 +74,17 @@ export async function changeTicketStatus(input: { ticketId: string; status: Tick
     const ctx = await getCrmContext();
     assertCan(ctx, "tickets", "U");
     const db = admin();
-    const { data: t } = await db.from("tickets").select("*").eq("id", input.ticketId).eq("workspace_id", ctx.workspaceId).maybeSingle();
+    const { data: t } = await db
+      .from("tickets")
+      .select("*")
+      .eq("id", input.ticketId)
+      .in("workspace_id", getTicketScopeIds(ctx))
+      .maybeSingle();
     if (!t) return { ok: false, error: "Chamado não encontrado." };
+    const ticketWsId = String(t.workspace_id || ctx.workspaceId);
+    if (!isWritableWorkspace(ctx, ticketWsId)) {
+      return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
     const from = t.status as TicketStatus;
     const err = validateTransition(from, input.status, { solution: input.solution ?? t.solution, reason: input.reason });
     if (err) return { ok: false, error: err };
@@ -86,7 +118,7 @@ export async function changeTicketStatus(input: { ticketId: string; status: Tick
     const { error } = await db.from("tickets").update(patch).eq("id", t.id);
     if (error) throw error;
     await db.from("ticket_events").insert({
-      workspace_id: ctx.workspaceId,
+      workspace_id: ticketWsId,
       ticket_id: t.id,
       type: "status_change",
       from_value: from,
@@ -96,8 +128,8 @@ export async function changeTicketStatus(input: { ticketId: string; status: Tick
       author_name: ctx.userEmail,
       is_public: true,
     });
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "status_change", entity: "ticket", entityId: t.id, summary: `#${t.number}: ${STATUS_LABELS[from]} → ${STATUS_LABELS[input.status]}` });
-    await runAutomations(ctx.workspaceId, "ticket_status_changed", { ...t, ...patch, from_status: from }, { entityType: "ticket", entityId: t.id });
+    await logAudit(ticketWsId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "status_change", entity: "ticket", entityId: t.id, summary: `#${t.number}: ${STATUS_LABELS[from]} → ${STATUS_LABELS[input.status]}` });
+    await runAutomations(ticketWsId, "ticket_status_changed", { ...t, ...patch, from_status: from }, { entityType: "ticket", entityId: t.id });
     revalidateTicket(t.id);
     return { ok: true };
   } catch (err) {
@@ -110,8 +142,17 @@ export async function changeTicketPriority(input: { ticketId: string; priority: 
     const ctx = await getCrmContext();
     assertCan(ctx, "tickets", "U");
     const db = admin();
-    const { data: t } = await db.from("tickets").select("*").eq("id", input.ticketId).eq("workspace_id", ctx.workspaceId).maybeSingle();
+    const { data: t } = await db
+      .from("tickets")
+      .select("*")
+      .eq("id", input.ticketId)
+      .in("workspace_id", getTicketScopeIds(ctx))
+      .maybeSingle();
     if (!t) return { ok: false, error: "Chamado não encontrado." };
+    const ticketWsId = String(t.workspace_id || ctx.workspaceId);
+    if (!isWritableWorkspace(ctx, ticketWsId)) {
+      return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
     if (t.priority === input.priority) return { ok: true };
     const err = validatePriorityChange(t.priority as Priority, input.priority, input.reason);
     if (err) return { ok: false, error: err };
@@ -121,8 +162,8 @@ export async function changeTicketPriority(input: { ticketId: string; priority: 
 
     // Recalcula prazos com a nova política
     const [{ data: policy }, { data: ws }] = await Promise.all([
-      db.from("sla_policies").select("id, first_response_minutes, resolution_minutes, business_hours_only").eq("workspace_id", ctx.workspaceId).eq("priority", input.priority).limit(1).maybeSingle(),
-      db.from("workspaces").select("settings").eq("id", ctx.workspaceId).maybeSingle(),
+      db.from("sla_policies").select("id, first_response_minutes, resolution_minutes, business_hours_only").eq("workspace_id", ticketWsId).eq("priority", input.priority).limit(1).maybeSingle(),
+      db.from("workspaces").select("settings").eq("id", ticketWsId).maybeSingle(),
     ]);
     const patch: Record<string, unknown> = { priority: input.priority, updated_at: new Date().toISOString() };
     if (policy) {
@@ -134,7 +175,7 @@ export async function changeTicketPriority(input: { ticketId: string; priority: 
     }
     await db.from("tickets").update(patch).eq("id", t.id);
     await db.from("ticket_events").insert({
-      workspace_id: ctx.workspaceId,
+      workspace_id: ticketWsId,
       ticket_id: t.id,
       type: "priority_change",
       from_value: t.priority,
@@ -143,9 +184,9 @@ export async function changeTicketPriority(input: { ticketId: string; priority: 
       author_user_id: ctx.userId,
       author_name: ctx.userEmail,
     });
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "priority_change", entity: "ticket", entityId: t.id, summary: `#${t.number}: ${t.priority} → ${input.priority}${input.reason ? ` (${input.reason})` : ""}`, severity: t.priority === "P1" ? "warning" : "info" });
+    await logAudit(ticketWsId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "priority_change", entity: "ticket", entityId: t.id, summary: `#${t.number}: ${t.priority} → ${input.priority}${input.reason ? ` (${input.reason})` : ""}`, severity: t.priority === "P1" ? "warning" : "info" });
     if (input.priority === "P1") {
-      await notify(ctx.workspaceId, { type: "ticket_p1", title: `Chamado #${t.number} elevado para P1`, body: t.subject, link: `/app/tickets/${t.id}`, severity: "critical" });
+      await notify(ticketWsId, { type: "ticket_p1", title: `Chamado #${t.number} elevado para P1`, body: t.subject, link: `/app/tickets/${t.id}`, severity: "critical" });
     }
     revalidateTicket(t.id);
     return { ok: true };
@@ -159,16 +200,25 @@ export async function updateTicketFields(input: { ticketId: string; assignee_use
     const ctx = await getCrmContext();
     assertCan(ctx, "tickets", "U");
     const db = admin();
-    const { data: t } = await db.from("tickets").select("id, number, assignee_user_id, queue_id").eq("id", input.ticketId).eq("workspace_id", ctx.workspaceId).maybeSingle();
+    const { data: t } = await db
+      .from("tickets")
+      .select("id, workspace_id, number, assignee_user_id, queue_id")
+      .eq("id", input.ticketId)
+      .in("workspace_id", getTicketScopeIds(ctx))
+      .maybeSingle();
     if (!t) return { ok: false, error: "Chamado não encontrado." };
+    const ticketWsId = String(t.workspace_id || ctx.workspaceId);
+    if (!isWritableWorkspace(ctx, ticketWsId)) {
+      return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
     const { ticketId, ...rest } = input;
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
     for (const [k, v] of Object.entries(rest)) if (v !== undefined) patch[k] = v || null;
     await db.from("tickets").update(patch).eq("id", ticketId);
     if (input.assignee_user_id !== undefined && input.assignee_user_id !== t.assignee_user_id) {
-      await db.from("ticket_events").insert({ workspace_id: ctx.workspaceId, ticket_id: ticketId, type: "assignment", to_value: input.assignee_user_id, content: "Responsável alterado", author_user_id: ctx.userId, author_name: ctx.userEmail });
+      await db.from("ticket_events").insert({ workspace_id: ticketWsId, ticket_id: ticketId, type: "assignment", to_value: input.assignee_user_id, content: "Responsável alterado", author_user_id: ctx.userId, author_name: ctx.userEmail });
       if (input.assignee_user_id) {
-        await notify(ctx.workspaceId, { type: "assignment", title: `Chamado #${t.number} atribuído a você`, link: `/app/tickets/${ticketId}`, userId: input.assignee_user_id });
+        await notify(ticketWsId, { type: "assignment", title: `Chamado #${t.number} atribuído a você`, link: `/app/tickets/${ticketId}`, userId: input.assignee_user_id });
       }
     }
     revalidateTicket(ticketId);
@@ -185,11 +235,20 @@ export async function addTicketComment(input: { ticketId: string; content: strin
     const text = input.content.trim();
     if (!text) return { ok: false, error: "Escreva o comentário." };
     const db = admin();
-    const { data: t } = await db.from("tickets").select("id, number, first_response_at, status, conversation_id").eq("id", input.ticketId).eq("workspace_id", ctx.workspaceId).maybeSingle();
+    const { data: t } = await db
+      .from("tickets")
+      .select("id, workspace_id, number, first_response_at, status, conversation_id")
+      .eq("id", input.ticketId)
+      .in("workspace_id", getTicketScopeIds(ctx))
+      .maybeSingle();
     if (!t) return { ok: false, error: "Chamado não encontrado." };
+    const ticketWsId = String(t.workspace_id || ctx.workspaceId);
+    if (!isWritableWorkspace(ctx, ticketWsId)) {
+      return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
 
     await db.from("ticket_events").insert({
-      workspace_id: ctx.workspaceId,
+      workspace_id: ticketWsId,
       ticket_id: t.id,
       type: input.isPublic ? "comment" : "internal_note",
       content: text,
@@ -221,7 +280,19 @@ export async function setTicketCsat(ticketId: string, csat: number): Promise<Act
     const ctx = await getCrmContext();
     assertCan(ctx, "tickets", "U");
     if (csat < 1 || csat > 5) return { ok: false, error: "CSAT deve ser de 1 a 5." };
-    await admin().from("tickets").update({ csat }).eq("id", ticketId).eq("workspace_id", ctx.workspaceId);
+    const db = admin();
+    const { data: t } = await db
+      .from("tickets")
+      .select("id, workspace_id")
+      .eq("id", ticketId)
+      .in("workspace_id", getTicketScopeIds(ctx))
+      .maybeSingle();
+    if (!t) return { ok: false, error: "Chamado não encontrado." };
+    const ticketWsId = String(t.workspace_id || ctx.workspaceId);
+    if (!isWritableWorkspace(ctx, ticketWsId)) {
+      return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
+    await db.from("tickets").update({ csat }).eq("id", ticketId).eq("workspace_id", ticketWsId);
     revalidateTicket(ticketId);
     return { ok: true };
   } catch (err) {
