@@ -218,6 +218,7 @@ export async function createAppointment(opts: {
   description?: string;
   startTime: string; // ISO 8601
   durationMinutes?: number;
+  preferIcsInvite?: boolean;
 }): Promise<Appointment> {
   const db = admin();
   const integrationEnabled = await isWorkspaceFeatureEnabled(opts.workspaceId, "calendar_integration");
@@ -234,15 +235,17 @@ export async function createAppointment(opts: {
   const description =
     opts.description || `Reunião agendada via NexusReply com ${conn?.account_email || "nossa equipe"}.`;
 
-  let meetingUrl = buildInviteUrl({
-    provider,
-    title: opts.title,
-    description,
-    start: safeStart,
-    end,
-    hostEmail: conn?.account_email,
-    defaultMeetingUrl: settings.default_meeting_url,
-  });
+  let meetingUrl: string | null = opts.preferIcsInvite
+    ? settings.default_meeting_url ?? null
+    : buildInviteUrl({
+        provider,
+        title: opts.title,
+        description,
+        start: safeStart,
+        end,
+        hostEmail: conn?.account_email,
+        defaultMeetingUrl: settings.default_meeting_url,
+      });
   let providerEventId: string | null = conn ? `${provider}_${Date.now()}` : null;
   let createdRealEvent = false;
 
@@ -421,16 +424,32 @@ export async function getNextAvailableSlots(
 
   const slots: AvailableSlot[] = [];
   const now = new Date();
+  const maxSlots = opts?.maxSlots ?? 4;
 
-  for (let i = 1; i <= daysAhead; i++) {
-    const day = new Date(now);
-    day.setDate(day.getDate() + i);
+  const fmtDateParts = (d: Date) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(d);
+    const y = parts.find((p) => p.type === "year")?.value ?? "2026";
+    const m = parts.find((p) => p.type === "month")?.value ?? "01";
+    const day = parts.find((p) => p.type === "day")?.value ?? "01";
+    return `${y}-${m}-${day}`;
+  };
 
-    if (day.getDay() === 0 || day.getDay() === 6) continue;
+  for (let i = 1; i <= Math.max(daysAhead, 5) && slots.length < maxSlots; i++) {
+    const day = new Date(now.getTime() + i * 86_400_000);
+    const isoDay = fmtDateParts(day);
+    const weekday = new Date(`${isoDay}T12:00:00-03:00`).getUTCDay();
+
+    if (weekday === 0 || weekday === 6) continue;
 
     for (const hour of [10, 14, 16]) {
-      const start = new Date(day);
-      start.setHours(hour, 0, 0, 0);
+      if (slots.length >= maxSlots) break;
+      const hh = String(hour).padStart(2, "0");
+      const start = new Date(`${isoDay}T${hh}:00:00-03:00`);
       const end = new Date(start.getTime() + 30 * 60_000);
 
       const label = `${start.toLocaleDateString("pt-BR", {
@@ -454,3 +473,21 @@ export async function getNextAvailableSlots(
 
   return slots;
 }
+
+export {
+  buildAppointmentIcs,
+  buildSchedulingPromptSection,
+  buildSignedAppointmentIcsUrl,
+  extractEmailFromConversation,
+  extractEmailFromText,
+  formatAppointmentConfirmationBlock,
+  formatSaoPauloDateTime,
+  getUpcomingAppointmentForContact,
+  hasRecentScheduledAppointment,
+  isRescheduleRequest,
+  isTemplateCalendarUrl,
+  processScheduleTagsInReply,
+  sanitizeHallucinatedCalendarUrls,
+  signAppointmentIcsToken,
+  verifyAppointmentIcsToken,
+} from "./invite";

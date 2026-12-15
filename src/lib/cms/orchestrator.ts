@@ -2,17 +2,90 @@ import { admin } from "../supabase/admin";
 import { callLlmWithUsage, type ChatTurn } from "../ai/client";
 import { resolveActiveAiProvider } from "../ai/global-config";
 import type { AgentRow } from "../ai/agent-service";
+import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/service";
+import {
+  buildSchedulingPromptSection,
+  getUpcomingAppointmentForContact,
+  sanitizeHallucinatedCalendarUrls,
+} from "../calendar/invite";
 import { activeKnowledgeBaseIds, searchKnowledge } from "../knowledge/search";
 import { getCachedEmpreendimentoBundle, getCachedWorkspaceUnits } from "./cache";
 import { findSpecialHourForDate, getSaoPauloDateParts, resolveAskedDate } from "./dates";
 import { generateEmbedding768 } from "./embeddings";
+import { buildSessionGreeting, getSaoPauloHour } from "./greeting";
 import { classifyCmsIntent, detectEmpreendimentoInText, filterIsolatedKnowledgeBases } from "./intent";
 import { gerarLinkRastreado, replaceUrlsWithTrackedLinks } from "./links";
 import { resolveTieredModel } from "./models";
 import { searchDirectoryItems } from "./normalize";
 
-const PURE_GREETING_RE =
-  /^(oi+|ola+|bom dia|boa tarde|boa noite|tudo bem|td bem|e ai|hey|hi|hello|alo|ok|obrigad[oa]|valeu)$/i;
+export { buildSessionGreeting } from "./greeting";
+
+const GREETING_PHRASE =
+  "(?:oi+|ola+|opa+|bom dia|boa tarde|boa noite|tudo bem|td bem|tudo bom|como vai|e ai|hey|hi|hello|alo|ok|obrigad[oa]|valeu)";
+const PURE_GREETING_RE = new RegExp(`^${GREETING_PHRASE}(?:\\s+${GREETING_PHRASE})*$`, "i");
+
+export interface ActiveAgentRef {
+  id: string;
+  papel?: string | null;
+  status: string;
+}
+
+/**
+ * Resolve automaticamente a unidade ativa sem exibir menu 1..N quando:
+ * a) `baseAgent.id` é o `agente_customizado_id` de exatamente 1 unidade ativa; ou
+ * b) Nenhum agente com `papel === 'orquestrador'` está `active` no workspace e
+ *    exatamente 1 unidade em `units` possui um `agente_customizado_id` com `status === 'active'`.
+ */
+export function resolveAutoSingleUnit(opts: {
+  units: EmpreendimentoRow[];
+  baseAgent?: { id: string } | null;
+  activeAgents: ActiveAgentRef[];
+}): EmpreendimentoRow | null {
+  const { units, baseAgent, activeAgents } = opts;
+  if (units.length === 0) return null;
+
+  // (a) baseAgent é o especialista customizado de exatamente 1 unidade ativa
+  if (baseAgent?.id) {
+    const matchedByBase = units.filter((u) => u.agente_customizado_id === baseAgent.id);
+    if (matchedByBase.length === 1) {
+      return matchedByBase[0];
+    }
+  }
+
+  // (b) Sem orquestrador ativo no workspace e exatamente 1 unidade com especialista ativo
+  const activeList = activeAgents.filter((a) => a.status === "active");
+  const hasActiveOrchestrator = activeList.some((a) => a.papel === "orquestrador");
+  if (!hasActiveOrchestrator) {
+    const activeIds = new Set(activeList.map((a) => a.id));
+    const unitsWithActiveSpecialist = units.filter(
+      (u) => Boolean(u.agente_customizado_id) && activeIds.has(u.agente_customizado_id as string),
+    );
+    if (unitsWithActiveSpecialist.length === 1) {
+      return unitsWithActiveSpecialist[0];
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Distingue turno contínuo recente (última resposta do assistente há < `recentHours`, padrão 2h)
+ * de início de nova sessão / resposta à saudação inicial do cliente.
+ */
+export function isRecentContinuousTurn(opts: {
+  hasPriorAssistantTurn: boolean;
+  lastAssistantAt?: string | null;
+  nowMs?: number;
+  recentHours?: number;
+}): boolean {
+  if (!opts.hasPriorAssistantTurn) return false;
+  if (!opts.lastAssistantAt) return true;
+  const ts = Date.parse(opts.lastAssistantAt);
+  if (Number.isNaN(ts)) return true;
+  const now = opts.nowMs ?? Date.now();
+  const thresholdMs = (opts.recentHours ?? 2) * 3600_000;
+  return now - ts < thresholdMs;
+}
 
 /**
  * Converte markdown padrão (`**negrito**`) para formato nativo do WhatsApp (`*negrito*`).
@@ -56,11 +129,14 @@ export function resolveEffectiveUserQuery(
     const turn = history[i];
     if (turn.role !== "user") continue;
     const candidate = turn.content.trim();
-    if (!candidate) continue;
+    if (!candidate) {
+      return { effectiveQuery: userMessage, resumedFromHistory: false };
+    }
     const norm = candidate
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^\p{L}\p{N}\s]/gu, "")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
       .trim();
     if (norm.length < 4 || PURE_GREETING_RE.test(norm)) {
       return { effectiveQuery: userMessage, resumedFromHistory: false };
@@ -205,6 +281,7 @@ export async function runCmsUnifiedAttendance(opts: {
   sessionEmpreendimentoId?: string | null;
   baseAgent?: AgentRow | null;
   contactContext?: {
+    contactId?: string | null;
     contactName?: string | null;
     contactPhone?: string | null;
     isKnownCustomer?: boolean;
@@ -216,6 +293,7 @@ export async function runCmsUnifiedAttendance(opts: {
     queueNames?: string[];
   };
   forceEmpreendimentoId?: string | null;
+  lastAssistantAt?: string | null;
   simulacao?: boolean;
 }): Promise<UnifiedAttendanceResult> {
   const started = Date.now();
@@ -231,7 +309,7 @@ export async function runCmsUnifiedAttendance(opts: {
   );
   const awaitingUnitChoice = !opts.sessionEmpreendimentoId || askedUnitSelection;
 
-  // 1. Identificação do empreendimento (forçado -> citado na mensagem -> sessão -> único ativo)
+  // 1. Identificação do empreendimento (forçado -> citado na mensagem -> sessão -> único ativo -> especialista único)
   let activeUnit: EmpreendimentoRow | null = null;
   let detectedInCurrentMsg = false;
   if (opts.forceEmpreendimentoId) {
@@ -250,11 +328,44 @@ export async function runCmsUnifiedAttendance(opts: {
   if (!activeUnit && units.length === 1) {
     activeUnit = units[0];
   }
+  if (!activeUnit) {
+    // (a) Checa primeiro se baseAgent é o agente_customizado_id de exatamente 1 unidade ativa
+    const byBase = resolveAutoSingleUnit({
+      units,
+      baseAgent: opts.baseAgent,
+      activeAgents: [],
+    });
+    if (byBase) {
+      activeUnit = byBase;
+    } else {
+      // (b) Checa se não há orquestrador ativo e existe exatamente 1 unidade com agente_customizado_id ativo
+      try {
+        const { data: activeAgents } = await admin()
+          .from("ai_agents")
+          .select("id, papel, status")
+          .eq("workspace_id", opts.workspaceId)
+          .eq("status", "active")
+          .limit(50);
+        activeUnit = resolveAutoSingleUnit({
+          units,
+          baseAgent: opts.baseAgent,
+          activeAgents: (activeAgents ?? []) as ActiveAgentRef[],
+        });
+      } catch {
+        // fallback seguro para menu
+      }
+    }
+  }
 
   // Sem unidade identificada e há múltiplas opções: pede seleção sem consultar base vetorial
   if (!activeUnit) {
     const listText = units.map((u, idx) => `${idx + 1}. *${u.nome}*`).join("\n");
-    const reply = `Olá! Para te ajudar com precisão, sobre qual das nossas unidades você gostaria de falar?\n\n${listText}\n\nVocê pode responder com o *número* ou o *nome* da unidade.`;
+    const greeting = buildSessionGreeting({
+      hour: getSaoPauloHour(),
+      contactName: opts.contactContext?.contactName,
+      userMessage: opts.userMessage,
+    });
+    const reply = `${greeting} Tudo bem? Como posso te ajudar hoje?\n\nPara te atender com precisão, sobre qual das nossas unidades você gostaria de falar?\n\n${listText}\n\nVocê pode responder com o *número* ou o *nome* da unidade.`;
 
     const telemetry: AttendanceTelemetry = {
       empreendimento_id: null,
@@ -627,12 +738,16 @@ export async function runCmsUnifiedAttendance(opts: {
   const agentExt = activeAgent as (AgentRow & { modelo_ia?: string | null }) | null;
   const chosenModel = resolveTieredModel(activeProvider, 1, agentExt?.modelo_ia);
 
+  const openTicketsCount = opts.contactContext?.openTicketsCount ?? 0;
   const contactMem = opts.contactContext
     ? [
         opts.contactContext.contactName ? `Cliente: ${opts.contactContext.contactName}` : null,
         opts.contactContext.companyName ? `Empresa/Loja: ${opts.contactContext.companyName}` : null,
+        opts.contactContext.email ? `E-mail: ${opts.contactContext.email}` : null,
         opts.contactContext.isKnownCustomer
-          ? `Cliente identificado (${opts.contactContext.openTicketsCount ?? 0} chamado(s) em aberto)`
+          ? openTicketsCount > 0
+            ? `Cliente identificado (${openTicketsCount} chamado(s) em aberto — NUNCA mencione chamados ou assuntos de atendimentos passados se o cliente não perguntou sobre chamado nesta conversa)`
+            : "Cliente identificado"
           : null,
       ]
         .filter(Boolean)
@@ -641,6 +756,55 @@ export async function runCmsUnifiedAttendance(opts: {
 
   const isWa = opts.channel === "whatsapp" || opts.channel === "webchat";
   const hasPriorAssistantTurn = recentHistory.some((m) => m.role === "assistant");
+
+  let lastAssistantAt = opts.lastAssistantAt ?? null;
+  if (hasPriorAssistantTurn && !lastAssistantAt && opts.conversationId && !opts.simulacao) {
+    try {
+      const { data: lastOut } = await db
+        .from("messages")
+        .select("created_at")
+        .eq("conversation_id", opts.conversationId)
+        .eq("direction", "out")
+        .neq("source", "system")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (lastOut?.created_at) lastAssistantAt = String(lastOut.created_at);
+    } catch {
+      // fallback seguro
+    }
+  }
+
+  const continuousRecentTurn = isRecentContinuousTurn({
+    hasPriorAssistantTurn,
+    lastAssistantAt,
+  });
+  const sessionGreeting = buildSessionGreeting({
+    hour: getSaoPauloHour(),
+    contactName: opts.contactContext?.contactName,
+    userMessage: opts.userMessage,
+  });
+
+  let schedulingSection = "";
+  try {
+    const [slots, upcomingAppointment, calInfo] = await Promise.all([
+      getNextAvailableSlots(opts.workspaceId, 4, { maxSlots: 4 }),
+      getUpcomingAppointmentForContact(opts.workspaceId, opts.contactContext?.contactId),
+      getConnectedCalendarInfo(opts.workspaceId),
+    ]);
+    schedulingSection = buildSchedulingPromptSection({
+      slots,
+      upcomingAppointment,
+      contactEmail: opts.contactContext?.email,
+      contactName: opts.contactContext?.contactName,
+      calendarConnectedLabel: calInfo
+        ? `${calInfo.provider === "google" ? "Google Calendar" : "Outlook"} (${calInfo.account_email})`
+        : null,
+    });
+  } catch {
+    // segue sem bloquear o atendimento
+  }
+
   const channelRule =
     opts.channel === "whatsapp"
       ? "parágrafos curtos e naturais (máx. 1500 caracteres); use apenas asterisco simples (*negrito*) e NUNCA asterisco duplo (**texto**)"
@@ -657,26 +821,26 @@ ${activeAgent?.instructions ? `Instruções adicionais do perfil:\n${activeAgent
 === CONTEXTO VERIFICADO NO CMS E BASE DE CONHECIMENTO ===
 ${contextSections.join("\n\n")}
 ========================================================
-
+${schedulingSection ? `\n${schedulingSection}\n` : ""}
 Regras obrigatórias:
 1. ZERO ALUCINAÇÃO: Responda apenas com os dados acima ou com o que está no histórico. Se algo realmente não estiver nos blocos/diretório de *${unit.nome}*, diga com transparência que não consta no momento e ofereça o canal oficial acima.
-2. UNIDADE ATIVA E MEMÓRIA: Você está respondendo sobre *${unit.nome}*. Nunca misture informações de outros empreendimentos.
-3. FLUIDEZ NA CONVERSA: ${
-    hasPriorAssistantTurn
-      ? `Esta conversa JÁ está em andamento. NÃO comece repetindo "Olá, <Nome>!" ou saudações genéricas; responda diretamente ao que o cliente perguntou/confirmou de forma natural e contínua.`
-      : "Primeiro contato: cumprimente de forma breve e natural e responda objetivamente."
+2. UNIDADE ATIVA E ISOLAMENTO DE ASSUNTOS: Você está respondendo sobre *${unit.nome}*. Nunca misture informações de outros empreendimentos. NUNCA mencione chamados ou assuntos de atendimentos passados se o cliente não perguntou sobre chamado nesta conversa.
+3. FLUIDEZ E SAUDAÇÃO: ${
+    continuousRecentTurn
+      ? `Turno contínuo recente (última resposta há menos de 2 horas): NÃO repita "Olá", "Bom dia/Boa tarde/Boa noite" ou saudações genéricas; responda diretamente ao que o cliente perguntou/confirmou de forma natural e contínua.`
+      : `Início de nova sessão / resposta à saudação inicial: retribua educadamente começando com "${sessionGreeting}" (respeitando o horário de Brasília e o primeiro nome se conhecido), acolha o cliente e ajude objetivamente.`
   }${
     resumedFromHistory
       ? `\n4. CONTINUIDADE APÓS ESCOLHA DE UNIDADE: O cliente acabou de escolher *${unit.nome}* para responder à pergunta/pedido anterior dele ("${effectiveQuery}"). Responda diretamente a esse pedido usando o contexto acima.`
       : ""
   }
 5. DATAS E FERIADOS: Utilize sempre a data atual de Brasília (${dateParts.todayIso}) e priorize horários especiais quando aplicáveis. Nunca cite eventos expirados.
-6. LINKS: Preserve exatamente as URLs rastreadas fornecidas no contexto acima; não invente links.
+6. LINKS: Preserve exatamente as URLs rastreadas fornecidas no contexto acima; não invente links nem gere URLs de calendário por conta própria.
 7. TRANSPARÊNCIA SOBRE AÇÕES (CHAMADOS / CANCELAMENTOS): Nunca afirme que já cancelou, desmarcou ou alterou um chamado/agendamento existente, pois você não executa cancelamentos automáticos no sistema. Quando o cliente pedir para cancelar/desmarcar um chamado ou agendamento, confirme a solicitação com clareza, avise que está direcionando para a equipe humana concluir a alteração com segurança e inclua [[HANDOFF]] ao final.${
     intent === "comercial_locacao"
       ? `\n8. ROTEAMENTO COMERCIAL: Inclua a tag oculta [[ROUTE:commercial]] ao final da resposta quando confirmar interesse em locação/comercial.`
       : opts.contactContext?.portalUrl
-        ? `\n8. ABERTURA DE CHAMADO: Se o cliente quiser abrir um NOVO chamado técnico e informar assunto e descrição, use [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]] ou sugira o portal ${opts.contactContext.portalUrl}.`
+        ? `\n8. ABERTURA DE CHAMADO: Somente se o cliente pedir explicitamente para abrir um NOVO chamado técnico e informar assunto e descrição, use [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]] ou sugira o portal ${opts.contactContext.portalUrl}.`
         : ""
   }
 9. FORMATO: ${channelRule}.`;
@@ -696,8 +860,9 @@ Regras obrigatórias:
     source: opts.simulacao ? "cms_simulator" : "cms_unified_agent",
   });
 
-  const normalizedAiText =
-    opts.channel === "whatsapp" ? normalizeWhatsAppFormatting(llmRes.text.trim()) : llmRes.text.trim();
+  const normalizedAiText = sanitizeHallucinatedCalendarUrls(
+    opts.channel === "whatsapp" ? normalizeWhatsAppFormatting(llmRes.text.trim()) : llmRes.text.trim(),
+  );
 
   // Garante que qualquer URL adicional devolvida pela IA também vire link rastreável
   const trackedOut = await replaceUrlsWithTrackedLinks(normalizedAiText, {

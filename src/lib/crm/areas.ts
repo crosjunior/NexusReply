@@ -98,6 +98,7 @@ export interface ChannelRoutingRule {
   areas: ServiceArea[];
   queue_id?: string | null;
   agent_id?: string | null;
+  empreendimento_id?: string | null;
 }
 
 /**
@@ -111,6 +112,7 @@ export function resolveChannelRouting(
     default_areas?: string[] | null;
     default_queue_id?: string | null;
     default_agent_id?: string | null;
+    default_empreendimento_id?: string | null;
   } | null | undefined,
   workspaceSettings?: Record<string, unknown> | null,
   accountKey?: string,
@@ -127,7 +129,10 @@ export function resolveChannelRouting(
   const area = areasList[0] ?? "commercial";
   const queue_id = account?.default_queue_id ?? fromSettings?.queue_id ?? null;
   const agent_id = account?.default_agent_id ?? fromSettings?.agent_id ?? null;
-  return { area, areas: areasList, queue_id, agent_id };
+  const empreendimento_id = account?.default_empreendimento_id ?? fromSettings?.empreendimento_id ?? null;
+  return empreendimento_id
+    ? { area, areas: areasList, queue_id, agent_id, empreendimento_id }
+    : { area, areas: areasList, queue_id, agent_id };
 }
 
 export interface OperationalPreset {

@@ -1,0 +1,523 @@
+import { admin } from "../supabase/admin";
+import { readState, signState } from "../crypto";
+import { env } from "../env";
+import type { createAppointment as CreateAppointmentFn } from "./service";
+import type { Appointment, AvailableSlot } from "./types";
+
+const TZ = "America/Sao_Paulo";
+const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+const RESCHEDULE_RE =
+  /\b(remarc|reagend|alterar\s+hor[aá]rio|mudar\s+hor[aá]rio|trocar\s+hor[aá]rio|outro\s+hor[aá]rio|outra\s+data|cancelar\s+reuni[aã]o|desmarc)/i;
+
+const HALLUCINATED_GCAL_MD_RE =
+  /\[[^\]]*\]\(https?:\/\/calendar\.google\.com\/calendar\/render\?[^\s)]*action=TEMPLATE[^\s)]*\)/gi;
+const HALLUCINATED_GCAL_URL_RE =
+  /https?:\/\/calendar\.google\.com\/calendar\/render\?[^\s)\]>"]*action=TEMPLATE[^\s)\]>"]*/gi;
+const HALLUCINATED_OUTLOOK_MD_RE =
+  /\[[^\]]*\]\(https?:\/\/outlook\.live\.com\/calendar\/0\/deeplink\/compose\?[^\s)]*\)/gi;
+const HALLUCINATED_OUTLOOK_URL_RE =
+  /https?:\/\/outlook\.live\.com\/calendar\/0\/deeplink\/compose\?[^\s)\]>"]*/gi;
+
+const ICS_TOKEN_MAX_AGE_MS = 90 * 24 * 3600_000; // 90 dias
+
+function formatIcsUtc(date: Date): string {
+  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\r?\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
+}
+
+function sanitizeCn(value: string): string {
+  return value.replace(/["\r\n;]/g, " ").replace(/\s+/g, " ").trim() || "Participante";
+}
+
+export function formatSaoPauloDateTime(value: string | Date): string {
+  const dt = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(dt.getTime())) return String(value);
+  return dt.toLocaleString("pt-BR", {
+    timeZone: TZ,
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function extractEmailFromText(text?: string | null): string | null {
+  if (!text) return null;
+  const m = text.match(EMAIL_RE);
+  return m ? m[0].toLowerCase() : null;
+}
+
+export function extractEmailFromConversation(
+  userMessage: string,
+  history?: Array<{ role: string; content: string }>,
+): string | null {
+  const direct = extractEmailFromText(userMessage);
+  if (direct) return direct;
+  if (!Array.isArray(history)) return null;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const turn = history[i];
+    if (turn.role !== "user") continue;
+    const found = extractEmailFromText(turn.content);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function isRescheduleRequest(userMessage?: string | null): boolean {
+  return Boolean(userMessage && RESCHEDULE_RE.test(userMessage));
+}
+
+/**
+ * Remove qualquer URL crua `calendar.google.com/calendar/render?action=TEMPLATE...`
+ * ou deeplink genérico de Outlook que o LLM eventualmente alucine.
+ */
+export function sanitizeHallucinatedCalendarUrls(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(HALLUCINATED_GCAL_MD_RE, "")
+    .replace(HALLUCINATED_GCAL_URL_RE, "")
+    .replace(HALLUCINATED_OUTLOOK_MD_RE, "")
+    .replace(HALLUCINATED_OUTLOOK_URL_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function isTemplateCalendarUrl(url?: string | null): boolean {
+  if (!url) return false;
+  return (
+    /calendar\.google\.com\/calendar\/render/i.test(url) && /action=TEMPLATE/i.test(url)
+  ) || /outlook\.live\.com\/calendar\/0\/deeplink\/compose/i.test(url);
+}
+
+/** Busca agendamento futuro confirmado (status = 'scheduled') para o contato. */
+export async function getUpcomingAppointmentForContact(
+  workspaceId: string,
+  contactId?: string | null,
+): Promise<Appointment | null> {
+  if (!workspaceId || !contactId) return null;
+  try {
+    const { data, error } = await admin()
+      .from("appointments")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("contact_id", contactId)
+      .eq("status", "scheduled")
+      .gte("start_time", new Date().toISOString())
+      .order("start_time", { ascending: true })
+      .limit(1)
+      .maybeSingle<Appointment>();
+    if (error) return null;
+    return data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Verifica se já existe agendamento confirmado criado nos últimos `withinMinutes` minutos. */
+export async function hasRecentScheduledAppointment(
+  workspaceId: string,
+  contactId?: string | null,
+  withinMinutes = 30,
+): Promise<Appointment | null> {
+  if (!workspaceId || !contactId) return null;
+  try {
+    const sinceIso = new Date(Date.now() - withinMinutes * 60_000).toISOString();
+    const { data, error } = await admin()
+      .from("appointments")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("contact_id", contactId)
+      .eq("status", "scheduled")
+      .gte("created_at", sinceIso)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<Appointment>();
+    if (error) return null;
+    return data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export interface SignedIcsPayload {
+  appointmentId: string;
+  workspaceId: string;
+  attendeeEmail?: string;
+  attendeeName?: string;
+  organizerEmail?: string;
+  organizerName?: string;
+}
+
+export function signAppointmentIcsToken(payload: SignedIcsPayload): string {
+  const clean: Record<string, string> = {
+    a: payload.appointmentId,
+    w: payload.workspaceId,
+  };
+  if (payload.attendeeEmail) clean.ae = payload.attendeeEmail;
+  if (payload.attendeeName) clean.an = payload.attendeeName.slice(0, 80);
+  if (payload.organizerEmail) clean.oe = payload.organizerEmail;
+  if (payload.organizerName) clean.on = payload.organizerName.slice(0, 80);
+  return signState(clean);
+}
+
+export function verifyAppointmentIcsToken(
+  token: string | null | undefined,
+  expectedAppointmentId?: string,
+): SignedIcsPayload | null {
+  if (!token) return null;
+  try {
+    const data = readState(token, ICS_TOKEN_MAX_AGE_MS);
+    if (!data || !data.a || !data.w) return null;
+    if (expectedAppointmentId && data.a !== expectedAppointmentId) return null;
+    return {
+      appointmentId: data.a,
+      workspaceId: data.w,
+      attendeeEmail: data.ae || undefined,
+      attendeeName: data.an || undefined,
+      organizerEmail: data.oe || undefined,
+      organizerName: data.on || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildSignedAppointmentIcsUrl(opts: SignedIcsPayload & { appUrl?: string }): string {
+  const base = (opts.appUrl || env.appUrl).replace(/\/+$/, "");
+  const token = signAppointmentIcsToken(opts);
+  return `${base}/api/public/appointments/${encodeURIComponent(opts.appointmentId)}/ics?t=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Gera conteúdo `.ics` RFC 5545 (`METHOD:REQUEST`) com remetente (`ORGANIZER`)
+ * e destinatário (`ATTENDEE`) reais.
+ */
+export function buildAppointmentIcs(opts: {
+  uid: string;
+  title: string;
+  description?: string | null;
+  startTime: string | Date;
+  endTime: string | Date;
+  organizerName: string;
+  organizerEmail: string;
+  attendeeName?: string | null;
+  attendeeEmail?: string | null;
+  location?: string | null;
+  meetingUrl?: string | null;
+}): string {
+  const start = typeof opts.startTime === "string" ? new Date(opts.startTime) : opts.startTime;
+  const end = typeof opts.endTime === "string" ? new Date(opts.endTime) : opts.endTime;
+  const safeStart = Number.isNaN(start.getTime()) ? new Date() : start;
+  const safeEnd = Number.isNaN(end.getTime()) ? new Date(safeStart.getTime() + 30 * 60_000) : end;
+
+  const orgName = sanitizeCn(opts.organizerName);
+  const orgEmail = (opts.organizerEmail || "agenda@empresa.local").trim().toLowerCase();
+  const attName = sanitizeCn(opts.attendeeName || "Convidado");
+  const attEmail = (opts.attendeeEmail || "").trim().toLowerCase();
+
+  const descParts = [opts.description?.trim() || "Reunião agendada pelo atendimento."];
+  if (opts.meetingUrl && !isTemplateCalendarUrl(opts.meetingUrl)) {
+    descParts.push(`Link da sala: ${opts.meetingUrl}`);
+  }
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//NexusReply//Agenda//PT-BR",
+    "CALSCALE:GREGORIAN",
+    "METHOD:REQUEST",
+    "BEGIN:VEVENT",
+    `UID:${opts.uid}@nexusreply`,
+    `DTSTAMP:${formatIcsUtc(new Date())}`,
+    `DTSTART:${formatIcsUtc(safeStart)}`,
+    `DTEND:${formatIcsUtc(safeEnd)}`,
+    `SUMMARY:${escapeIcsText(opts.title || "Reunião")}`,
+    `DESCRIPTION:${escapeIcsText(descParts.join("\n"))}`,
+  ];
+
+  const location = opts.location || (opts.meetingUrl && !isTemplateCalendarUrl(opts.meetingUrl) ? opts.meetingUrl : null);
+  if (location) {
+    lines.push(`LOCATION:${escapeIcsText(location)}`);
+  }
+
+  lines.push(`ORGANIZER;CN="${orgName}":mailto:${orgEmail}`);
+  if (attEmail) {
+    lines.push(`ATTENDEE;CN="${attName}";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${attEmail}`);
+  }
+  lines.push("STATUS:CONFIRMED", "SEQUENCE:0", "END:VEVENT", "END:VCALENDAR", "");
+
+  return lines.join("\r\n");
+}
+
+/**
+ * Monta um bloco limpo de confirmação de agendamento para o chat,
+ * sem nunca exibir URLs `action=TEMPLATE`.
+ */
+export function formatAppointmentConfirmationBlock(opts: {
+  startTime: string | Date;
+  organizerLabel: string;
+  attendeeEmail?: string | null;
+  roomUrl?: string | null;
+  icsUrl?: string | null;
+  sentViaProvider?: boolean;
+}): string {
+  const when = formatSaoPauloDateTime(opts.startTime);
+  const lines = [
+    `📅 Data e horário: ${when} (horário de Brasília)`,
+    `👤 Organizador: ${opts.organizerLabel}`,
+  ];
+  if (opts.attendeeEmail) {
+    lines.push(
+      opts.sentViaProvider
+        ? `✉️ Convite enviado para: ${opts.attendeeEmail}`
+        : `✉️ Convite para: ${opts.attendeeEmail}`,
+    );
+  }
+  if (opts.roomUrl && !isTemplateCalendarUrl(opts.roomUrl)) {
+    lines.push(`🎥 Link da sala: ${opts.roomUrl}`);
+  }
+  if (opts.icsUrl) {
+    lines.push(`📎 Adicionar à agenda (.ics): ${opts.icsUrl}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Monta o bloco de instruções de agendamento inteligente para os prompts
+ * de `orchestrator.ts` e `agent-service.ts`.
+ */
+export function buildSchedulingPromptSection(opts: {
+  slots: AvailableSlot[];
+  upcomingAppointment?: Appointment | null;
+  contactEmail?: string | null;
+  contactName?: string | null;
+  calendarConnectedLabel?: string | null;
+}): string {
+  if (opts.upcomingAppointment) {
+    const when = formatSaoPauloDateTime(opts.upcomingAppointment.start_time);
+    return [
+      `[REUNIÃO JÁ AGENDADA: ${when} — "${opts.upcomingAppointment.title}"]`,
+      `PROIBIDO emitir a tag [[SCHEDULE:...]] ou repetir links de agenda/convite nesta resposta, pois a reunião já está confirmada.`,
+      `Somente ofereça novos horários ou emita [[SCHEDULE:...]] se o cliente pedir explicitamente para remarcar/alterar o horário.`,
+    ].join("\n");
+  }
+
+  const topSlots = opts.slots.slice(0, 4);
+  const slotsText = topSlots.length
+    ? topSlots.map((s, idx) => `${idx + 1}. ${s.label} (ISO: ${s.start})`).join("\n")
+    : "Consulte disponibilidade com a equipe comercial.";
+
+  const emailStatus = opts.contactEmail
+    ? `E-mail já conhecido do cliente: ${opts.contactEmail} (confirme com ele se deseja receber o convite neste e-mail).`
+    : "E-mail do cliente ainda não cadastrado (peça o e-mail para enviar o convite oficial na agenda).";
+
+  return [
+    `[AGENDA E HORÁRIOS DISPONÍVEIS (America/Sao_Paulo)]`,
+    opts.calendarConnectedLabel ? `Agenda conectada: ${opts.calendarConnectedLabel}` : "Agenda corporativa ativa para emissão de convite oficial.",
+    `Próximos horários disponíveis:\n${slotsText}`,
+    emailStatus,
+    `REGRAS ESTRITAS DE AGENDAMENTO:`,
+    `(a) NUNCA gere links de calendário por conta própria (jamais escreva URLs calendar.google.com ou outlook.live.com) e NUNCA diga "escolha o horário no link abaixo".`,
+    `(b) Quando fizer sentido agendar com o especialista comercial (sempre após responder a dúvida do cliente), exiba na própria mensagem uma lista numerada com 3 a 4 opções de dias/horários disponíveis acima (deixando aberto caso ele prefira outro dia/horário) e peça/confirme o e-mail dele para enviar o convite oficial na agenda.`,
+    `(c) SOMENTE DEPOIS que o cliente escolher um horário específico da lista (ou informar dia/hora) e confirmar/informar o e-mail, emita UMA ÚNICA VEZ a tag [[SCHEDULE:ISO_DO_HORARIO|Título|email_do_cliente]] (ex.: [[SCHEDULE:2026-12-16T14:00:00-03:00|Reunião Comercial com ${opts.contactName || "Cliente"}|${opts.contactEmail || "email@cliente.com"}]]). O sistema criará o convite oficial e substituirá a tag automaticamente.`,
+  ].join("\n");
+}
+
+async function resolveOrganizerInfo(
+  workspaceId: string,
+  calendarConnectionId?: string | null,
+  fallbackName?: string | null,
+  fallbackEmail?: string | null,
+): Promise<{ name: string; email: string; defaultMeetingUrl: string | null }> {
+  let orgName = fallbackName?.trim() || "";
+  let orgEmail = fallbackEmail?.trim() || "";
+  let defaultMeetingUrl: string | null = null;
+
+  try {
+    const db = admin();
+    const [wsRes, calRes] = await Promise.all([
+      db.from("workspaces").select("name").eq("id", workspaceId).maybeSingle(),
+      calendarConnectionId
+        ? db.from("calendar_connections").select("account_email, settings").eq("id", calendarConnectionId).maybeSingle()
+        : db
+            .from("calendar_connections")
+            .select("account_email, settings")
+            .eq("workspace_id", workspaceId)
+            .eq("status", "active")
+            .order("updated_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+    ]);
+
+    if (!orgName && wsRes.data?.name) orgName = String(wsRes.data.name).trim();
+    if (!orgEmail && calRes.data?.account_email) orgEmail = String(calRes.data.account_email).trim();
+    const calSettings = (calRes.data?.settings ?? {}) as { default_meeting_url?: string };
+    if (calSettings.default_meeting_url && !isTemplateCalendarUrl(calSettings.default_meeting_url)) {
+      defaultMeetingUrl = calSettings.default_meeting_url;
+    }
+  } catch {
+    // fallback silencioso
+  }
+
+  return {
+    name: orgName || "Equipe Comercial",
+    email: orgEmail || "agenda@atendimento.local",
+    defaultMeetingUrl,
+  };
+}
+
+/**
+ * Processa tags `[[SCHEDULE:ISO|Título|email_opcional]]` no texto gerado pela IA (CMS ou agente),
+ * aplicando trava anti-repetição (30 min), sanitização de URLs `action=TEMPLATE` alucinadas,
+ * atualização best-effort de `contacts.email` e geração de convite oficial (OAuth ou `.ics` assinado).
+ */
+export async function processScheduleTagsInReply(opts: {
+  reply: string;
+  workspaceId: string;
+  contactId: string;
+  contactName?: string | null;
+  contactEmail?: string | null;
+  userMessage: string;
+  history?: Array<{ role: string; content: string }>;
+  organizerFallbackName?: string | null;
+  organizerFallbackEmail?: string | null;
+  appUrl?: string;
+  createAppointmentFn?: typeof CreateAppointmentFn;
+  hasRecentAppointmentFn?: typeof hasRecentScheduledAppointment;
+}): Promise<{ reply: string; scheduled: boolean; appointmentId: string | null; blockedDuplicate: boolean }> {
+  let text = sanitizeHallucinatedCalendarUrls(opts.reply);
+
+  const scheduleRe = /\[\[SCHEDULE:([^|\]]+)(?:\|([^|\]]*))?(?:\|([^\]]*))?\]\]/g;
+  const matches = [...text.matchAll(scheduleRe)];
+  if (matches.length === 0) {
+    return { reply: text, scheduled: false, appointmentId: null, blockedDuplicate: false };
+  }
+
+  const checkRecent = opts.hasRecentAppointmentFn ?? hasRecentScheduledAppointment;
+  if (!isRescheduleRequest(opts.userMessage)) {
+    const recent = await checkRecent(opts.workspaceId, opts.contactId, 30);
+    if (recent) {
+      text = text.replace(scheduleRe, "").replace(/\n{3,}/g, "\n\n").trim();
+      return { reply: text, scheduled: false, appointmentId: recent.id, blockedDuplicate: true };
+    }
+  }
+
+  const primary = matches[0];
+  const isoStart = primary[1].trim();
+  const title = (primary[2]?.trim() || `Reunião com ${opts.contactName || "Cliente"}`).trim();
+  const tagEmail = extractEmailFromText(primary[3]);
+  const convEmail = extractEmailFromConversation(opts.userMessage, opts.history);
+  const resolvedEmail = tagEmail || opts.contactEmail?.trim() || convEmail || null;
+
+  // Atualiza contacts.email em try/catch se estava vazio e o cliente informou agora
+  if (resolvedEmail && !opts.contactEmail?.trim() && opts.contactId) {
+    try {
+      await admin()
+        .from("contacts")
+        .update({ email: resolvedEmail })
+        .eq("id", opts.contactId)
+        .eq("workspace_id", opts.workspaceId);
+    } catch {
+      // ignora silenciosamente caso coluna/mock não suporte
+    }
+  }
+
+  try {
+    const creator = opts.createAppointmentFn ?? (await import("./service")).createAppointment;
+    const appt = await creator({
+      workspaceId: opts.workspaceId,
+      contactId: opts.contactId,
+      attendeeEmail: resolvedEmail,
+      title,
+      startTime: isoStart,
+      preferIcsInvite: true,
+    });
+
+    const organizer = await resolveOrganizerInfo(
+      opts.workspaceId,
+      appt.calendar_connection_id,
+      opts.organizerFallbackName,
+      opts.organizerFallbackEmail,
+    );
+
+    const isOAuthRealEvent = Boolean(
+      appt.provider_event_id &&
+        !/^(google|outlook)_\d+$/.test(appt.provider_event_id) &&
+        appt.meeting_url &&
+        !isTemplateCalendarUrl(appt.meeting_url),
+    );
+
+    let confirmationBlock = "";
+    if (isOAuthRealEvent) {
+      confirmationBlock = formatAppointmentConfirmationBlock({
+        startTime: appt.start_time,
+        organizerLabel: organizer.email && organizer.email !== "agenda@atendimento.local"
+          ? `${organizer.name} (${organizer.email})`
+          : organizer.name,
+        attendeeEmail: resolvedEmail,
+        roomUrl: appt.meeting_url,
+        sentViaProvider: true,
+      });
+    } else {
+      const icsUrl = buildSignedAppointmentIcsUrl({
+        appointmentId: appt.id,
+        workspaceId: opts.workspaceId,
+        attendeeEmail: resolvedEmail ?? undefined,
+        attendeeName: opts.contactName ?? undefined,
+        organizerEmail: organizer.email,
+        organizerName: organizer.name,
+        appUrl: opts.appUrl,
+      });
+
+      // Atualiza meeting_url para o link .ics assinado (em vez de action=TEMPLATE)
+      if (!appt.meeting_url || isTemplateCalendarUrl(appt.meeting_url)) {
+        try {
+          await admin()
+            .from("appointments")
+            .update({ meeting_url: icsUrl })
+            .eq("id", appt.id)
+            .eq("workspace_id", opts.workspaceId);
+        } catch {
+          // best-effort
+        }
+      }
+
+      const roomUrl =
+        appt.meeting_url && !isTemplateCalendarUrl(appt.meeting_url) && !appt.meeting_url.includes("/ics")
+          ? appt.meeting_url
+          : organizer.defaultMeetingUrl;
+
+      confirmationBlock = formatAppointmentConfirmationBlock({
+        startTime: appt.start_time,
+        organizerLabel: organizer.email && organizer.email !== "agenda@atendimento.local"
+          ? `${organizer.name} (${organizer.email})`
+          : organizer.name,
+        attendeeEmail: resolvedEmail,
+        roomUrl,
+        icsUrl,
+        sentViaProvider: false,
+      });
+    }
+
+    text = text.replace(primary[0], confirmationBlock);
+    // Remove eventuais tags [[SCHEDULE:...]] duplicadas na mesma resposta
+    text = text.replace(scheduleRe, "");
+    text = sanitizeHallucinatedCalendarUrls(text);
+
+    return { reply: text, scheduled: true, appointmentId: appt.id, blockedDuplicate: false };
+  } catch (err) {
+    console.error("[calendar/invite] Falha ao processar [[SCHEDULE]]:", err);
+    text = text.replace(scheduleRe, "").replace(/\n{3,}/g, "\n\n").trim();
+    return { reply: text, scheduled: false, appointmentId: null, blockedDuplicate: false };
+  }
+}

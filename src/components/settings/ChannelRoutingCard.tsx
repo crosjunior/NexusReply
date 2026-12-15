@@ -14,6 +14,7 @@ export interface RoutingChannelItem {
   areas: ServiceArea[];
   queueId: string | null;
   agentId: string | null;
+  empreendimentoId?: string | null;
 }
 
 export interface RoutingQueueOption {
@@ -28,14 +29,21 @@ export interface RoutingAgentOption {
   status: string;
 }
 
+export interface RoutingEmpreendimentoOption {
+  id: string;
+  nome: string;
+}
+
 export function ChannelRoutingCard({
   channels,
   queues,
   agents,
+  empreendimentos = [],
 }: {
   channels: RoutingChannelItem[];
   queues: RoutingQueueOption[];
   agents: RoutingAgentOption[];
+  empreendimentos?: RoutingEmpreendimentoOption[];
 }) {
   const [rows, setRows] = useState<RoutingChannelItem[]>(channels);
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -67,6 +75,7 @@ export function ChannelRoutingCard({
         areas: row.areas,
         queueId: row.queueId,
         agentId: row.agentId,
+        empreendimentoId: row.empreendimentoId ?? null,
       });
       setSavingId(null);
       if (!res.ok) {
@@ -213,6 +222,26 @@ export function ChannelRoutingCard({
                   </button>
                 </div>
               </div>
+
+              {empreendimentos.length > 0 && (
+                <div className="sm:max-w-sm">
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-zinc-400">
+                    Unidade / Empreendimento do Canal
+                  </label>
+                  <select
+                    value={row.empreendimentoId ?? ""}
+                    onChange={(e) => updateRow(row.id, { empreendimentoId: e.target.value || null })}
+                    className="input py-1.5 text-xs"
+                  >
+                    <option value="">Todas as unidades (Triagem automática)</option>
+                    {empreendimentos.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {isMultiArea && (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">

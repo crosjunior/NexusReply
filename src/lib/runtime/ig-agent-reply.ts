@@ -3,6 +3,7 @@ import { admin } from "../supabase/admin";
 import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
 import { transcribeAudio } from "../ai/transcribe";
 import { createAppointment } from "../calendar/service";
+import { processScheduleTagsInReply } from "../calendar/invite";
 import { applyAreaTag, type ServiceArea } from "../crm/areas";
 import { notify } from "../crm/audit";
 import { runAutomations } from "../crm/automation-runner";
@@ -154,7 +155,7 @@ export async function handleInstagramAiReply(opts: {
   ctx: RunContext;
   token: string;
   wsSettings: Record<string, unknown> | null;
-  igRouting: { agent_id?: string | null; area: ServiceArea; areas: ServiceArea[] };
+  igRouting: { agent_id?: string | null; area: ServiceArea; areas: ServiceArea[]; empreendimento_id?: string | null };
   userMessage: string;
   historyOverride?: { role: "user" | "assistant"; content: string }[];
 }): Promise<InstagramAiReplyOutcome> {
@@ -283,8 +284,10 @@ export async function handleInstagramAiReply(opts: {
     history,
     conversationId: conversation.id,
     sessionEmpreendimentoId: conversation.empreendimento_id ?? null,
+    forceEmpreendimentoId: igRouting.empreendimento_id ?? null,
     baseAgent: agent,
     contactContext: {
+      contactId: contact.id,
       contactName: customerIdentity.contactName || contact.name || contact.username,
       contactPhone: customerIdentity.phoneNumber || contact.phone_number,
       isKnownCustomer: customerIdentity.isKnownCustomer,
@@ -320,6 +323,8 @@ export async function handleInstagramAiReply(opts: {
     }
 
     let prompt = await buildAgentPrompt(agent, trimmedInput, {
+      contactId: contact.id,
+      conversationId: conversation.id,
       contactName: customerIdentity.contactName || contact.name || contact.username,
       contactPhone: customerIdentity.phoneNumber || contact.phone_number,
       hasHistory,
@@ -422,24 +427,18 @@ export async function handleInstagramAiReply(opts: {
     }
   }
 
-  const scheduleMatches = [...reply.matchAll(/\[\[SCHEDULE:([^|\]]+)(?:\|([^\]]*))?\]\]/g)];
-  for (const m of scheduleMatches) {
-    const isoStart = m[1].trim();
-    const title = (m[2] || `Reunião com ${contact.name || contact.username || "Cliente"}`).trim();
-    try {
-      const appt = await createAppointment({
-        workspaceId: account.workspace_id,
-        contactId: contact.id,
-        attendeeEmail: customerIdentity.email ?? null,
-        title,
-        startTime: isoStart,
-      });
-      reply = reply.replace(m[0], appt.meeting_url || "");
-    } catch (err) {
-      console.error("[handleInstagramAiReply] Falha ao criar agendamento:", err);
-      reply = reply.replace(m[0], "");
-    }
-  }
+  const scheduleProcessed = await processScheduleTagsInReply({
+    reply,
+    workspaceId: account.workspace_id,
+    contactId: contact.id,
+    contactName: customerIdentity.contactName || contact.name || contact.username,
+    contactEmail: customerIdentity.email ?? null,
+    userMessage: trimmedInput,
+    history,
+    appUrl: env.appUrl,
+    createAppointmentFn: createAppointment,
+  });
+  reply = scheduleProcessed.reply;
 
   const imageList: { url: string; caption?: string }[] = [];
   const imageMatches = [...reply.matchAll(/\[\[SEND_IMAGE:(https?:\/\/[^|\]]+)(?:\|([^\]]*))?\]\]/g)];

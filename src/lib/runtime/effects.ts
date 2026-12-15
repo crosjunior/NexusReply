@@ -277,18 +277,75 @@ export async function executeEffects(
   return result;
 }
 
-export async function loadHistory(conversationId: string) {
+export interface SessionMessageRow {
+  direction: string;
+  text: string | null;
+  source?: string | null;
+  created_at?: string | null;
+}
+
+/**
+ * Isola apenas os turnos pertencentes à sessão ativa contínua.
+ * Se houver um hiato > `maxGapHours` (padrão 6h) entre mensagens consecutivas
+ * ou entre a última mensagem registrada e o instante atual (`nowMs`),
+ * mensagens anteriores ao hiato são descartadas (pertencem a atendimentos passados).
+ */
+export function filterSessionMessagesByGap<T extends { created_at?: string | null }>(
+  rowsChronological: T[],
+  maxGapHours = 6,
+  nowMs: number = Date.now(),
+): T[] {
+  if (rowsChronological.length === 0) return [];
+  const maxGapMs = Math.max(0.5, maxGapHours) * 3600_000;
+
+  const parseTs = (val?: string | null): number | null => {
+    if (!val) return null;
+    const ms = Date.parse(val);
+    return Number.isNaN(ms) ? null : ms;
+  };
+
+  // Se a mensagem mais recente já está fora da janela contínua em relação ao agora, inicia sessão limpa
+  const lastTs = parseTs(rowsChronological[rowsChronological.length - 1]?.created_at);
+  if (lastTs !== null && nowMs - lastTs > maxGapMs) {
+    return [];
+  }
+
+  let startIdx = 0;
+  for (let i = rowsChronological.length - 1; i >= 1; i--) {
+    const currTs = parseTs(rowsChronological[i]?.created_at);
+    const prevTs = parseTs(rowsChronological[i - 1]?.created_at);
+    if (currTs !== null && prevTs !== null && currTs - prevTs > maxGapMs) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  return rowsChronological.slice(startIdx);
+}
+
+/**
+ * Carrega apenas o histórico da sessão ativa (janela contínua com hiato máximo de `maxGapHours`, padrão 6h),
+ * evitando puxar assuntos ou chamados de atendimentos de outras datas.
+ */
+export async function loadSessionHistory(conversationId: string, maxGapHours = 6) {
   const { data } = await admin()
     .from("messages")
-    .select("direction, text, source")
+    .select("direction, text, source, created_at")
     .eq("conversation_id", conversationId)
     .not("text", "is", null)
     .neq("source", "system")
     .order("created_at", { ascending: false })
     .limit(24);
-  return (data ?? [])
-    .reverse()
-    .map((m) => ({ role: m.direction === "in" ? ("user" as const) : ("assistant" as const), content: m.text as string }));
+  const chronological = ((data ?? []) as SessionMessageRow[]).reverse();
+  const activeSession = filterSessionMessagesByGap(chronological, maxGapHours);
+  return activeSession.map((m) => ({
+    role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
+    content: m.text as string,
+  }));
+}
+
+export async function loadHistory(conversationId: string, maxGapHours = 6) {
+  return loadSessionHistory(conversationId, maxGapHours);
 }
 
 /** Resposta pública ao comentário (sorteia uma das opções). */

@@ -2,6 +2,7 @@ import "server-only";
 import { admin } from "../supabase/admin";
 import { buildAgentPrompt, type AgentRow } from "../ai/agent-service";
 import { createAppointment } from "../calendar/service";
+import { processScheduleTagsInReply } from "../calendar/invite";
 import { applyAreaTag, type ServiceArea } from "../crm/areas";
 import { notify } from "../crm/audit";
 import { loadCustomerIdentityContext } from "../crm/customer-identity";
@@ -32,7 +33,7 @@ export async function runWaAiAttendanceReply(opts: {
   contact: ContactRow;
   conversation: ConversationRow;
   ctx: RunContext;
-  waRouting: { area: ServiceArea; areas: ServiceArea[] };
+  waRouting: { area: ServiceArea; areas: ServiceArea[]; empreendimento_id?: string | null };
   agent: AgentRow | null;
   userMessage: string;
   history: { role: "user" | "assistant"; content: string }[];
@@ -50,8 +51,10 @@ export async function runWaAiAttendanceReply(opts: {
     history,
     conversationId: conversation.id,
     sessionEmpreendimentoId: conversation.empreendimento_id ?? null,
+    forceEmpreendimentoId: waRouting.empreendimento_id ?? null,
     baseAgent: agent,
     contactContext: {
+      contactId: contact.id,
       contactName: customerIdentity.contactName || contact.name,
       contactPhone: customerIdentity.phoneNumber || contact.phone_number,
       isKnownCustomer: customerIdentity.isKnownCustomer,
@@ -94,6 +97,8 @@ export async function runWaAiAttendanceReply(opts: {
     }
 
     let prompt = await buildAgentPrompt(agent, userMessage, {
+      contactId: contact.id,
+      conversationId: conversation.id,
       contactName: customerIdentity.contactName || contact.name,
       contactPhone: customerIdentity.phoneNumber || contact.phone_number,
       hasHistory,
@@ -198,25 +203,19 @@ export async function runWaAiAttendanceReply(opts: {
     }
   }
 
-  // 1. Processa agendamentos [[SCHEDULE:ISO|Título]] gerando link real de convite
-  const scheduleMatches = [...reply.matchAll(/\[\[SCHEDULE:([^|\]]+)(?:\|([^\]]*))?\]\]/g)];
-  for (const m of scheduleMatches) {
-    const isoStart = m[1].trim();
-    const title = (m[2] || `Reunião com ${contact.name || "Cliente"}`).trim();
-    try {
-      const appt = await createAppointment({
-        workspaceId: account.workspace_id,
-        contactId: contact.id,
-        attendeeEmail: customerIdentity.email ?? null,
-        title,
-        startTime: isoStart,
-      });
-      reply = reply.replace(m[0], appt.meeting_url || "");
-    } catch (err) {
-      console.error("[runWaAiAttendanceReply] Falha ao criar agendamento:", err);
-      reply = reply.replace(m[0], "");
-    }
-  }
+  // 1. Processa agendamentos [[SCHEDULE:ISO|Título|email_opcional]] com trava anti-repetição e convite real (OAuth ou .ics)
+  const scheduleProcessed = await processScheduleTagsInReply({
+    reply,
+    workspaceId: account.workspace_id,
+    contactId: contact.id,
+    contactName: customerIdentity.contactName || contact.name,
+    contactEmail: customerIdentity.email ?? null,
+    userMessage,
+    history,
+    appUrl: env.appUrl,
+    createAppointmentFn: createAppointment,
+  });
+  reply = scheduleProcessed.reply;
 
   // 2. Extrai fotos solicitadas [[SEND_IMAGE:URL|Legenda]]
   const imageMatches = [...reply.matchAll(/\[\[SEND_IMAGE:(https?:\/\/[^|\]]+)(?:\|([^\]]*))?\]\]/g)];
