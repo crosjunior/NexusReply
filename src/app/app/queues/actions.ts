@@ -42,13 +42,24 @@ export async function saveQueueDetailAction(input: {
 
     let responsibleName: string | null = null;
     if (input.responsible_user_id) {
-      const { data: member } = await db
-        .from("workspace_members")
-        .select("display_name, email")
-        .eq("workspace_id", ctx.workspaceId)
-        .eq("user_id", input.responsible_user_id)
-        .maybeSingle();
-      responsibleName = (member?.display_name as string) || (member?.email as string) || null;
+      const [{ data: member }, { data: profile }] = await Promise.all([
+        db
+          .from("workspace_members")
+          .select("display_name, email")
+          .eq("workspace_id", ctx.workspaceId)
+          .eq("user_id", input.responsible_user_id)
+          .maybeSingle(),
+        db
+          .from("user_profiles")
+          .select("full_name")
+          .eq("user_id", input.responsible_user_id)
+          .maybeSingle(),
+      ]);
+      const fullName = typeof profile?.full_name === "string" ? profile.full_name.trim() : "";
+      const rawDisplay = typeof member?.display_name === "string" ? member.display_name.trim() : "";
+      const nonEmailDisplay = rawDisplay && !rawDisplay.includes("@") ? rawDisplay : "";
+      const emailPrefix = typeof member?.email === "string" ? member.email.split("@")[0]?.trim() || "" : "";
+      responsibleName = fullName || nonEmailDisplay || rawDisplay || emailPrefix || null;
     }
 
     const payload = {

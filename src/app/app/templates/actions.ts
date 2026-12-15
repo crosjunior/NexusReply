@@ -5,12 +5,14 @@ import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { getCrmContext } from "@/lib/crm/context";
 
+export type MessageTemplateChannel = "all" | "whatsapp" | "instagram" | "site";
+
 export interface MessageTemplateRow {
   id: string;
   workspace_id: string;
   name: string;
   category: string;
-  channel: "all" | "whatsapp" | "instagram";
+  channel: MessageTemplateChannel;
   content: string;
   created_at: string;
   updated_at: string;
@@ -41,7 +43,7 @@ export async function saveMessageTemplateAction(input: {
   id?: string;
   name: string;
   category: string;
-  channel: "all" | "whatsapp" | "instagram";
+  channel: MessageTemplateChannel;
   content: string;
 }) {
   const ctx = await getCrmContext();

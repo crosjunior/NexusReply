@@ -18,6 +18,8 @@ import {
   ShieldCheck,
   UserCircle,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Menu,
   FolderKanban,
   Filter,
@@ -112,7 +114,7 @@ export function TopBar({
   const rawPathname = usePathname() ?? "/app";
   const pathname = stripTenantPrefix(rawPathname, activeSlug);
   const searchParams = useSearchParams();
-  const { isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
+  const { isExpanded, isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
   const [open, setOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [wsFilterOpen, setWsFilterOpen] = useState(false);
@@ -265,10 +267,22 @@ export function TopBar({
         <button
           type="button"
           onClick={handleSidebarToggle}
-          aria-label={isMobileOpen ? "Fechar menu lateral" : "Alternar menu lateral"}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 shadow-theme-xs transition hover:bg-gray-100 hover:text-navy-900 dark:border-gray-800 dark:bg-charcoal-900 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
+          title={isExpanded ? "Recolher menu" : "Expandir menu"}
+          aria-label={
+            isMobileOpen
+              ? "Fechar menu lateral"
+              : isExpanded
+                ? "Recolher menu lateral"
+                : "Expandir menu lateral"
+          }
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 shadow-theme-xs transition hover:bg-gray-100 hover:text-navy-900 dark:border-gray-800 dark:bg-charcoal-900 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-white"
         >
-          {isMobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          <span className="hidden xl:inline-flex">
+            {isExpanded ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </span>
+          <span className="inline-flex xl:hidden">
+            {isMobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </span>
         </button>
 
         {viewMode === "workspace" ? (

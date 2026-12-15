@@ -34,6 +34,18 @@ export const URGENCY_LABELS: Record<Urgency, string> = {
   critical: "Crítica",
 };
 
+export const PRIORITY_LABELS: Record<Priority, string> = {
+  P1: "Crítico",
+  P2: "Alto",
+  P3: "Médio",
+  P4: "Baixo",
+};
+
+export function formatPriorityLabel(p: Priority | string): string {
+  const label = PRIORITY_LABELS[p as Priority];
+  return label ? `${p} - ${label}` : String(p);
+}
+
 export const STATUS_LABELS: Record<TicketStatus, string> = {
   new: "Novo",
   triage: "Triagem",
@@ -45,6 +57,101 @@ export const STATUS_LABELS: Record<TicketStatus, string> = {
   closed: "Fechado",
   cancelled: "Cancelado",
   reopened: "Reaberto",
+};
+
+export interface TicketStatusMeta {
+  status: TicketStatus;
+  label: string;
+  description: string;
+  nextStep: string;
+  badgeClass: string;
+  dotClass: string;
+  pausesSla?: boolean;
+}
+
+export const STATUS_META: Record<TicketStatus, TicketStatusMeta> = {
+  new: {
+    status: "new",
+    label: "Novo",
+    description: "Chamado recém-aberto, aguardando primeira leitura e classificação.",
+    nextStep: "Iniciar triagem para definir fila, categoria, prioridade e responsável.",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-white/10 dark:text-slate-200 dark:border-white/15",
+    dotClass: "bg-slate-500",
+  },
+  triage: {
+    status: "triage",
+    label: "Triagem",
+    description: "Em análise inicial para validar impacto, urgência, categoria e equipe responsável.",
+    nextStep: "Atribuir um profissional responsável e avançar para Em atendimento.",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30",
+    dotClass: "bg-sky-500",
+  },
+  in_progress: {
+    status: "in_progress",
+    label: "Em atendimento",
+    description: "Profissional atuando ativamente no diagnóstico e execução da solução.",
+    nextStep: "Enviar atualização ao solicitante, registrar solução ou pausar se depender de retorno.",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
+    dotClass: "bg-blue-500",
+  },
+  pending_customer: {
+    status: "pending_customer",
+    label: "Pendente cliente",
+    description: "Aguardando retorno, evidência ou validação do solicitante (relógio de SLA pausado).",
+    nextStep: "Assim que o cliente responder, retomar para Em atendimento.",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
+    dotClass: "bg-amber-500",
+    pausesSla: true,
+  },
+  pending_third_party: {
+    status: "pending_third_party",
+    label: "Pendente terceiro",
+    description: "Aguardando ação de fornecedor, parceiro ou setor externo (relógio de SLA pausado).",
+    nextStep: "Acompanhar o prazo do terceiro e retomar Em atendimento ao receber retorno.",
+    badgeClass: "bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30",
+    dotClass: "bg-orange-500",
+    pausesSla: true,
+  },
+  escalated: {
+    status: "escalated",
+    label: "Escalado",
+    description: "Encaminhado para nível superior ou especialista devido à complexidade ou criticidade.",
+    nextStep: "Especialista assume o diagnóstico técnico e conduz até a resolução.",
+    badgeClass: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30",
+    dotClass: "bg-purple-500",
+  },
+  resolved: {
+    status: "resolved",
+    label: "Resolvido",
+    description: "Solução aplicada e documentada com código de solução; aguardando confirmação final.",
+    nextStep: "Confirmar satisfação com o solicitante e encerrar como Fechado (ou Reaberto se persistir).",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+    dotClass: "bg-emerald-500",
+  },
+  closed: {
+    status: "closed",
+    label: "Fechado",
+    description: "Chamado encerrado definitivamente com histórico e métricas de SLA consolidados.",
+    nextStep: "Nenhuma ação pendente; utilize Reaberto apenas se o problema voltar a ocorrer.",
+    badgeClass: "bg-zinc-100 text-zinc-700 border-zinc-200 dark:bg-white/10 dark:text-zinc-300 dark:border-white/15",
+    dotClass: "bg-zinc-500",
+  },
+  reopened: {
+    status: "reopened",
+    label: "Reaberto",
+    description: "Chamado anteriormente resolvido ou fechado que precisou retornar para a fila ativa.",
+    nextStep: "Revisar a causa raiz anterior e mover imediatamente para Em atendimento.",
+    badgeClass: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+    dotClass: "bg-rose-500",
+  },
+  cancelled: {
+    status: "cancelled",
+    label: "Cancelado",
+    description: "Chamado encerrado sem execução (duplicidade, abertura indevida ou desistência).",
+    nextStep: "Nenhuma ação necessária; o motivo permanece registrado na auditoria.",
+    badgeClass: "bg-red-50 text-red-700 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/30",
+    dotClass: "bg-red-500",
+  },
 };
 
 export const TYPE_LABELS: Record<string, string> = {

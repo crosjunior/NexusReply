@@ -11,20 +11,30 @@ import { InstagramTestControls, type IgTestContact } from "@/components/settings
 import { ChannelRoutingCard, type RoutingChannelItem } from "@/components/settings/ChannelRoutingCard";
 import { resolveChannelRouting } from "@/lib/crm/areas";
 import { listEvolutionConnections } from "./evolution-actions";
+import { ConnectionsTabs, type ConnectionTabId } from "@/components/settings/ConnectionsTabs";
 import { Camera } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
+const VALID_TABS: readonly ConnectionTabId[] = [
+  "whatsapp-evo",
+  "whatsapp-meta",
+  "instagram",
+  "webchat",
+  "calendar",
+  "routing",
+];
+
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ connected?: string; error?: string }>;
+  searchParams: Promise<{ connected?: string; error?: string; tab?: string }>;
 }) {
-  const { connected, error } = await searchParams;
+  const { connected, error, tab } = await searchParams;
   const { supabase, workspaceId } = await requireSession();
   const db = admin();
 
-  const [igRes, evoConnections, cloudWaRes, allWaRes, igContactsRes, calRes, queuesRes, agentsRes, wsRes, empRes] =
+  const [igRes, evoConnections, cloudWaRes, allWaRes, igContactsRes, calRes, queuesRes, agentsRes, wsRes, empRes, webchatRes] =
     await Promise.all([
       supabase
         .from("ig_accounts")
@@ -69,6 +79,7 @@ export default async function SettingsPage({
         .eq("ativo", true)
         .order("ordem", { ascending: true })
         .order("nome", { ascending: true }),
+      db.from("webchat_configs").select("is_enabled").eq("workspace_id", workspaceId).maybeSingle(),
     ]);
 
   const accounts = igRes.data ?? [];
@@ -110,132 +121,152 @@ export default async function SettingsPage({
       }),
   ];
 
+  const webchatEnabled = Boolean(webchatRes.data?.is_enabled);
+  const evoActiveCount = evoConnections.filter((c) => c.status === "open").length;
+  const metaActiveCount = cloudAccounts.filter((c) => c.status === "active").length;
+  const igActiveCount = accounts.filter((a) => a.status === "active").length;
+
+  const initialTab: ConnectionTabId =
+    tab && (VALID_TABS as readonly string[]).includes(tab)
+      ? (tab as ConnectionTabId)
+      : connected?.toLowerCase().includes("instagram")
+        ? "instagram"
+        : connected?.toLowerCase().includes("calendar") || connected?.toLowerCase().includes("google") || connected?.toLowerCase().includes("microsoft")
+          ? "calendar"
+          : "whatsapp-evo";
+
+  const instagramPanel = (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold text-zinc-900 flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 text-xs font-bold text-white shadow-xs">
+            <Camera className="h-4 w-4" />
+          </span>
+          Conta do Instagram
+        </h2>
+        <p className="mt-1 text-xs text-zinc-500">
+          Conecte sua conta profissional do Instagram para automação de mensagens diretas e respostas a comentários.
+        </p>
+      </div>
+
+      <div className="card divide-y divide-zinc-100">
+        {accounts.map((a) => (
+          <div key={a.id} className="p-4 space-y-3">
+            <div className="flex items-center gap-3">
+              {a.profile_picture_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={a.profile_picture_url} alt="" className="h-11 w-11 rounded-full object-cover shadow-xs" />
+              ) : (
+                <div className="h-11 w-11 rounded-full bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold">
+                  {a.username.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-sm text-zinc-900">@{a.username}</div>
+                <div className="text-xs text-zinc-500">
+                  {a.status === "active" ? (
+                    <span className="text-emerald-600 font-medium">● Conectada e ativa</span>
+                  ) : (
+                    <span className="text-red-500 font-medium">● Token expirado — reconecte</span>
+                  )}
+                  {a.token_expires_at && ` · token até ${new Date(a.token_expires_at).toLocaleDateString("pt-BR")}`}
+                </div>
+              </div>
+              <ConfirmActionButton
+                action={disconnectAccount.bind(null, a.id)}
+                title="Desconectar conta do Instagram"
+                description={`Deseja desconectar a conta @${a.username}? Os fluxos vinculados a este perfil deixarão de responder até nova conexão.`}
+                confirmLabel="Desconectar"
+                danger
+                className="btn-danger text-xs"
+              >
+                Desconectar
+              </ConfirmActionButton>
+            </div>
+
+            {a.status === "active" && (
+              <InstagramTestControls accountId={a.id} username={a.username} contacts={igContacts} />
+            )}
+          </div>
+        ))}
+        <div className="p-4">
+          <a href="/api/instagram/connect" className="btn-primary">
+            + Conectar nova conta do Instagram
+          </a>
+          <p className="mt-2 text-xs text-zinc-500">
+            Você pode conectar múltiplas contas profissionais (Business ou Creator) do Instagram para rotear cada perfil para sua área ou equipe.
+          </p>
+        </div>
+      </div>
+
+      <div className="card space-y-3 p-5 text-sm">
+        <h3 className="font-medium text-zinc-900">Configuração do Webhook do Instagram na Meta</h3>
+        <p className="text-zinc-600 text-xs">No Meta App Dashboard → Instagram → Webhooks, use:</p>
+        <div>
+          <div className="label">Callback URL</div>
+          <code className="block break-all rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">{igWebhookUrl}</code>
+        </div>
+        <div>
+          <div className="label">Verify token</div>
+          <code className="block rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">
+            valor de INSTAGRAM_WEBHOOK_VERIFY_TOKEN
+          </code>
+        </div>
+        <div>
+          <div className="label">Redirect OAuth</div>
+          <code className="block break-all rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">
+            {env.appUrl}/api/instagram/callback
+          </code>
+        </div>
+        <p className="text-xs text-zinc-500">
+          Campos a assinar: comments, messages, messaging_postbacks, messaging_seen, messaging_referral.
+        </p>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="mx-auto max-w-4xl space-y-10 p-4 sm:p-8">
+    <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-8">
       <div>
         <h1 className="text-2xl font-bold text-zinc-900">Canais de Conexão</h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Gerencie suas conexões de atendimento para WhatsApp (Evolution API e API Oficial da Meta) e Instagram Direct.
+          Gerencie suas conexões de atendimento para WhatsApp (Evolution API e API Oficial da Meta), Instagram Direct, Chatbot do Site, Agenda e Roteamento.
         </p>
       </div>
 
       {connected && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{connected} ✓</p>}
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
 
-      {/* 1. WhatsApp Evolution API (Multi-instâncias / Baileys) */}
-      <EvolutionWhatsAppCard initialConnections={evoConnections} />
-
-      {/* 2. WhatsApp Oficial (Meta Cloud API) */}
-      <div className="pt-4 border-t border-zinc-200">
-        <WhatsAppCard
-          accounts={cloudAccounts}
-          webhookUrl={waWebhookUrl}
-          verifyToken={env.waVerifyToken || env.igVerifyToken}
-        />
-      </div>
-
-      {/* 3. Agenda & E-mail Conectado */}
-      <CalendarConnectionsCard connections={calendarConnections} />
-
-      {/* 4. Roteamento por Canal (Área, Fila e Agente de IA) */}
-      <ChannelRoutingCard
-        channels={routingChannels}
-        queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
-        agents={(agentsRes.data ?? []) as { id: string; name: string; status: string }[]}
-        empreendimentos={(empRes.error ? [] : (empRes.data ?? [])) as { id: string; nome: string }[]}
+      <ConnectionsTabs
+        initialTab={initialTab}
+        evoActiveCount={evoActiveCount}
+        metaActiveCount={metaActiveCount}
+        igActiveCount={igActiveCount}
+        webchatEnabled={webchatEnabled}
+        calendarActiveCount={calendarConnections.length}
+        routingCount={routingChannels.length}
+        slots={{
+          "whatsapp-evo": <EvolutionWhatsAppCard initialConnections={evoConnections} />,
+          "whatsapp-meta": (
+            <WhatsAppCard
+              accounts={cloudAccounts}
+              webhookUrl={waWebhookUrl}
+              verifyToken={env.waVerifyToken || env.igVerifyToken}
+            />
+          ),
+          instagram: instagramPanel,
+          webchat: <WebchatConnectionCard appUrl={env.appUrl} />,
+          calendar: <CalendarConnectionsCard connections={calendarConnections} />,
+          routing: (
+            <ChannelRoutingCard
+              channels={routingChannels}
+              queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
+              agents={(agentsRes.data ?? []) as { id: string; name: string; status: string }[]}
+              empreendimentos={(empRes.error ? [] : (empRes.data ?? [])) as { id: string; nome: string }[]}
+            />
+          ),
+        }}
       />
-
-      {/* 3. Instagram Direct */}
-      <div className="space-y-6 pt-4 border-t border-zinc-200">
-        <div>
-          <h2 className="text-lg font-semibold text-zinc-900 flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 text-xs font-bold text-white shadow-xs">
-              <Camera className="h-4 w-4" />
-            </span>
-            Conta do Instagram
-          </h2>
-          <p className="mt-1 text-xs text-zinc-500">
-            Conecte sua conta profissional do Instagram para automação de mensagens diretas e respostas a comentários.
-          </p>
-        </div>
-
-        <div className="card divide-y divide-zinc-100">
-          {accounts.map((a) => (
-            <div key={a.id} className="p-4 space-y-3">
-              <div className="flex items-center gap-3">
-                {a.profile_picture_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.profile_picture_url} alt="" className="h-11 w-11 rounded-full object-cover shadow-xs" />
-                ) : (
-                  <div className="h-11 w-11 rounded-full bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-white text-xs font-bold">
-                    {a.username.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-sm text-zinc-900">@{a.username}</div>
-                  <div className="text-xs text-zinc-500">
-                    {a.status === "active" ? (
-                      <span className="text-emerald-600 font-medium">● Conectada e ativa</span>
-                    ) : (
-                      <span className="text-red-500 font-medium">● Token expirado — reconecte</span>
-                    )}
-                    {a.token_expires_at && ` · token até ${new Date(a.token_expires_at).toLocaleDateString("pt-BR")}`}
-                  </div>
-                </div>
-                <ConfirmActionButton
-                  action={disconnectAccount.bind(null, a.id)}
-                  title="Desconectar conta do Instagram"
-                  description={`Deseja desconectar a conta @${a.username}? Os fluxos vinculados a este perfil deixarão de responder até nova conexão.`}
-                  confirmLabel="Desconectar"
-                  danger
-                  className="btn-danger text-xs"
-                >
-                  Desconectar
-                </ConfirmActionButton>
-              </div>
-
-              {a.status === "active" && (
-                <InstagramTestControls accountId={a.id} username={a.username} contacts={igContacts} />
-              )}
-            </div>
-          ))}
-          <div className="p-4">
-            <a href="/api/instagram/connect" className="btn-primary">
-              + Conectar nova conta do Instagram
-            </a>
-            <p className="mt-2 text-xs text-zinc-500">
-              Você pode conectar múltiplas contas profissionais (Business ou Creator) do Instagram para rotear cada perfil para sua área ou equipe.
-            </p>
-          </div>
-        </div>
-
-        <div className="card space-y-3 p-5 text-sm">
-          <h3 className="font-medium text-zinc-900">Configuração do Webhook do Instagram na Meta</h3>
-          <p className="text-zinc-600 text-xs">No Meta App Dashboard → Instagram → Webhooks, use:</p>
-          <div>
-            <div className="label">Callback URL</div>
-            <code className="block break-all rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">{igWebhookUrl}</code>
-          </div>
-          <div>
-            <div className="label">Verify token</div>
-            <code className="block rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">
-              valor de INSTAGRAM_WEBHOOK_VERIFY_TOKEN
-            </code>
-          </div>
-          <div>
-            <div className="label">Redirect OAuth</div>
-            <code className="block break-all rounded bg-zinc-100 px-2 py-1.5 text-xs text-zinc-800">
-              {env.appUrl}/api/instagram/callback
-            </code>
-          </div>
-          <p className="text-xs text-zinc-500">
-            Campos a assinar: comments, messages, messaging_postbacks, messaging_seen, messaging_referral.
-          </p>
-        </div>
-      </div>
-
-      {/* 4. Webchat do Site e API Pública de Leads (P12) */}
-      <WebchatConnectionCard appUrl={env.appUrl} />
     </div>
   );
 }

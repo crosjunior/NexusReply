@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Check, Copy, Globe, Save } from "lucide-react";
 import {
   loadWebchatAdminAction,
@@ -9,6 +10,7 @@ import {
 import { Feedback } from "@/components/ui/Modal";
 
 export function WebchatConnectionCard({ appUrl }: { appUrl: string }) {
+  const router = useRouter();
   const [loaded, setLoaded] = useState(false);
   const [schemaReady, setSchemaReady] = useState(true);
   const [publicKey, setPublicKey] = useState<string | null>(null);
@@ -85,6 +87,7 @@ export function WebchatConnectionCard({ appUrl }: { appUrl: string }) {
       }
       setPublicKey(res.data.publicKey);
       setFeedback({ ok: true, text: "Configurações do Chatbot do Site e API de Leads salvas." });
+      router.refresh();
     });
   }
 
@@ -99,7 +102,7 @@ export function WebchatConnectionCard({ appUrl }: { appUrl: string }) {
   if (!loaded) return null;
 
   return (
-    <div className="space-y-4 border-t border-zinc-200 pt-4">
+    <div className="space-y-4">
       <div>
         <h2 className="flex items-center gap-2 text-lg font-semibold text-zinc-900">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-white shadow-xs">

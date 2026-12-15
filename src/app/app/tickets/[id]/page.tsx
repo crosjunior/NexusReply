@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Ticket } from "lucide-react";
-import { getCrmContext } from "@/lib/crm/context";
+import { getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { loadMembers } from "@/lib/crm/members";
+import { listTicketCategories } from "../category-actions";
 import { PageHeader } from "@/components/ui/page";
 import { TicketDetail, type TicketEvent, type TicketFull } from "@/components/tickets/TicketDetail";
 
@@ -22,15 +23,24 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
     .maybeSingle();
   if (!ticket) notFound();
 
-  const [eventsRes, queuesRes, contactsRes, companiesRes, productsRes, policyRes, members] = await Promise.all([
-    db.from("ticket_events").select("id, type, content, from_value, to_value, is_public, author_name, created_at").eq("ticket_id", id).order("created_at", { ascending: true }),
+  const [eventsRes, queuesRes, contactsRes, companiesRes, productsRes, policyRes, members, categories] = await Promise.all([
+    db
+      .from("ticket_events")
+      .select("id, type, content, from_value, to_value, is_public, author_name, created_at")
+      .eq("ticket_id", id)
+      .order("created_at", { ascending: false }),
     db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId).order("name"),
     db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(500),
     db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
     db.from("products").select("id, name").eq("workspace_id", ctx.workspaceId).order("name"),
-    ticket.sla_policy_id ? db.from("sla_policies").select("name, first_response_minutes, resolution_minutes, business_hours_only").eq("id", ticket.sla_policy_id).maybeSingle() : Promise.resolve({ data: null }),
+    ticket.sla_policy_id
+      ? db.from("sla_policies").select("name, first_response_minutes, resolution_minutes, business_hours_only").eq("id", ticket.sla_policy_id).maybeSingle()
+      : Promise.resolve({ data: null }),
     loadMembers(ctx.workspaceId),
+    listTicketCategories(ctx.workspaceId),
   ]);
+
+  const isAdmin = isAdminUser(ctx) && !ctx.isReadOnlyGroupViewer;
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-8">
@@ -39,7 +49,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
         title={`#${ticket.number} · ${ticket.subject}`}
         description={`Aberto via ${ticket.channel}`}
         breadcrumb={[{ label: "Atendimento" }, { label: "Chamados", href: "/app/tickets" }, { label: `#${ticket.number}` }]}
-        actions={ticket.conversation_id ? <Link href="/app/inbox" className="btn-secondary text-xs">Ver conversa no Inbox</Link> : null}
+        actions={ticket.conversation_id ? <Link href={`/app/inbox?conversation=${ticket.conversation_id}`} className="btn-secondary text-xs">Ver conversa no Inbox</Link> : null}
       />
       <TicketDetail
         ticket={ticket as unknown as TicketFull}
@@ -50,7 +60,9 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
         companies={(companiesRes.data ?? []).map((c) => ({ id: c.id, label: c.trade_name || c.name }))}
         products={(productsRes.data ?? []).map((p) => ({ id: p.id, label: p.name }))}
         members={members.map((m) => ({ id: m.user_id, label: m.name }))}
+        categories={categories}
         canEdit={ctx.can("tickets", "U")}
+        isAdmin={isAdmin}
       />
     </div>
   );

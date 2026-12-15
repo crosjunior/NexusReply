@@ -14,17 +14,44 @@ async function loadSingleWorkspaceMembers(workspaceId: string): Promise<MemberLi
   const cached = membersListCache.get(workspaceId);
   if (cached) return cached;
 
-  const { data } = await admin()
+  const db = admin();
+  const { data } = await db
     .from("workspace_members")
     .select("user_id, email, display_name, access_profile, status, role")
     .eq("workspace_id", workspaceId);
-  const members: MemberLite[] = (data ?? []).map((m) => ({
-    user_id: m.user_id as string,
-    email: (m.email as string) ?? "",
-    name: (m.display_name as string) || ((m.email as string) ?? "").split("@")[0] || "Usuário",
-    access_profile: (m.access_profile as string) ?? (m.role === "agent" ? "atendente" : "administrador"),
-    status: (m.status as string) ?? "active",
-  }));
+
+  const userIds = Array.from(new Set((data ?? []).map((m) => String(m.user_id || "")).filter(Boolean)));
+  const profileNameByUser = new Map<string, string>();
+  if (userIds.length > 0) {
+    const { data: profiles } = await db
+      .from("user_profiles")
+      .select("user_id, full_name")
+      .in("user_id", userIds);
+    for (const p of profiles ?? []) {
+      const fullName = typeof p.full_name === "string" ? p.full_name.trim() : "";
+      if (fullName) profileNameByUser.set(String(p.user_id), fullName);
+    }
+  }
+
+  const members: MemberLite[] = (data ?? []).map((m) => {
+    const uid = m.user_id as string;
+    const email = (m.email as string) ?? "";
+    const rawDisplay = typeof m.display_name === "string" ? m.display_name.trim() : "";
+    const cleanDisplay = rawDisplay && !rawDisplay.includes("@") ? rawDisplay : "";
+    const resolvedName =
+      profileNameByUser.get(uid) ||
+      cleanDisplay ||
+      rawDisplay ||
+      email.split("@")[0] ||
+      "Usuário";
+    return {
+      user_id: uid,
+      email,
+      name: resolvedName,
+      access_profile: (m.access_profile as string) ?? (m.role === "agent" ? "atendente" : "administrador"),
+      status: (m.status as string) ?? "active",
+    };
+  });
   membersListCache.set(workspaceId, members, 60_000);
   return members;
 }

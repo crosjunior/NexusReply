@@ -12,6 +12,7 @@ import {
   formatSecondsCompact,
   type AnalyticsConversationRow,
 } from "@/lib/crm/agent-analytics";
+import { loadWorkspaceActiveChannels } from "@/lib/channels/active-channels";
 import { BarList, Badge, PageHeader, StatCard } from "@/components/ui/page";
 
 export const dynamic = "force-dynamic";
@@ -67,8 +68,8 @@ export default async function ReportsPage({
     queues?: Array<{ id: string; name: string }>;
   };
 
-  // Onda única: 1 RPC agregada server-side + 1 query de conversas do período (antes eram 10 queries paralelas)
-  const [rpcRes, convsRes] = await Promise.all([
+  // Onda única: 1 RPC agregada server-side + 1 query de conversas do período + canais ativos
+  const [rpcRes, convsRes, activeChInfo] = await Promise.all([
     db.rpc("get_reports_summary", { p_workspace_ids: scopeIds, p_since: sinceIso }),
     db
       .from("conversations")
@@ -76,6 +77,7 @@ export default async function ReportsPage({
       .in("workspace_id", scopeIds)
       .gte("last_message_at", sinceIso)
       .limit(1000),
+    loadWorkspaceActiveChannels(ctx.workspaceId),
   ]);
 
   let openDealsCount = 0;
@@ -379,8 +381,10 @@ export default async function ReportsPage({
           <div className="flex rounded-lg border border-zinc-200 bg-white p-0.5 text-xs">
             {[
               { key: "all", label: "Todos canais" },
-              { key: "whatsapp", label: "WhatsApp" },
-              { key: "instagram", label: "Instagram" },
+              ...activeChInfo.activeChannels.map((c) => ({ key: c.id, label: c.shortLabel })),
+              ...(channelFilter === "site" && !activeChInfo.hasSite
+                ? [{ key: "site", label: "Chatbot do Site" }]
+                : []),
             ].map((ch) => (
               <Link
                 key={ch.key}

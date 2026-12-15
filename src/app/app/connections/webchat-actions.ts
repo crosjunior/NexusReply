@@ -171,6 +171,9 @@ export async function saveWebchatSettingsAction(input: {
     });
 
     revalidatePath("/app/settings");
+    revalidatePath("/app/templates");
+    revalidatePath("/app/inbox");
+    revalidatePath("/app/reports");
     return { ok: true, data: { publicKey } };
   } catch (err) {
     return fail(err);

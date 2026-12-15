@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   Users,
@@ -54,6 +55,7 @@ import {
   updateMemberAccess,
   updatePrivacyStatus,
 } from "@/app/app/company/actions";
+import type { TicketCategoryRow } from "@/app/app/tickets/category-actions";
 import type { LogoFormat } from "@/components/company/LogoCropModal";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { MAX_COMPANY_SLUG_LENGTH, normalizeCompanySlug } from "@/lib/company/slug";
@@ -93,6 +95,10 @@ const MfaAdminCard = dynamic(
 );
 const AuditLogsPanel = dynamic(
   () => import("@/components/company/AuditLogsPanel").then((m) => m.AuditLogsPanel),
+  { ssr: false },
+);
+const TicketCategoriesAdminTab = dynamic(
+  () => import("@/components/company/TicketCategoriesAdminTab").then((m) => m.TicketCategoriesAdminTab),
   { ssr: false },
 );
 
@@ -214,6 +220,7 @@ type AdminTab =
   | "profile"
   | "brand"
   | "teams"
+  | "categories"
   | "rbac"
   | "sla"
   | "fields"
@@ -227,6 +234,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   "profile",
   "brand",
   "teams",
+  "categories",
   "rbac",
   "sla",
   "fields",
@@ -281,6 +289,15 @@ const ADMIN_TAB_HELP: Record<
     requiredInfo: [
       "Nome da equipe, área/tipo e capacidade simultânea por atendente.",
       "Nome da fila e canais vinculados (ou use o botão de presets iniciais).",
+    ],
+  },
+  categories: {
+    title: "Categorias de Chamados",
+    whatItDoes:
+      "Mantém a lista pré-cadastrada de categorias disponíveis na abertura e classificação de chamados, com cor de identificação, descrição e fila sugerida.",
+    requiredInfo: [
+      "Nome único da categoria (ex.: Financeiro, Manutenção, Suporte Técnico) e descrição de uso.",
+      "Opcionalmente vincule uma fila sugerida e desative categorias antigas sem perder o histórico.",
     ],
   },
   rbac: {
@@ -395,6 +412,7 @@ export function CompanyAdminManager({
   members,
   slas,
   customFields,
+  ticketCategories = [],
   privacyRequests,
   auditLogs,
   canManageCompany,
@@ -416,6 +434,7 @@ export function CompanyAdminManager({
   members: MemberRow[];
   slas: SlaRow[];
   customFields: CustomFieldRow[];
+  ticketCategories?: TicketCategoryRow[];
   privacyRequests: PrivacyRow[];
   auditLogs: AuditRow[];
   canManageCompany: boolean;
@@ -583,6 +602,7 @@ export function CompanyAdminManager({
           { id: "profile" as const, label: "Informações", icon: Globe },
           { id: "brand" as const, label: "Marca & Portal", icon: Palette },
           { id: "teams" as const, label: "Equipes & Filas", icon: Users },
+          { id: "categories" as const, label: "Categorias", icon: Tag },
           { id: "rbac" as const, label: "Pessoas & RBAC", icon: Lock },
           { id: "sla" as const, label: "Expediente & SLA", icon: Clock },
           { id: "fields" as const, label: "Campos Customizados", icon: Sliders },
@@ -670,6 +690,15 @@ export function CompanyAdminManager({
           activeCompanyName={workspace.trade_name || workspace.name}
           isCompanyAdmin={isCompanyAdmin}
           groupsData={groupsData}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {tab === "categories" && (
+        <TicketCategoriesAdminTab
+          initialCategories={ticketCategories}
+          queues={queues.map((q) => ({ id: q.id, name: q.name }))}
+          canManage={isCompanyAdmin}
           onFeedback={setFeedback}
         />
       )}

@@ -1,12 +1,13 @@
 import { after } from "next/server";
 import Link from "next/link";
 import { BellRing, Ticket } from "lucide-react";
-import { getCrmContext } from "@/lib/crm/context";
+import { getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { canMutateCompany } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { loadMembers } from "@/lib/crm/members";
 import { checkWorkspaceSlas } from "@/lib/crm/sla-monitor";
+import { listTicketCategories } from "./category-actions";
 import { PageHeader } from "@/components/ui/page";
 import { TicketsManager, type TicketRow } from "@/components/tickets/TicketsManager";
 
@@ -21,7 +22,7 @@ export default async function TicketsPage() {
   });
   const db = admin();
 
-  const [ticketsRes, contactsRes, companiesRes, productsRes, queuesRes, members] = await Promise.all([
+  const [ticketsRes, contactsRes, companiesRes, productsRes, queuesRes, members, categories] = await Promise.all([
     db
       .from("tickets")
       .select("id, workspace_id, number, subject, category, type, priority, status, channel, impact, urgency, contact_id, company_id, queue_id, assignee_user_id, resolution_due_at, first_response_due_at, first_response_at, sla_breached, sla_paused_at, sla_paused_minutes, resolved_at, created_at, contacts(name, username, phone_number), companies(name, trade_name)")
@@ -34,6 +35,7 @@ export default async function TicketsPage() {
     db.from("products").select("id, name").in("workspace_id", scopeIds).eq("status", "active").order("name"),
     db.from("queues").select("id, name").in("workspace_id", scopeIds).order("name"),
     loadMembers(scopeIds),
+    listTicketCategories(ctx.workspaceId),
   ]);
 
   const workspaceOptions = ctx.accessibleCompanies
@@ -87,6 +89,8 @@ export default async function TicketsPage() {
         products={(productsRes.data ?? []).map((p) => ({ id: p.id, label: p.name }))}
         queues={(queuesRes.data ?? []).map((q) => ({ id: q.id, label: q.name }))}
         members={members.map((m) => ({ id: m.user_id, label: m.name }))}
+        categories={categories}
+        isAdmin={isAdminUser(ctx) && !ctx.isReadOnlyGroupViewer}
         currentUserId={ctx.userId}
         canCreate={ctx.can("tickets", "C")}
         canExport={ctx.can("exports", "E")}

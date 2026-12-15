@@ -49,7 +49,41 @@ export default async function QueuesPage() {
     queues = (qRes.data ?? []) as QueueDetailRow[];
   }
 
-  const members = (mRes.data ?? []) as QueueMemberOption[];
+  const rawMembers = (mRes.data ?? []) as QueueMemberOption[];
+  const memberIds = Array.from(new Set(rawMembers.map((m) => m.user_id).filter(Boolean)));
+  const profileNameByUser = new Map<string, string>();
+  if (memberIds.length > 0) {
+    const { data: profiles } = await db
+      .from("user_profiles")
+      .select("user_id, full_name")
+      .in("user_id", memberIds);
+    for (const p of profiles ?? []) {
+      const fullName = typeof p.full_name === "string" ? p.full_name.trim() : "";
+      if (fullName) profileNameByUser.set(String(p.user_id), fullName);
+    }
+  }
+
+  const members: QueueMemberOption[] = rawMembers
+    .map((m) => {
+      const rawDisplay = (m.display_name ?? "").trim();
+      const nonEmailDisplay = rawDisplay && !rawDisplay.includes("@") ? rawDisplay : "";
+      const fallbackPrefix = (m.email ?? "").split("@")[0]?.trim() || "";
+      const resolvedName =
+        profileNameByUser.get(m.user_id) || nonEmailDisplay || fallbackPrefix || m.email || "Profissional";
+      return {
+        ...m,
+        display_name: resolvedName,
+      };
+    })
+    .sort((a, b) => (a.display_name ?? "").localeCompare(b.display_name ?? "", "pt-BR"));
+
+  const memberNameById = new Map(members.map((m) => [m.user_id, m.display_name]));
+  queues = queues.map((q) => {
+    if (q.responsible_user_id && memberNameById.has(q.responsible_user_id)) {
+      return { ...q, responsible_name: memberNameById.get(q.responsible_user_id) ?? q.responsible_name };
+    }
+    return q;
+  });
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">

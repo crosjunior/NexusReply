@@ -5,11 +5,20 @@ import { FileText, Plus, Pencil, Trash2, Sparkles, Copy, Check } from "lucide-re
 import { useConfirm } from "@/context/ConfirmContext";
 import { TEMPLATE_CATEGORIES } from "@/lib/contacts/constants";
 import {
+  type MessageTemplateChannel,
   type MessageTemplateRow,
   deleteMessageTemplateAction,
   saveMessageTemplateAction,
   seedStarterTemplatesAction,
 } from "@/app/app/templates/actions";
+import type { ActiveChannelOption } from "@/lib/channels/active-channels";
+
+const CHANNEL_BADGE: Record<MessageTemplateChannel, { label: string; cls: string }> = {
+  all: { label: "Todos", cls: "bg-brand-50 text-brand-700" },
+  whatsapp: { label: "WhatsApp", cls: "bg-emerald-50 text-emerald-700" },
+  instagram: { label: "Instagram", cls: "bg-pink-50 text-pink-700" },
+  site: { label: "Chatbot do Site", cls: "bg-indigo-50 text-indigo-700" },
+};
 
 const PLACEHOLDERS = [
   "{{primeiro_nome}}",
@@ -22,14 +31,19 @@ const PLACEHOLDERS = [
 export function TemplatesManager({
   initialTemplates,
   migrationPending,
+  activeChannels = [
+    { id: "whatsapp", shortLabel: "WhatsApp", onlyLabel: "Somente WhatsApp", active: true },
+    { id: "instagram", shortLabel: "Instagram", onlyLabel: "Somente Instagram", active: true },
+  ],
 }: {
   initialTemplates: MessageTemplateRow[];
   migrationPending: boolean;
+  activeChannels?: ActiveChannelOption[];
 }) {
   const confirmDialog = useConfirm();
   const [templates, setTemplates] = useState<MessageTemplateRow[]>(initialTemplates);
   const [isPending, startTransition] = useTransition();
-  const [channelFilter, setChannelFilter] = useState<"all" | "whatsapp" | "instagram">("all");
+  const [channelFilter, setChannelFilter] = useState<MessageTemplateChannel>("all");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -38,7 +52,7 @@ export function TemplatesManager({
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Comercial");
-  const [channel, setChannel] = useState<"all" | "whatsapp" | "instagram">("all");
+  const [channel, setChannel] = useState<MessageTemplateChannel>("all");
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -175,13 +189,12 @@ export function TemplatesManager({
       )}
 
       {/* Filtro por canal */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {(
           [
-            { id: "all", label: "Todos" },
-            { id: "whatsapp", label: "WhatsApp" },
-            { id: "instagram", label: "Instagram" },
-          ] as const
+            { id: "all" as const, label: "Todos" },
+            ...activeChannels.map((c) => ({ id: c.id, label: c.shortLabel })),
+          ]
         ).map((c) => (
           <button
             key={c.id}
@@ -216,14 +229,10 @@ export function TemplatesManager({
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        t.channel === "whatsapp"
-                          ? "bg-emerald-50 text-emerald-700"
-                          : t.channel === "instagram"
-                            ? "bg-pink-50 text-pink-700"
-                            : "bg-brand-50 text-brand-700"
+                        (CHANNEL_BADGE[t.channel] ?? CHANNEL_BADGE.all).cls
                       }`}
                     >
-                      {t.channel === "whatsapp" ? "WhatsApp" : t.channel === "instagram" ? "Instagram" : "Todos"}
+                      {(CHANNEL_BADGE[t.channel] ?? CHANNEL_BADGE.all).label}
                     </span>
                   </div>
                 </div>
@@ -311,12 +320,20 @@ export function TemplatesManager({
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">Canal</label>
                   <select
                     value={channel}
-                    onChange={(e) => setChannel(e.target.value as "all" | "whatsapp" | "instagram")}
+                    onChange={(e) => setChannel(e.target.value as MessageTemplateChannel)}
                     className="input w-full text-xs"
                   >
                     <option value="all">Todos os canais</option>
-                    <option value="whatsapp">Somente WhatsApp</option>
-                    <option value="instagram">Somente Instagram</option>
+                    {activeChannels.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.onlyLabel}
+                      </option>
+                    ))}
+                    {channel !== "all" && !activeChannels.some((c) => c.id === channel) && (
+                      <option value={channel}>
+                        Somente {(CHANNEL_BADGE[channel] ?? CHANNEL_BADGE.all).label}
+                      </option>
+                    )}
                   </select>
                 </div>
               </div>

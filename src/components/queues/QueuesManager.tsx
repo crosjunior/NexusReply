@@ -4,6 +4,16 @@ import { useState, useTransition } from "react";
 import { Clock, Layers, Mail, Pencil, Phone, Plus, Search, Trash2, UserCheck, X } from "lucide-react";
 import { useConfirm } from "@/context/ConfirmContext";
 import { AREA_META, SERVICE_AREAS, normalizeArea, type ServiceArea } from "@/lib/crm/areas";
+import {
+  ALL_WEEKDAYS,
+  BUSINESS_WEEKDAYS,
+  DEFAULT_SERVICE_PERIOD,
+  WEEKDAYS,
+  formatServicePeriod,
+  parseServicePeriod,
+  type ServicePeriodValue,
+  type WeekdayKey,
+} from "@/lib/crm/service-period";
 import { deleteQueueDetailAction, saveQueueDetailAction, type QueueDetailRow } from "@/app/app/queues/actions";
 
 export interface QueueMemberOption {
@@ -39,7 +49,7 @@ export function QueuesManager({
     responsible_user_id: string;
     phone: string;
     email: string;
-    service_period: string;
+    period: ServicePeriodValue;
     description: string;
     is_default: boolean;
   }>({
@@ -48,7 +58,7 @@ export function QueuesManager({
     responsible_user_id: "",
     phone: "",
     email: "",
-    service_period: "Seg–Sex 08:00–18:00",
+    period: { ...DEFAULT_SERVICE_PERIOD, days: [...DEFAULT_SERVICE_PERIOD.days] },
     description: "",
     is_default: false,
   });
@@ -73,7 +83,7 @@ export function QueuesManager({
       responsible_user_id: "",
       phone: "",
       email: "",
-      service_period: "Seg–Sex 08:00–18:00",
+      period: { ...DEFAULT_SERVICE_PERIOD, days: [...DEFAULT_SERVICE_PERIOD.days] },
       description: "",
       is_default: false,
     });
@@ -88,16 +98,31 @@ export function QueuesManager({
       responsible_user_id: q.responsible_user_id ?? "",
       phone: q.phone ?? "",
       email: q.email ?? "",
-      service_period: q.service_period ?? "",
+      period: parseServicePeriod(q.service_period),
       description: q.description ?? "",
       is_default: q.is_default,
     });
     setModalOpen(true);
   }
 
+  function toggleDay(day: WeekdayKey) {
+    setForm((prev) => {
+      const exists = prev.period.days.includes(day);
+      const nextDays = exists
+        ? prev.period.days.filter((d) => d !== day)
+        : [...prev.period.days, day];
+      return { ...prev, period: { ...prev.period, days: nextDays } };
+    });
+  }
+
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
+    if (form.period.days.length === 0) {
+      setFeedback({ ok: false, text: "Selecione pelo menos um dia da semana no período de atendimento." });
+      return;
+    }
+    const formattedPeriod = formatServicePeriod(form.period);
     start(async () => {
       const res = await saveQueueDetailAction({
         id: form.id,
@@ -106,7 +131,7 @@ export function QueuesManager({
         responsible_user_id: form.responsible_user_id || null,
         phone: form.phone,
         email: form.email,
-        service_period: form.service_period,
+        service_period: formattedPeriod,
         description: form.description,
         is_default: form.is_default,
       });
@@ -334,31 +359,110 @@ export function QueuesManager({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block font-semibold text-zinc-700">Profissional responsável</label>
-                  <select
-                    value={form.responsible_user_id}
-                    onChange={(e) => setForm({ ...form, responsible_user_id: e.target.value })}
-                    className="input w-full text-sm"
-                  >
-                    <option value="">Selecionar profissional...</option>
-                    {members.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        {m.display_name || m.email || m.user_id}
-                        {m.job_title ? ` (${m.job_title})` : ""}
-                      </option>
-                    ))}
-                  </select>
+              <div>
+                <label className="mb-1 block font-semibold text-zinc-700">Profissional responsável</label>
+                <select
+                  value={form.responsible_user_id}
+                  onChange={(e) => setForm({ ...form, responsible_user_id: e.target.value })}
+                  className="input w-full text-sm"
+                >
+                  <option value="">Selecionar profissional...</option>
+                  {members.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {m.display_name || "Profissional"}
+                      {m.job_title ? ` (${m.job_title})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-zinc-700">Período de atendimento</label>
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-brand-700 border border-zinc-200">
+                    {formatServicePeriod(form.period)}
+                  </span>
                 </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-zinc-700">Período de atendimento</label>
-                  <input
-                    className="input w-full text-sm"
-                    value={form.service_period}
-                    onChange={(e) => setForm({ ...form, service_period: e.target.value })}
-                    placeholder="Ex.: Seg–Sex 08:00–18:00 ou 24h"
-                  />
+
+                {/* Campo 1: Dias da semana */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-zinc-600">Dias da semana</span>
+                    <div className="flex items-center gap-1.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, period: { ...p.period, days: [...BUSINESS_WEEKDAYS] } }))}
+                        className="rounded px-1.5 py-0.5 text-brand-700 hover:bg-brand-50 font-medium"
+                      >
+                        Seg–Sex
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, period: { ...p.period, days: [...ALL_WEEKDAYS] } }))}
+                        className="rounded px-1.5 py-0.5 text-brand-700 hover:bg-brand-50 font-medium"
+                      >
+                        Todos
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {WEEKDAYS.map((day) => {
+                      const selected = form.period.days.includes(day.key);
+                      return (
+                        <button
+                          key={day.key}
+                          type="button"
+                          title={day.label}
+                          onClick={() => toggleDay(day.key)}
+                          className={`rounded-lg border py-1.5 text-center text-xs font-semibold transition ${
+                            selected
+                              ? "border-brand-600 bg-brand-600 text-white shadow-xs"
+                              : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                          }`}
+                        >
+                          {day.short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Campos 2 e 3: Horário de início, Horário de fim ou 24 horas */}
+                <div className="grid gap-3 sm:grid-cols-3 items-end">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-600">Horário de início</label>
+                    <input
+                      type="time"
+                      disabled={form.period.is24h}
+                      className="input w-full text-sm disabled:opacity-50"
+                      value={form.period.startTime}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, period: { ...p.period, startTime: e.target.value } }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-600">Horário de fim</label>
+                    <input
+                      type="time"
+                      disabled={form.period.is24h}
+                      className="input w-full text-sm disabled:opacity-50"
+                      value={form.period.endTime}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, period: { ...p.period, endTime: e.target.value } }))
+                      }
+                    />
+                  </div>
+                  <label className="flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+                    <input
+                      type="checkbox"
+                      checked={form.period.is24h}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, period: { ...p.period, is24h: e.target.checked } }))
+                      }
+                    />
+                    24 horas
+                  </label>
                 </div>
               </div>
 

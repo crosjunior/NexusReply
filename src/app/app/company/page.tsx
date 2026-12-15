@@ -2,6 +2,7 @@ import { Building } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { loadGroupsAndRequestsForUser, loadUserProfile } from "@/lib/company/multi-company";
+import { listTicketCategories } from "@/app/app/tickets/category-actions";
 import { admin } from "@/lib/supabase/admin";
 import { PageHeader } from "@/components/ui/page";
 import {
@@ -32,7 +33,7 @@ export default async function CompanyAdminPage({
   const db = admin();
   const isCompanyAdmin = !ctx.isReadOnlyGroupViewer && (ctx.profile === "administrador" || ctx.isSuperAdmin);
 
-  const [wsRes, teamsRes, queuesRes, membersRes, slasRes, cfRes, privRes, auditRes, userProfile, groupsData] =
+  const [wsRes, teamsRes, queuesRes, membersRes, slasRes, cfRes, privRes, auditRes, userProfile, groupsData, ticketCategories] =
     await Promise.all([
       (async () => {
         const withSlug = await db
@@ -80,6 +81,7 @@ export default async function CompanyAdminPage({
         .limit(100),
       loadUserProfile(ctx.userId, ctx.userEmail),
       loadGroupsAndRequestsForUser(ctx.userId, ctx.workspaceId, isCompanyAdmin),
+      listTicketCategories(ctx.workspaceId),
     ]);
 
   return (
@@ -97,6 +99,7 @@ export default async function CompanyAdminPage({
         members={(membersRes.data ?? []) as MemberRow[]}
         slas={(slasRes.data ?? []) as SlaRow[]}
         customFields={(cfRes.data ?? []) as CustomFieldRow[]}
+        ticketCategories={ticketCategories}
         privacyRequests={(privRes.data ?? []) as PrivacyRow[]}
         auditLogs={(auditRes.data ?? []) as AuditRow[]}
         canManageCompany={ctx.can("company_profile", "U")}

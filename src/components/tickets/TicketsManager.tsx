@@ -7,10 +7,12 @@ import { Plus, Search, Table2, LayoutGrid, AlertTriangle, ShieldCheck, PauseCirc
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/page";
 import { createTicket } from "@/app/app/tickets/actions";
+import type { TicketCategoryRow } from "@/app/app/tickets/category-actions";
 import { logExportAuditAction } from "@/app/app/company/audit-actions";
 import {
   computePriority,
   evaluateSla,
+  formatPriorityLabel,
   formatRemaining,
   IMPACT_LABELS,
   STATUS_LABELS,
@@ -20,6 +22,7 @@ import {
   type TicketStatus,
   type Urgency,
 } from "@/lib/crm/sla";
+import { TicketCategoriesDrawer } from "./TicketCategoriesDrawer";
 import { PRIORITY_STYLES, timeAgo } from "@/lib/crm/format";
 import { toCsv } from "@/lib/crm/import";
 
@@ -90,6 +93,8 @@ export function TicketsManager({
   products,
   queues,
   members,
+  categories: initialCategories = [],
+  isAdmin = false,
   currentUserId,
   canCreate,
   canExport = false,
@@ -105,6 +110,8 @@ export function TicketsManager({
   products: Opt[];
   queues: Opt[];
   members: Opt[];
+  categories?: TicketCategoryRow[];
+  isAdmin?: boolean;
   currentUserId: string;
   canCreate: boolean;
   canExport?: boolean;
@@ -136,6 +143,10 @@ export function TicketsManager({
   });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const [categories, setCategories] = useState<TicketCategoryRow[]>(initialCategories);
+  const [categoriesDrawerOpen, setCategoriesDrawerOpen] = useState(false);
+
+  const activeCategories = useMemo(() => categories.filter((c) => c.is_active !== false), [categories]);
 
   const memberName = useMemo(() => new Map(members.map((m) => [m.id, m.label])), [members]);
   const queueName = useMemo(() => new Map(queues.map((m) => [m.id, m.label])), [queues]);
@@ -362,9 +373,39 @@ export function TicketsManager({
             <Field label="Assunto" required className="sm:col-span-2">
               <input className="input" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
             </Field>
-            <Field label="Categoria">
-              <input className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Ex.: Financeiro, Comercial" />
-            </Field>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <label className="text-xs font-medium text-zinc-700">Categoria</label>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoriesDrawerOpen(true)}
+                    className="text-[11px] font-semibold text-brand-600 hover:underline"
+                  >
+                    + Nova
+                  </button>
+                )}
+              </div>
+              <select
+                className="input"
+                value={form.category}
+                onChange={(e) => {
+                  if (e.target.value === "__add_new_category__") {
+                    setCategoriesDrawerOpen(true);
+                    return;
+                  }
+                  setForm({ ...form, category: e.target.value });
+                }}
+              >
+                <option value="">Selecionar categoria...</option>
+                {activeCategories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+                {isAdmin && <option value="__add_new_category__">+ Adicionar nova categoria...</option>}
+              </select>
+            </div>
             <Field label="Tipo">
               <select className="input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
                 {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -413,7 +454,7 @@ export function TicketsManager({
           </div>
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-zinc-50 px-3 py-1.5 text-xs">
             <span>Prioridade pela matriz:</span>
-            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${PRIORITY_STYLES[previewPriority]}`}>{previewPriority}</span>
+            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${PRIORITY_STYLES[previewPriority]}`}>{formatPriorityLabel(previewPriority)}</span>
             <span className="text-zinc-500">— SLA aplicado automaticamente.</span>
           </div>
           <Field label="Descrição">
@@ -421,6 +462,17 @@ export function TicketsManager({
           </Field>
         </form>
       </Modal>
+
+      {isAdmin && (
+        <TicketCategoriesDrawer
+          open={categoriesDrawerOpen}
+          onClose={() => setCategoriesDrawerOpen(false)}
+          categories={categories}
+          queues={queues}
+          onCategoriesChange={setCategories}
+          onSelectCreated={(cat) => setForm((f) => ({ ...f, category: cat.name, queueId: f.queueId || cat.default_queue_id || "" }))}
+        />
+      )}
     </div>
   );
 }
