@@ -173,11 +173,13 @@ export async function handleSiteAgentReply(opts: {
       .eq("workspace_id", opts.workspaceId);
     await recordAgentInteraction({
       workspaceId: opts.workspaceId,
-      agentId: agent.id,
+      agentId: (cmsResult.handled ? cmsResult.telemetry?.agente_id : null) ?? agent?.id,
       conversationId: opts.conversationId,
+      contactId: opts.contactId,
       channel: "site",
       question: opts.userMessage,
       answer: rawReply,
+      kbHits: cmsResult.handled ? cmsResult.telemetry?.kb_hits : null,
       startedAt,
     });
   }
