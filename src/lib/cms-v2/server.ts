@@ -182,6 +182,54 @@ export function isItemScheduledActive(item: Pick<Item, "status" | "starts_at" | 
   return true;
 }
 
+const ASSET_KEYS = new Set(["imagem", "image", "logo", "foto", "banner", "poster", "img"]);
+
+/** Normaliza caminhos legados (/<prefixo>/<site>/img/...) ou relativos (img/...) para /cms-sites/<site>/... */
+export function normalizeCmsAssetUrl(raw: unknown, siteSlug: string): unknown {
+  if (typeof raw !== "string") return raw;
+  const v = raw.trim();
+  if (!v) return raw;
+  if (v.startsWith("/cms-sites/")) return v;
+  const escapedSlug = siteSlug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const legacySitePrefix = new RegExp(`^/[^/]+/(${escapedSlug}/img/.+)$`, "i");
+  const m = v.match(legacySitePrefix);
+  if (m) {
+    return `/cms-sites/${m[1]}`;
+  }
+  if (/^(\.\/)?img\//i.test(v)) {
+    const clean = v.replace(/^\.\//, "");
+    return `/cms-sites/${siteSlug}/${clean}`;
+  }
+  return raw;
+}
+
+function normalizeRecordAssets(obj: Record<string, unknown> | null | undefined, siteSlug: string): Record<string, unknown> {
+  if (!obj || typeof obj !== "object") return {};
+  const out: Record<string, unknown> = { ...obj };
+  for (const k of Object.keys(out)) {
+    const val = out[k];
+    if (ASSET_KEYS.has(k) && typeof val === "string") {
+      out[k] = normalizeCmsAssetUrl(val, siteSlug);
+    } else if (k === "images" && val && typeof val === "object" && !Array.isArray(val)) {
+      const imgs: Record<string, unknown> = {};
+      for (const [ik, iv] of Object.entries(val as Record<string, unknown>)) {
+        if (iv && typeof iv === "object" && "v" in (iv as Record<string, unknown>)) {
+          const rec = iv as Record<string, unknown>;
+          imgs[ik] = { ...rec, v: normalizeCmsAssetUrl(rec.v, siteSlug) };
+        } else {
+          imgs[ik] = iv;
+        }
+      }
+      out[k] = imgs;
+    } else if (k === "items" && Array.isArray(val)) {
+      out[k] = val.map((entry) =>
+        entry && typeof entry === "object" ? normalizeRecordAssets(entry as Record<string, unknown>, siteSlug) : entry,
+      );
+    }
+  }
+  return out;
+}
+
 /** Carrega bundle completo público de um site CMS em 1 operação consolidada. */
 export async function loadPublicCmsBundle(
   rawSlug: string,
@@ -239,11 +287,18 @@ export async function loadPublicCmsBundle(
 
   const nowMs = Date.now();
   const rawItems = (itemsRes.data ?? []) as Item[];
-  const items = preview ? rawItems : rawItems.filter((it) => isItemScheduledActive(it, nowMs));
+  const items = (preview ? rawItems : rawItems.filter((it) => isItemScheduledActive(it, nowMs))).map((it) => ({
+    ...it,
+    data: normalizeRecordAssets(it.data as Record<string, unknown>, site.slug),
+  }));
+  const sections = ((sectionsRes.data ?? []) as Section[]).map((sec) => ({
+    ...sec,
+    data: normalizeRecordAssets(sec.data as Record<string, unknown>, site.slug),
+  }));
 
   return {
     site,
-    sections: (sectionsRes.data ?? []) as Section[],
+    sections,
     items,
     nexus: {
       publicKey: pubKeyRes.data?.public_key ? String(pubKeyRes.data.public_key) : null,

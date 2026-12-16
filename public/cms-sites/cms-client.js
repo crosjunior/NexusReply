@@ -33,6 +33,17 @@
     u = String(u || "");
     return /^(https?:|mailto:|tel:|#|\/|\.\/|\.\.\/|img\/)/i.test(u) ? u : "#";
   };
+  var normAsset = function (u, slug) {
+    u = String(u || "").trim();
+    if (!u || u.indexOf("/cms-sites/") === 0) return u;
+    if (slug) {
+      var escSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      var m = u.match(new RegExp("^/[^/]+/(" + escSlug + "/img/.+)$", "i"));
+      if (m) return "/cms-sites/" + m[1];
+      if (/^(\.\/)?img\//i.test(u)) return "/cms-sites/" + slug + "/" + u.replace(/^\.\//, "");
+    }
+    return u;
+  };
   var md = function (s) {
     return esc(s)
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -182,9 +193,9 @@
         });
         return;
       }
-      if (s.type === "native") fill(el, s.data || {});
+      if (s.type === "native") fill(el, s.data || {}, resolvedSlug);
       else render(el, s, items, resolvedSlug);
-      overrides(s.data || {});
+      overrides(s.data || {}, resolvedSlug);
     });
 
     if (box) {
@@ -236,7 +247,7 @@
     document.documentElement.classList.add("cms-ready");
   }
 
-  function overrides(d) {
+  function overrides(d, slug) {
     var T = d.texts || {},
       I = d.images || {};
     Object.keys(T).forEach(function (id) {
@@ -258,12 +269,12 @@
         o = I[id];
       if (!el || !o || !o.v) return;
       el.removeAttribute("srcset");
-      el.src = o.v;
+      el.src = normAsset(o.v, slug);
       if (o.alt != null) el.alt = o.alt;
     });
   }
 
-  function fill(el, d) {
+  function fill(el, d, slug) {
     var title =
       document.getElementById(el.getAttribute("aria-labelledby") || "") ||
       el.querySelector("h1,h2");
@@ -284,9 +295,10 @@
     if (d.lead && lead) lead.textContent = d.lead;
     var img = el.querySelector("[data-cms-img]");
     if (d.image && img) {
+      var imgSrc = normAsset(d.image, slug);
       img.tagName === "IMG"
-        ? (img.src = d.image)
-        : (img.style.backgroundImage = "url('" + d.image.replace(/'/g, "%27") + "')");
+        ? (img.src = imgSrc)
+        : (img.style.backgroundImage = "url('" + imgSrc.replace(/'/g, "%27") + "')");
     }
     if (d.cta_label) {
       var cta = el.querySelector("[data-cms-cta]") || el.querySelector("a.btn");

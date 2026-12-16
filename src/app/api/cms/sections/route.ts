@@ -42,7 +42,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(data ?? []);
   }
 
-  const row = body as Record<string, unknown>;
+  const row = { ...(body as Record<string, unknown>) };
+  if (!row.id) {
+    delete row.id;
+  }
   const { data, error: dbErr } = await db
     .from("cms_sections")
     .upsert(row)
