@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Calendar,
   Camera,
@@ -36,6 +36,7 @@ export function ConnectionsTabs({
   calendarActiveCount,
   routingCount = 0,
   hideRoutingTab = false,
+  hideWebchatTab = false,
   urlParam = "tab",
   slots,
 }: {
@@ -47,12 +48,28 @@ export function ConnectionsTabs({
   calendarActiveCount: number;
   routingCount?: number;
   hideRoutingTab?: boolean;
+  hideWebchatTab?: boolean;
   urlParam?: string;
   slots: Partial<Record<ConnectionTabId, ReactNode>>;
 }) {
   const safeInitial: ConnectionTabId =
-    hideRoutingTab && initialTab === "routing" ? "whatsapp-evo" : initialTab;
+    (hideRoutingTab && initialTab === "routing") || (hideWebchatTab && initialTab === "webchat")
+      ? "whatsapp-evo"
+      : initialTab;
   const [activeTab, setActiveTab] = useState<ConnectionTabId>(safeInitial);
+
+  useEffect(() => {
+    function onNav(ev: Event) {
+      const detail = (ev as CustomEvent<{ tab?: string; subtab?: ConnectionTabId }>).detail;
+      if (detail?.tab === "connections" && detail?.subtab) {
+        if (hideRoutingTab && detail.subtab === "routing") return;
+        if (hideWebchatTab && detail.subtab === "webchat") return;
+        setActiveTab(detail.subtab);
+      }
+    }
+    window.addEventListener("nexus:agents-hub-nav", onNav);
+    return () => window.removeEventListener("nexus:agents-hub-nav", onNav);
+  }, [hideRoutingTab, hideWebchatTab]);
 
   const tabs: TabDef[] = [
     {
@@ -79,14 +96,18 @@ export function ConnectionsTabs({
       activeDot: igActiveCount > 0,
       accentClass: "text-pink-600 dark:text-pink-400",
     },
-    {
-      id: "webchat",
-      label: "Chatbot do Site",
-      icon: Globe,
-      badge: webchatEnabled ? "Ativo" : null,
-      activeDot: webchatEnabled,
-      accentClass: "text-indigo-600 dark:text-indigo-400",
-    },
+    ...(!hideWebchatTab
+      ? [
+          {
+            id: "webchat" as ConnectionTabId,
+            label: "Chatbot do Site",
+            icon: Globe,
+            badge: webchatEnabled ? "Ativo" : null,
+            activeDot: webchatEnabled,
+            accentClass: "text-indigo-600 dark:text-indigo-400",
+          },
+        ]
+      : []),
     {
       id: "calendar",
       label: "Agenda & E-mail",

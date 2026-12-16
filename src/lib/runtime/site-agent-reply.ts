@@ -44,9 +44,11 @@ export async function handleSiteAgentReply(opts: {
   }
 
   const webchatRouting = resolveChannelRouting(null, wsSettings, "webchat");
+  const isMultiArea = webchatRouting.areas.length > 1;
   const agent = await findActiveAgentForChannel(opts.workspaceId, "whatsapp", {
-    preferredAgentId: webchatRouting.agent_id,
+    preferredAgentId: isMultiArea ? null : webchatRouting.agent_id,
     area: webchatRouting.area,
+    areas: webchatRouting.areas,
   });
 
   if (agent && matchesHandoffKeyword(agent, opts.userMessage)) {

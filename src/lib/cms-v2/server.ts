@@ -6,6 +6,7 @@ import { resolveCmsEffectiveRole } from "@/lib/cms/permissions";
 import { invalidarCacheEmpreendimento } from "@/lib/cms/cache";
 import type { CmsPapel } from "@/lib/cms/types";
 import type { Item, Section, Site } from "./types";
+import { isWebchatEnabledForLandingPage } from "./webchat";
 
 export const CMS_MEDIA_BUCKET = "cms-media";
 
@@ -279,7 +280,7 @@ export async function loadPublicCmsBundle(
     wsId
       ? db
           .from("webchat_configs")
-          .select("is_enabled")
+          .select("is_enabled, show_on_landing_pages, landing_page_slugs")
           .eq("workspace_id", wsId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -296,13 +297,22 @@ export async function loadPublicCmsBundle(
     data: normalizeRecordAssets(sec.data as Record<string, unknown>, site.slug),
   }));
 
+  const webchatEnabled = isWebchatEnabledForLandingPage(
+    webchatRes.data as {
+      is_enabled?: boolean | null;
+      show_on_landing_pages?: boolean | null;
+      landing_page_slugs?: string[] | null;
+    } | null,
+    site.slug,
+  );
+
   return {
     site,
     sections,
     items,
     nexus: {
       publicKey: pubKeyRes.data?.public_key ? String(pubKeyRes.data.public_key) : null,
-      webchatEnabled: Boolean(webchatRes.data?.is_enabled),
+      webchatEnabled,
       workspaceId: wsId,
     },
   };

@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { findCmsSiteBySlug } from "@/lib/cms-v2/server";
+import { injectWebchatWidgetScript, isWebchatEnabledForLandingPage } from "@/lib/cms-v2/webchat";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,6 +74,40 @@ export async function GET(
     html = html.replace(/<html([^>]*)>/i, `<html$1 data-cms-site="${safeSlug}" data-nexus-webchat="1">`);
   } else if (site.slug !== layout) {
     html = html.replace(/data-site="[^"]*"/, `data-site="${safeSlug}"`);
+  }
+
+  // Injeta dinamicamente o script do Chatbot do Site quando habilitado para esta Landing Page
+  if (site.workspace_id) {
+    const db = admin();
+    const [cfgRes, keyRes] = await Promise.all([
+      db
+        .from("webchat_configs")
+        .select("is_enabled, show_on_landing_pages, landing_page_slugs")
+        .eq("workspace_id", site.workspace_id)
+        .maybeSingle(),
+      db
+        .from("workspace_public_keys")
+        .select("public_key")
+        .eq("workspace_id", site.workspace_id)
+        .eq("is_active", true)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    const pubKey = keyRes.data?.public_key ? String(keyRes.data.public_key) : "";
+    if (
+      pubKey &&
+      isWebchatEnabledForLandingPage(
+        cfgRes.data as {
+          is_enabled?: boolean | null;
+          show_on_landing_pages?: boolean | null;
+          landing_page_slugs?: string[] | null;
+        } | null,
+        site.slug,
+      )
+    ) {
+      html = injectWebchatWidgetScript(html, pubKey);
+    }
   }
 
   return new NextResponse(html, {

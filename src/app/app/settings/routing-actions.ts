@@ -7,7 +7,7 @@ import { normalizeArea, type ServiceArea } from "@/lib/crm/areas";
 import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 
 export async function saveChannelRoutingAction(input: {
-  channel: "whatsapp" | "instagram";
+  channel: "whatsapp" | "instagram" | "webchat";
   accountId: string;
   areas: ServiceArea[];
   queueId: string | null;
@@ -25,6 +25,7 @@ export async function saveChannelRoutingAction(input: {
     // ("Automático por canal" → agent_id = null) é obrigatório e não pode ser alterado.
     const agentId = areas.length > 1 ? null : (input.agentId || null);
     const empreendimentoId = input.empreendimentoId || null;
+    const routingKey = input.channel === "webchat" ? "webchat" : input.accountId;
 
     // 1. Sempre persiste em workspaces.settings.channel_routing (compatibilidade progressiva)
     const { data: ws } = await db
@@ -41,7 +42,7 @@ export async function saveChannelRoutingAction(input: {
       ...currentSettings,
       channel_routing: {
         ...currentRouting,
-        [input.accountId]: {
+        [routingKey]: {
           area: primaryArea,
           areas,
           queue_id: queueId,
@@ -56,29 +57,31 @@ export async function saveChannelRoutingAction(input: {
       .update({ settings: nextSettings, updated_at: new Date().toISOString() })
       .eq("id", ctx.workspaceId);
 
-    // 2. Atualiza colunas nativas (migration 0013/0014) se existirem no banco
-    const table = input.channel === "whatsapp" ? "whatsapp_accounts" : "ig_accounts";
-    const { error: upErr } = await db
-      .from(table)
-      .update({
-        default_area: primaryArea,
-        default_areas: areas,
-        default_queue_id: queueId,
-        default_agent_id: agentId,
-      })
-      .eq("id", input.accountId)
-      .eq("workspace_id", ctx.workspaceId);
-
-    if (upErr) {
-      await db
+    // 2. Atualiza colunas nativas (migration 0013/0014) para contas WhatsApp e Instagram
+    if (input.channel === "whatsapp" || input.channel === "instagram") {
+      const table = input.channel === "whatsapp" ? "whatsapp_accounts" : "ig_accounts";
+      const { error: upErr } = await db
         .from(table)
         .update({
           default_area: primaryArea,
+          default_areas: areas,
           default_queue_id: queueId,
           default_agent_id: agentId,
         })
         .eq("id", input.accountId)
         .eq("workspace_id", ctx.workspaceId);
+
+      if (upErr) {
+        await db
+          .from(table)
+          .update({
+            default_area: primaryArea,
+            default_queue_id: queueId,
+            default_agent_id: agentId,
+          })
+          .eq("id", input.accountId)
+          .eq("workspace_id", ctx.workspaceId);
+      }
     }
 
     invalidateWorkspaceCache(ctx.workspaceId);

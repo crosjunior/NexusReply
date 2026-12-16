@@ -13,6 +13,8 @@ import {
   Lock,
   Clock,
   Camera,
+  Info,
+  Radio,
 } from "lucide-react";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
@@ -29,6 +31,11 @@ import { disconnectAccount } from "../actions";
 import { listEvolutionConnections } from "../settings/evolution-actions";
 import { AgentDashboardButton } from "@/components/agents/AgentDashboardButton";
 import { AgentsHubTabs, type AgentsHubTabKey } from "@/components/agents/AgentsHubTabs";
+import {
+  ChannelsConfigPanel,
+  type ChannelSubtabKey,
+  type UnifiedChannelItem,
+} from "@/components/agents/ChannelsConfigPanel";
 import { ConfirmActionButton } from "@/components/ui/ConfirmActionButton";
 import { EvolutionWhatsAppCard } from "@/components/settings/EvolutionWhatsAppCard";
 import { WhatsAppCard } from "@/components/settings/WhatsAppCard";
@@ -36,16 +43,15 @@ import {
   CalendarConnectionsCard,
   type CalendarConnectionSummary,
 } from "@/components/settings/CalendarConnectionsCard";
-import { WebchatConnectionCard } from "@/components/settings/WebchatConnectionCard";
+import {
+  WebchatConnectionCard,
+  type ConnectedWhatsappNumberOption,
+} from "@/components/settings/WebchatConnectionCard";
 import {
   InstagramTestControls,
   type IgTestContact,
 } from "@/components/settings/InstagramTestButton";
-import {
-  ChannelRoutingCard,
-  type RoutingAgentOption,
-  type RoutingChannelItem,
-} from "@/components/settings/ChannelRoutingCard";
+import type { RoutingAgentOption } from "@/components/settings/ChannelRoutingCard";
 import {
   ConnectionsTabs,
   type ConnectionTabId,
@@ -57,8 +63,13 @@ const VALID_CONN_SUBTABS: readonly ConnectionTabId[] = [
   "whatsapp-evo",
   "whatsapp-meta",
   "instagram",
-  "webchat",
   "calendar",
+];
+
+const VALID_CHANNEL_SUBTABS: readonly ChannelSubtabKey[] = [
+  "whatsapp",
+  "instagram",
+  "webchat",
 ];
 
 export default async function AgentsPage({
@@ -66,6 +77,7 @@ export default async function AgentsPage({
 }: {
   searchParams?: Promise<{
     tab?: string;
+    channel?: string;
     subtab?: string;
     connected?: string;
     error?: string;
@@ -142,7 +154,11 @@ export default async function AgentsPage({
       .eq("ativo", true)
       .order("ordem", { ascending: true })
       .order("nome", { ascending: true }),
-    db.from("webchat_configs").select("is_enabled").eq("workspace_id", workspaceId).maybeSingle(),
+    db
+      .from("webchat_configs")
+      .select("is_enabled, show_on_landing_pages, landing_page_slugs")
+      .eq("workspace_id", workspaceId)
+      .maybeSingle(),
   ]);
 
   const list = agentsRes.data ?? [];
@@ -157,41 +173,80 @@ export default async function AgentsPage({
   const waWebhookUrl = `${env.appUrl}/api/webhooks/whatsapp`;
   const wsSettings = (wsRes.data?.settings as Record<string, unknown> | null) ?? null;
 
-  const routingChannels: RoutingChannelItem[] = [
-    ...(allWaRes.data ?? []).map((wa) => {
-      const rule = resolveChannelRouting({ id: wa.id as string }, wsSettings, wa.id as string);
+  const webchatEnabled = Boolean(webchatRes.data?.is_enabled);
+  const webchatLpCount =
+    webchatRes.data?.show_on_landing_pages && Array.isArray(webchatRes.data?.landing_page_slugs)
+      ? webchatRes.data.landing_page_slugs.length
+      : 0;
+
+  const whatsappChannels: UnifiedChannelItem[] = (allWaRes.data ?? []).map((wa) => {
+    const rule = resolveChannelRouting({ id: wa.id as string }, wsSettings, wa.id as string);
+    const isEvo = wa.provider === "evolution";
+    return {
+      id: wa.id as string,
+      channel: "whatsapp",
+      label:
+        (wa.name as string) ||
+        (wa.display_phone_number as string) ||
+        (wa.phone_number_id as string),
+      subtitle:
+        (wa.display_phone_number as string) || (isEvo ? "Evolution API" : "Meta Cloud API"),
+      connectionLabel: isEvo ? "Evolution API · Conectada" : "Meta Cloud API · Conectada",
+      connectionSubtab: isEvo ? "whatsapp-evo" : "whatsapp-meta",
+      areas: rule.areas,
+      queueId: rule.queue_id ?? null,
+      agentId: rule.agent_id ?? null,
+      empreendimentoId: rule.empreendimento_id ?? null,
+    };
+  });
+
+  const instagramChannels: UnifiedChannelItem[] = accounts
+    .filter((ig) => ig.status === "active")
+    .map((ig) => {
+      const rule = resolveChannelRouting({ id: ig.id as string }, wsSettings, ig.id as string);
       return {
-        id: wa.id as string,
-        channel: "whatsapp" as const,
-        label:
-          (wa.name as string) ||
-          (wa.display_phone_number as string) ||
-          (wa.phone_number_id as string),
-        subtitle:
-          (wa.display_phone_number as string) ||
-          (wa.provider === "evolution" ? "Evolution API" : "Meta Cloud API"),
+        id: ig.id as string,
+        channel: "instagram",
+        label: `@${ig.username}`,
+        subtitle: (ig.name as string) || "Instagram Direct",
+        connectionLabel: "Instagram OAuth · Conectada",
+        connectionSubtab: "instagram",
         areas: rule.areas,
         queueId: rule.queue_id ?? null,
         agentId: rule.agent_id ?? null,
         empreendimentoId: rule.empreendimento_id ?? null,
       };
-    }),
-    ...accounts
-      .filter((ig) => ig.status === "active")
-      .map((ig) => {
-        const rule = resolveChannelRouting({ id: ig.id as string }, wsSettings, ig.id as string);
-        return {
-          id: ig.id as string,
-          channel: "instagram" as const,
-          label: `@${ig.username}`,
-          subtitle: (ig.name as string) || "Instagram Direct",
-          areas: rule.areas,
-          queueId: rule.queue_id ?? null,
-          agentId: rule.agent_id ?? null,
-          empreendimentoId: rule.empreendimento_id ?? null,
-        };
-      }),
-  ];
+    });
+
+  const webchatRule = resolveChannelRouting(null, wsSettings, "webchat");
+  const webchatChannel: UnifiedChannelItem = {
+    id: "webchat",
+    channel: "webchat",
+    label: "Chatbot do Site & Landing Pages",
+    subtitle:
+      webchatEnabled && webchatLpCount > 0
+        ? `Widget ativo · Publicado em ${webchatLpCount} Landing ${webchatLpCount === 1 ? "Page" : "Pages"}`
+        : webchatEnabled
+          ? "Widget ativo · Incorporável em sites externos e Landing Pages"
+          : "Widget desativado · Ative abaixo para exibir no site ou Landing Pages",
+    connectionLabel: webchatEnabled ? "Widget Ativo" : "Widget Inativo",
+    areas: webchatRule.areas,
+    queueId: webchatRule.queue_id ?? null,
+    agentId: webchatRule.agent_id ?? null,
+    empreendimentoId: webchatRule.empreendimento_id ?? null,
+  };
+
+  const seenWaDigits = new Set<string>();
+  const connectedWhatsappNumbers: ConnectedWhatsappNumberOption[] = [];
+  for (const wa of allWaRes.data ?? []) {
+    const digits = String(wa.display_phone_number || "").replace(/\D/g, "");
+    if (digits.length < 8 || seenWaDigits.has(digits)) continue;
+    seenWaDigits.add(digits);
+    connectedWhatsappNumbers.push({
+      label: String(wa.name || wa.display_phone_number || digits),
+      number: digits,
+    });
+  }
 
   const routingAgents: RoutingAgentOption[] = list.map((a) => {
     const guardrails = (a.guardrails || {}) as AgentGuardrails;
@@ -205,19 +260,32 @@ export default async function AgentsPage({
     };
   });
 
-  const webchatEnabled = Boolean(webchatRes.data?.is_enabled);
   const evoActiveCount = evoConnections.filter((c) => c.status === "open").length;
   const metaActiveCount = cloudAccounts.filter((c) => c.status === "active").length;
   const igActiveCount = accounts.filter((a) => a.status === "active").length;
+  const activeChannelsCount =
+    whatsappChannels.length + instagramChannels.length + (webchatEnabled ? 1 : 0);
   const activeConnectionsCount =
-    evoActiveCount + metaActiveCount + igActiveCount + (webchatEnabled ? 1 : 0) + calendarConnections.length;
+    evoActiveCount + metaActiveCount + igActiveCount + calendarConnections.length;
 
-  const initialHubTab: AgentsHubTabKey =
-    sp.tab === "connections" || sp.tab === "routing" || sp.tab === "agents"
-      ? sp.tab
-      : sp.connected || sp.error
+  const isLegacyWebchatLink = sp.subtab === "webchat";
+  const initialHubTab: AgentsHubTabKey = isLegacyWebchatLink
+    ? "channels"
+    : sp.tab === "channels" || sp.tab === "routing"
+      ? "channels"
+      : sp.tab === "connections"
         ? "connections"
-        : "agents";
+        : sp.tab === "agents"
+          ? "agents"
+          : sp.connected || sp.error
+            ? "connections"
+            : "agents";
+
+  const initialChannelSubtab: ChannelSubtabKey = isLegacyWebchatLink
+    ? "webchat"
+    : sp.channel && (VALID_CHANNEL_SUBTABS as readonly string[]).includes(sp.channel)
+      ? (sp.channel as ChannelSubtabKey)
+      : "whatsapp";
 
   const initialConnSubtab: ConnectionTabId =
     sp.subtab && (VALID_CONN_SUBTABS as readonly string[]).includes(sp.subtab)
@@ -504,7 +572,15 @@ export default async function AgentsPage({
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <div className="font-semibold text-sm text-zinc-900">@{a.username}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-sm text-zinc-900">@{a.username}</span>
+                  {a.status === "active" && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                      <Radio className="h-2.5 w-2.5" />
+                      Em uso no canal Instagram
+                    </span>
+                  )}
+                </div>
                 <div className="text-xs text-zinc-500">
                   {a.status === "active" ? (
                     <span className="text-emerald-600 font-medium">● Conectada e ativa</span>
@@ -575,37 +651,58 @@ export default async function AgentsPage({
   );
 
   const connectionsPanel = (
-    <ConnectionsTabs
-      initialTab={initialConnSubtab}
-      urlParam="subtab"
-      hideRoutingTab
-      evoActiveCount={evoActiveCount}
-      metaActiveCount={metaActiveCount}
-      igActiveCount={igActiveCount}
-      webchatEnabled={webchatEnabled}
-      calendarActiveCount={calendarConnections.length}
-      slots={{
-        "whatsapp-evo": <EvolutionWhatsAppCard initialConnections={evoConnections} />,
-        "whatsapp-meta": (
-          <WhatsAppCard
-            accounts={cloudAccounts}
-            webhookUrl={waWebhookUrl}
-            verifyToken={env.waVerifyToken || env.igVerifyToken}
-          />
-        ),
-        instagram: instagramPanel,
-        webchat: <WebchatConnectionCard appUrl={env.appUrl} />,
-        calendar: <CalendarConnectionsCard connections={calendarConnections} />,
-      }}
-    />
+    <div className="space-y-5">
+      <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5 text-xs text-zinc-700 flex items-start gap-2.5">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+        <p>
+          <strong>Infraestrutura de Conexões:</strong> pareie aqui seus números de WhatsApp (Evolution API ou Meta Oficial), contas do Instagram e agendas/e-mails. Depois, use a aba{" "}
+          <strong>Canais de Atendimento</strong> para escolher quais áreas, fila padrão e agente IA atenderão cada conexão.
+        </p>
+      </div>
+
+      <ConnectionsTabs
+        initialTab={initialConnSubtab}
+        urlParam="subtab"
+        hideRoutingTab
+        hideWebchatTab
+        evoActiveCount={evoActiveCount}
+        metaActiveCount={metaActiveCount}
+        igActiveCount={igActiveCount}
+        webchatEnabled={webchatEnabled}
+        calendarActiveCount={calendarConnections.length}
+        slots={{
+          "whatsapp-evo": <EvolutionWhatsAppCard initialConnections={evoConnections} />,
+          "whatsapp-meta": (
+            <WhatsAppCard
+              accounts={cloudAccounts}
+              webhookUrl={waWebhookUrl}
+              verifyToken={env.waVerifyToken || env.igVerifyToken}
+            />
+          ),
+          instagram: instagramPanel,
+          calendar: <CalendarConnectionsCard connections={calendarConnections} />,
+        }}
+      />
+    </div>
   );
 
-  const routingPanel = (
-    <ChannelRoutingCard
-      channels={routingChannels}
+  const channelsPanel = (
+    <ChannelsConfigPanel
+      initialChannel={initialChannelSubtab}
+      whatsappChannels={whatsappChannels}
+      instagramChannels={instagramChannels}
+      webchatChannel={webchatChannel}
+      webchatEnabled={webchatEnabled}
       queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
       agents={routingAgents}
       empreendimentos={(empRes.error ? [] : (empRes.data ?? [])) as { id: string; nome: string }[]}
+      webchatConfigSlot={
+        <WebchatConnectionCard
+          appUrl={env.appUrl}
+          connectedWhatsappNumbers={connectedWhatsappNumbers}
+          compactHeader
+        />
+      }
     />
   );
 
@@ -614,10 +711,10 @@ export default async function AgentsPage({
       <div>
         <h1 className="text-2xl font-bold text-zinc-900 flex items-center gap-2">
           <Bot className="h-6 w-6 text-brand-600" />
-          Agentes IA, Conexões &amp; Roteamento
+          Agentes, Canais &amp; Conexões
         </h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Centralize seus agentes de IA, conexões de WhatsApp, Instagram, Chatbot e Agenda, e o roteamento inteligente por canal em um único lugar.
+          Gerencie seus agentes de IA, configure o roteamento de cada canal de atendimento (WhatsApp, Instagram e Chatbot do Site) e pareie suas conexões técnicas.
         </p>
       </div>
 
@@ -635,11 +732,11 @@ export default async function AgentsPage({
         canViewAgents={canViewAgents}
         canViewChannels={canViewChannels}
         activeAgentsCount={activeAgents.length}
+        activeChannelsCount={activeChannelsCount}
         activeConnectionsCount={activeConnectionsCount}
-        routingChannelsCount={routingChannels.length}
         agentsSlot={agentsPanel}
+        channelsSlot={channelsPanel}
         connectionsSlot={connectionsPanel}
-        routingSlot={routingPanel}
       />
     </div>
   );

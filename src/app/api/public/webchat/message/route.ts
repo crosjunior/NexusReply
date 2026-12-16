@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { admin } from "@/lib/supabase/admin";
-import { applyAreaTag } from "@/lib/crm/areas";
+import { applyAreaTag, resolveChannelRouting } from "@/lib/crm/areas";
 import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
 import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
@@ -143,6 +143,9 @@ export async function POST(req: NextRequest) {
       .eq("workspace_id", wsId);
   }
 
+  const wsSettings = await loadWorkspaceSettingsCached(wsId);
+  const webchatRouting = resolveChannelRouting(null, wsSettings, "webchat");
+
   let { data: conv } = await db
     .from("conversations")
     .select("id")
@@ -151,19 +154,23 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
 
   if (!conv?.id) {
+    const convPayload: Record<string, unknown> = {
+      workspace_id: wsId,
+      contact_id: contact.id,
+      channel: "site",
+      status: "bot",
+      area: webchatRouting.area,
+      conv_tags: applyAreaTag([], webchatRouting.area),
+      last_message_at: nowIso,
+      last_message_preview: parsed.data.text.slice(0, 140),
+      unread_count: 1,
+    };
+    if (webchatRouting.queue_id) convPayload.queue_id = webchatRouting.queue_id;
+    if (webchatRouting.empreendimento_id) convPayload.empreendimento_id = webchatRouting.empreendimento_id;
+
     const { data: createdConv, error } = await db
       .from("conversations")
-      .insert({
-        workspace_id: wsId,
-        contact_id: contact.id,
-        channel: "site",
-        status: "bot",
-        area: "commercial",
-        conv_tags: applyAreaTag([], "commercial"),
-        last_message_at: nowIso,
-        last_message_preview: parsed.data.text.slice(0, 140),
-        unread_count: 1,
-      })
+      .insert(convPayload)
       .select("id")
       .single();
     if (error) {
@@ -192,13 +199,12 @@ export async function POST(req: NextRequest) {
 
   if (isNewContact) {
     try {
-      const wsSettings = await loadWorkspaceSettingsCached(wsId);
       await ensureAutoDealForContact({
         workspaceId: wsId,
         contactId: contact.id,
         conversationId: conv.id,
         channel: "site",
-        area: "commercial",
+        area: webchatRouting.area,
         contactName: contact.name,
         settings: wsSettings,
       });

@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 export const dynamic = "force-dynamic";
 
 /**
- * Compatibilidade retroativa: Conexões e Roteamento agora vivem em abas dedicadas
- * dentro de `/app/agents` (`Agentes | Conexões | Roteamento por Canal`).
+ * Compatibilidade retroativa: Canais de Atendimento e Conexões agora vivem em abas
+ * dedicadas dentro de `/app/agents` (`Agentes | Canais de Atendimento | Conexões`).
  * Preserva parâmetros de callback OAuth (`connected`, `error`, `tab`).
  */
 export default async function SettingsRedirectPage({
@@ -15,15 +15,17 @@ export default async function SettingsRedirectPage({
   const { connected, error, tab } = await searchParams;
   const params = new URLSearchParams();
 
-  if (tab === "routing") {
-    params.set("tab", "routing");
+  if (tab === "routing" || tab === "channels") {
+    params.set("tab", "channels");
+  } else if (tab === "webchat") {
+    params.set("tab", "channels");
+    params.set("channel", "webchat");
   } else {
     params.set("tab", "connections");
     if (
       tab === "whatsapp-evo" ||
       tab === "whatsapp-meta" ||
       tab === "instagram" ||
-      tab === "webchat" ||
       tab === "calendar"
     ) {
       params.set("subtab", tab);
