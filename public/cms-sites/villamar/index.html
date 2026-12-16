@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="scroll-smooth">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Versão de apresentação: fora dos buscadores -->
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+<meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+<script src="/cms-sites/cms-client.js" data-site="villamar" data-nexus-webchat="1" defer></script>
+<title>Grupo Mendes | 50 anos construindo o futuro do Litoral Paulista</title>
+<meta name="description" content="Grupo Mendes: shopping centers, incorporação, hotelaria, mídia e energia. 50 anos transformando o Litoral Paulista. Conheça o Villamar Shopping, o maior lançamento comercial da Baixada Santista.">
+<link rel="icon" href="/cms-sites/villamar/img/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700;800&family=Lato:wght@300;400;700;900&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: { display: ['Sora','sans-serif'], sans: ['Lato','sans-serif'] },
+      colors: {
+        navy: { 950:'#00101B', 900:'#001826', 800:'#002741', 700:'#06365A', 600:'#0C4A78' },
+        brand: { DEFAULT:'#009BDB', 400:'#33B6EA', 300:'#7FD3F5' },
+        aqua: '#00D1C1',
+        gold: { DEFAULT:'#D4B45A', 300:'#F0E08A', 600:'#A8873A' },
+        coral: '#E8783C',
+        mist: '#F3F7FA'
+      }
+    }
+  }
+}
+</script>
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  :root{ --brand:#009BDB; --aqua:#00D1C1; --gold:#D4B45A; --navy:#002741; }
+  html,body{ background:#00101B; }
+  body{ font-family:Lato,sans-serif; color:#E6EEF4; overflow-x:hidden; }
+  ::selection{ background:#009BDB; color:#fff; }
+
+  /* Gradients & text */
+  .text-grad{ background:linear-gradient(100deg,#7FD3F5 0%,#009BDB 40%,#00D1C1 70%,#F0E08A 100%); -webkit-background-clip:text; background-clip:text; color:transparent; background-size:200% auto; animation:shine 8s linear infinite; }
+  .text-gold{ background:linear-gradient(100deg,#A8873A,#F0E08A 45%,#D4B45A 60%,#A8873A); -webkit-background-clip:text; background-clip:text; color:transparent; background-size:200% auto; animation:shine 6s linear infinite; }
+  @keyframes shine{ to{ background-position:200% center; } }
+
+  /* Background textures */
+  .grid-bg{ background-image:linear-gradient(rgba(127,211,245,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(127,211,245,.06) 1px,transparent 1px); background-size:64px 64px; mask-image:radial-gradient(ellipse at center,#000 30%,transparent 75%); }
+  .noise::after{ content:""; position:absolute; inset:0; pointer-events:none; opacity:.05; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  .orb{ position:absolute; border-radius:9999px; filter:blur(80px); opacity:.45; animation:float 14s ease-in-out infinite; pointer-events:none; }
+  @keyframes float{ 0%,100%{ transform:translate(0,0) scale(1);} 50%{ transform:translate(40px,-30px) scale(1.08);} }
+
+  /* Glass */
+  .glass{ background:linear-gradient(145deg,rgba(255,255,255,.07),rgba(255,255,255,.02)); border:1px solid rgba(255,255,255,.09); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
+
+  /* Spotlight card */
+  .spot{ position:relative; isolation:isolate; overflow:hidden; }
+  .spot::before{ content:""; position:absolute; inset:0; z-index:-1; opacity:0; transition:opacity .4s; background:radial-gradient(500px circle at var(--mx,50%) var(--my,50%),rgba(0,155,219,.22),transparent 45%); }
+  .spot:hover::before{ opacity:1; }
+  .spot::after{ content:""; position:absolute; inset:0; border-radius:inherit; padding:1px; z-index:-1; background:radial-gradient(380px circle at var(--mx,50%) var(--my,50%),rgba(0,209,193,.9),rgba(0,155,219,.25) 35%,transparent 60%); -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; opacity:0; transition:opacity .4s; }
+  .spot:hover::after{ opacity:1; }
+
+  /* Tilt */
+  [data-tilt]{ transform-style:preserve-3d; transition:transform .25s ease; will-change:transform; }
+
+  /* Reveal */
+  [data-reveal]{ opacity:0; transform:translateY(36px); transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1); }
+  [data-reveal="left"]{ transform:translateX(-50px); }
+  [data-reveal="right"]{ transform:translateX(50px); }
+  [data-reveal="zoom"]{ transform:scale(.92); }
+  [data-reveal].in{ opacity:1; transform:none; }
+
+  /* Split headline */
+  .split .w{ display:inline-block; overflow:hidden; vertical-align:top; padding-bottom:.08em; }
+  .split .w > span{ display:inline-block; transform:translateY(110%); transition:transform 1s cubic-bezier(.2,.8,.2,1); }
+  .split.in .w > span{ transform:none; }
+
+  /* Hero slides */
+  .slide{ position:absolute; inset:0; opacity:0; transition:opacity 1.6s ease; }
+  .slide.on{ opacity:1; }
+  .slide img{ width:100%; height:100%; object-fit:cover; transform:scale(1.15); }
+  .slide.on img{ animation:kb 9s ease-out forwards; }
+  @keyframes kb{ from{ transform:scale(1.15) translate(0,0);} to{ transform:scale(1.02) translate(-1.5%,-1%);} }
+
+  /* Marquee */
+  .marquee{ display:flex; width:max-content; animation:mq 40s linear infinite; }
+  .marquee:hover{ animation-play-state:paused; }
+  @keyframes mq{ to{ transform:translateX(-50%);} }
+
+  /* Animated icons */
+  .ico svg{ transition:transform .5s cubic-bezier(.3,1.6,.5,1); }
+  .group:hover .ico svg{ transform:rotate(-8deg) scale(1.15); }
+  .ico-draw svg *{ stroke-dasharray:120; stroke-dashoffset:0; }
+  .group:hover .ico-draw svg *{ animation:draw 1.2s ease forwards; }
+  @keyframes draw{ from{ stroke-dashoffset:120;} to{ stroke-dashoffset:0;} }
+  .ico-pulse{ position:relative; }
+  .ico-pulse::after{ content:""; position:absolute; inset:-6px; border-radius:inherit; border:1px solid rgba(0,209,193,.5); opacity:0; }
+  .group:hover .ico-pulse::after{ animation:ping 1.2s ease-out infinite; }
+  @keyframes ping{ from{ transform:scale(.85); opacity:.9;} to{ transform:scale(1.35); opacity:0;} }
+
+  /* Buttons */
+  .btn{ position:relative; overflow:hidden; isolation:isolate; display:inline-flex; align-items:center; gap:.6rem; border-radius:9999px; font-family:Sora,sans-serif; font-weight:600; transition:transform .3s, box-shadow .3s; }
+  .btn-primary{ background:linear-gradient(110deg,#009BDB,#00D1C1); color:#00101B; box-shadow:0 10px 40px -10px rgba(0,155,219,.7); }
+  .btn-primary::before{ content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(110deg,#F0E08A,#D4B45A); transform:translateX(-101%); transition:transform .5s cubic-bezier(.7,0,.2,1); }
+  .btn-primary:hover::before{ transform:none; }
+  .btn-ghost{ border:1px solid rgba(255,255,255,.25); color:#fff; }
+  .btn-ghost:hover{ background:rgba(255,255,255,.08); border-color:#00D1C1; }
+  .btn .arr{ transition:transform .35s; }
+  .btn:hover .arr{ transform:translateX(5px) rotate(-45deg); }
+
+  /* Underline links */
+  .nav-link{ position:relative; }
+  .nav-link::after{ content:""; position:absolute; left:0; bottom:-6px; height:2px; width:100%; background:linear-gradient(90deg,#009BDB,#00D1C1); transform:scaleX(0); transform-origin:right; transition:transform .4s; }
+  .nav-link:hover::after,.nav-link.active::after{ transform:scaleX(1); transform-origin:left; }
+
+  /* Image zoom on hover */
+  .zoom img{ transition:transform 1.2s cubic-bezier(.2,.7,.2,1), filter .6s; }
+  .group:hover .zoom img, .zoom:hover img{ transform:scale(1.08); }
+
+  /* Scroll progress */
+  #progress{ transform-origin:left; transform:scaleX(0); }
+
+  /* Timeline scroller */
+  .hscroll{ scrollbar-width:none; cursor:grab; }
+  .hscroll::-webkit-scrollbar{ display:none; }
+  .hscroll.drag{ cursor:grabbing; }
+
+  /* Tabs */
+  .tab[aria-selected="true"]{ background:linear-gradient(110deg,#009BDB,#00D1C1); color:#00101B; border-color:transparent; }
+
+  /* Form */
+  .field{ width:100%; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.12); border-radius:14px; padding:.95rem 1.1rem; color:#fff; outline:none; transition:border-color .3s, background .3s, box-shadow .3s; }
+  .field:focus{ border-color:#00D1C1; background:rgba(0,209,193,.06); box-shadow:0 0 0 4px rgba(0,209,193,.12); }
+  .field::placeholder{ color:rgba(230,238,244,.45); }
+  select.field option{ background:#001826; }
+  .chip{ border:1px solid rgba(255,255,255,.15); border-radius:9999px; padding:.55rem 1rem; font-size:.9rem; transition:all .25s; cursor:pointer; }
+  .chip:hover{ border-color:#00D1C1; }
+  .chip.sel{ background:linear-gradient(110deg,#009BDB,#00D1C1); color:#00101B; border-color:transparent; font-weight:700; }
+
+  /* Light sections */
+  .light{ background:#F3F7FA; color:#0B2236; }
+  .light .muted{ color:#4A6278; }
+
+  /* Cursor glow */
+  #cursor{ position:fixed; width:420px; height:420px; border-radius:50%; pointer-events:none; z-index:1; background:radial-gradient(circle,rgba(0,155,219,.10),transparent 60%); transform:translate(-50%,-50%); transition:opacity .3s; }
+
+  /* Scroll cue */
+  .mouse{ width:24px; height:38px; border:2px solid rgba(255,255,255,.5); border-radius:14px; position:relative; }
+  .mouse::after{ content:""; position:absolute; left:50%; top:7px; width:4px; height:8px; margin-left:-2px; border-radius:2px; background:#00D1C1; animation:wheel 1.8s infinite; }
+  @keyframes wheel{ 0%{ opacity:1; transform:translateY(0);} 100%{ opacity:0; transform:translateY(12px);} }
+
+  /* Rotating ring */
+  .ring-spin{ animation:spin 30s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg);} }
+
+  /* Shimmer border card */
+  .border-anim{ position:relative; }
+  .border-anim::before{ content:""; position:absolute; inset:-1px; border-radius:inherit; padding:1px; background:conic-gradient(from var(--a,0deg),transparent 0 70%,#00D1C1 80%,#F0E08A 90%,transparent 100%); -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; animation:rot 5s linear infinite; }
+  @property --a{ syntax:'<angle>'; initial-value:0deg; inherits:false; }
+  @keyframes rot{ to{ --a:360deg; } }
+
+  /* Toast */
+  #toast{ left:50%; transform:translate(-50%,160%); opacity:0; visibility:hidden; transition:transform .5s cubic-bezier(.2,.8,.2,1),opacity .4s,visibility .4s; }
+  #toast.show{ transform:translate(-50%,0); opacity:1; visibility:visible; }
+
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{ animation:none !important; transition:none !important; }
+    [data-reveal]{ opacity:1; transform:none; }
+    .split .w > span{ transform:none; }
+  }
+</style>
+</head>
+<body class="antialiased">
+
+<script>window.__IMG={"brisamar": "/cms-sites/villamar/img/brisamar.webp", "corporate": "/cms-sites/villamar/img/corporate.webp", "corporate2": "/cms-sites/villamar/img/corporate2.webp", "logo_white": "/cms-sites/villamar/img/logo_white.webp", "praiamar_ext": "/cms-sites/villamar/img/praiamar_ext.webp", "praiamar_int": "/cms-sites/villamar/img/praiamar_int.webp", "selo50": "/cms-sites/villamar/img/selo50.webp", "tower_navegantes": "/cms-sites/villamar/img/tower_navegantes.webp", "villamar_logo_white": "/cms-sites/villamar/img/villamar_logo_white.webp", "vm_aerial": "/cms-sites/villamar/img/vm_aerial.webp", "vm_atrium": "/cms-sites/villamar/img/vm_atrium.webp", "vm_corridor": "/cms-sites/villamar/img/vm_corridor.webp", "vm_entrance": "/cms-sites/villamar/img/vm_entrance.webp", "vm_ext2": "/cms-sites/villamar/img/vm_ext2.webp", "vm_food": "/cms-sites/villamar/img/vm_food.webp"};document.querySelectorAll("[data-k]").forEach(function(i){i.src=window.__IMG[i.dataset.k]});</script>
+<div id="cursor" class="hidden lg:block"></div>
+<div id="progress" class="fixed top-0 left-0 right-0 h-[3px] z-[70] bg-gradient-to-r from-brand via-aqua to-gold-300"></div>
+
+<!-- ============ HEADER ============ -->
+<header id="hdr" class="fixed top-0 inset-x-0 z-[60] transition-all duration-500">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8">
+    <div id="hdrInner" class="mt-4 flex items-center justify-between rounded-2xl px-4 lg:px-6 py-3 transition-all duration-500">
+      <a href="#top" data-go class="flex items-center gap-3 shrink-0" aria-label="Grupo Mendes — início">
+        <img data-k="logo_white" alt="Grupo Mendes" class="h-10 w-auto">
+      </a>
+      <nav class="hidden lg:flex items-center gap-7 text-[15px] font-display text-white/80">
+        <a href="#villamar" data-go class="nav-link hover:text-white">Villamar</a>
+        <a href="#atuacao" data-go class="nav-link hover:text-white">Atuação</a>
+        <a href="#malls" data-go class="nav-link hover:text-white">Malls</a>
+        <a href="#incorporacoes" data-go class="nav-link hover:text-white">Incorporações</a>
+        <a href="#bts" data-go class="nav-link hover:text-white">Built to Suit</a>
+        <a href="#grupo" data-go class="nav-link hover:text-white">O Grupo</a>
+        <div class="relative group">
+          <button class="nav-link hover:text-white flex items-center gap-1">Portais <i data-lucide="chevron-down" class="w-4 h-4 transition group-hover:rotate-180"></i></button>
+          <div class="absolute right-0 top-full pt-4 opacity-0 invisible translate-y-2 group-hover:opacity-100 group-hover:visible group-hover:translate-y-0 transition-all duration-300">
+            <div class="glass rounded-2xl p-2 w-64 bg-navy-900/95 shadow-2xl">
+              <a target="_blank" rel="noopener" href="https://www.intranetmall.com/praiamarshopping/" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-white/5"><i data-lucide="store" class="w-4 h-4 text-brand"></i>Portal Praiamar Shopping</a>
+              <a target="_blank" rel="noopener" href="https://www.intranetmall.com/brisamarshopping/" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-white/5"><i data-lucide="store" class="w-4 h-4 text-brand"></i>Portal Brisamar Shopping</a>
+              <a target="_blank" rel="noopener" href="https://www.intranetmall.com/praiamarcorporate/" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-white/5"><i data-lucide="building-2" class="w-4 h-4 text-brand"></i>Portal Praiamar Corporate</a>
+              <a target="_blank" rel="noopener" href="https://www.intranetmall.com/cms-sites/" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-white/5"><i data-lucide="key-round" class="w-4 h-4 text-brand"></i>Imóveis Grupo Mendes</a>
+              <a target="_blank" rel="noopener" href="https://portaldocliente.construtoramiramar.com.br/" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-white/5"><i data-lucide="user-round" class="w-4 h-4 text-brand"></i>Portal Cliente Miramar</a>
+            </div>
+          </div>
+        </div>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="#contato" data-go class="btn btn-primary hidden sm:inline-flex px-5 py-2.5 text-sm">Fale com o comercial <i data-lucide="arrow-right" class="arr w-4 h-4"></i></a>
+        <button id="menuBtn" class="lg:hidden w-11 h-11 grid place-items-center rounded-xl glass" aria-label="Abrir menu"><i data-lucide="menu" class="w-5 h-5"></i></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- Mobile menu -->
+<div id="mnav" class="fixed inset-0 z-[80] bg-navy-950/97 backdrop-blur-xl opacity-0 invisible transition-all duration-500 lg:hidden">
+  <div class="flex justify-between items-center p-6">
+    <img data-k="logo_white" alt="Grupo Mendes" class="h-10">
+    <button id="menuClose" class="w-11 h-11 grid place-items-center rounded-xl glass" aria-label="Fechar menu"><i data-lucide="x" class="w-5 h-5"></i></button>
+  </div>
+  <nav class="px-8 mt-6 flex flex-col gap-5 font-display text-3xl font-semibold">
+    <a href="#villamar" data-go>Villamar Shopping</a>
+    <a href="#atuacao" data-go>Atuação</a>
+    <a href="#malls" data-go>Malls</a>
+    <a href="#incorporacoes" data-go>Incorporações</a>
+    <a href="#bts" data-go>Built to Suit</a>
+    <a href="#imoveis" data-go>Imóveis disponíveis</a>
+    <a href="#grupo" data-go>O Grupo</a>
+    <a href="#contato" data-go class="text-grad">Contato</a>
+  </nav>
+</div>
+
+<main id="top">
+
+<!-- ============ HERO ============ -->
+<section id="inicio" class="relative min-h-[100svh] flex items-end overflow-hidden noise">
+  <div id="slides" class="absolute inset-0">
+    <div class="slide on" data-caption="Villamar Shopping · Praia Grande · 2027"><img data-k="vm_ext2" alt="Fachada do Villamar Shopping" data-i="inicio.i1"></div>
+    <div class="slide" data-caption="Residencial Navegantes · Ponta da Praia · Santos"><img data-k="tower_navegantes" alt="Residencial Navegantes" data-i="inicio.i2"></div>
+    <div class="slide" data-caption="Praiamar Corporate · Aparecida · Santos"><img data-k="corporate" alt="Praiamar Corporate" data-i="inicio.i3"></div>
+    <div class="slide" data-caption="Brisamar Shopping · São Vicente"><img data-k="brisamar" alt="Brisamar Shopping à noite" data-i="inicio.i4"></div>
+  </div>
+  <div class="absolute inset-0 bg-gradient-to-t from-navy-950 via-navy-950/40 to-transparent"></div>
+  <div class="absolute inset-0 bg-gradient-to-r from-navy-950/85 via-navy-950/25 to-transparent"></div>
+  <div class="absolute inset-0 grid-bg opacity-60"></div>
+
+  <div class="relative z-10 mx-auto max-w-7xl w-full px-5 lg:px-8 pb-16 pt-40">
+    <div class="flex items-center gap-3 mb-7" data-reveal>
+      <span class="relative flex h-2.5 w-2.5"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-aqua opacity-75"></span><span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-aqua"></span></span>
+      <span class="font-display text-xs sm:text-sm tracking-[.3em] uppercase text-white/80" data-t="inicio.1">Desde 1975 · Litoral Paulista</span>
+    </div>
+    <h1 class="split font-display font-bold text-white leading-[1.02] tracking-tight text-[2.7rem] sm:text-6xl lg:text-[5.6rem] max-w-5xl">
+      50 anos construindo <span class="text-grad" data-t="inicio.2">o futuro</span> do Litoral Paulista.
+    </h1>
+    <p class="mt-7 max-w-2xl text-lg sm:text-xl text-white/75 leading-relaxed" data-reveal>
+      Shopping centers, incorporação, hotelaria, mídia e energia. Um ecossistema de negócios que recebe mais de <strong class="text-white" data-t="inicio.3">1,8 milhão de visitas por mês</strong> e assina os marcos que transformaram a Baixada Santista.
+    </p>
+    <div class="mt-10 flex flex-wrap gap-4" data-reveal>
+      <a href="#villamar" data-go class="btn btn-primary px-7 py-4 text-base" data-magnet>Conheça o Villamar Shopping <i data-lucide="arrow-right" class="arr w-5 h-5"></i></a>
+      <a href="#atuacao" data-go class="btn btn-ghost px-7 py-4 text-base" data-magnet data-t="inicio.4">Explore nossos negócios</a>
+    </div>
+
+    <div class="mt-16 flex flex-col lg:flex-row lg:items-end justify-between gap-8">
+      <div class="flex items-center gap-4" data-reveal>
+        <div class="flex gap-2" id="dots"></div>
+        <p id="caption" class="font-display text-sm text-white/70 transition-opacity duration-500" data-t="inicio.5">Villamar Shopping · Praia Grande · 2027</p>
+      </div>
+      <div class="hidden lg:flex items-center gap-3 text-white/50 text-xs tracking-[.3em] uppercase"><div class="mouse"></div> Role para descobrir</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ KPI STRIP ============ -->
+<section id="numeros" class="relative border-y border-white/10 bg-navy-900">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8 grid grid-cols-2 lg:grid-cols-5 divide-x divide-white/10">
+    <div class="py-10 px-4 lg:px-6 group" data-reveal>
+      <div class="font-display text-4xl lg:text-5xl font-bold text-white"><span data-count="50">0</span>+</div>
+      <div class="mt-2 text-sm text-white/60" data-t="numeros.1">anos de história e solidez</div>
+    </div>
+    <div class="py-10 px-4 lg:px-6" data-reveal>
+      <div class="font-display text-4xl lg:text-5xl font-bold text-white"><span data-count="33">0</span> mil+</div>
+      <div class="mt-2 text-sm text-white/60" data-t="numeros.2">unidades construídas</div>
+    </div>
+    <div class="py-10 px-4 lg:px-6" data-reveal>
+      <div class="font-display text-4xl lg:text-5xl font-bold text-white"><span data-count="3.3" data-dec="1">0</span> mi</div>
+      <div class="mt-2 text-sm text-white/60" data-t="numeros.3">de m² construídos</div>
+    </div>
+    <div class="py-10 px-4 lg:px-6" data-reveal>
+      <div class="font-display text-4xl lg:text-5xl font-bold text-white"><span data-count="1.8" data-dec="1">0</span> mi</div>
+      <div class="mt-2 text-sm text-white/60" data-t="numeros.4">visitas/mês em nossos malls</div>
+    </div>
+    <div class="py-10 px-4 lg:px-6 col-span-2 lg:col-span-1" data-reveal>
+      <div class="font-display text-4xl lg:text-5xl font-bold text-gold"><span data-count="22">0</span>x</div>
+      <div class="mt-2 text-sm text-white/60" data-t="numeros.5">Top of Mind — Praiamar Shopping</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ VILLAMAR ============ -->
+<section id="villamar" class="relative py-28 lg:py-36 overflow-hidden">
+  <div class="orb w-[520px] h-[520px] bg-brand -top-40 -right-40"></div>
+  <div class="orb w-[380px] h-[380px] bg-coral/60 bottom-0 -left-32" style="animation-delay:-6s"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="grid lg:grid-cols-12 gap-10 items-end">
+      <div class="lg:col-span-7">
+        <div class="inline-flex items-center gap-2 rounded-full border border-coral/40 bg-coral/10 px-4 py-1.5 text-coral text-xs font-display tracking-[.25em] uppercase mb-6" data-reveal><i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Lançamento · Inauguração 2027</div>
+        <img data-k="villamar_logo_white" alt="Villamar Shopping" class="h-14 sm:h-16 w-auto mb-8" data-reveal data-i="villamar.i1">
+        <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-white">O maior lançamento comercial da <span class="text-grad" data-t="villamar.1">Baixada Santista</span>.</h2>
+      </div>
+      <div class="lg:col-span-5" data-reveal="right">
+        <p class="text-lg text-white/70 leading-relaxed">Um novo destino de compras, gastronomia e entretenimento no centro do principal eixo de crescimento de Praia Grande. O Villamar não disputa mercado: <strong class="text-white" data-t="villamar.2">ele amplia o mercado</strong> — e as marcas que chegam primeiro capturam esse crescimento.</p>
+      </div>
+    </div>
+
+    <!-- Gallery bento -->
+    <div class="mt-16 grid grid-cols-2 lg:grid-cols-4 grid-rows-2 gap-4 h-[560px] lg:h-[620px]">
+      <figure class="group zoom relative col-span-2 row-span-2 rounded-3xl overflow-hidden" data-reveal="zoom">
+        <img data-k="vm_aerial" alt="Vista aérea do Villamar Shopping em Praia Grande" class="w-full h-full object-cover" data-i="villamar.i2">
+        <div class="absolute inset-0 bg-gradient-to-t from-navy-950/90 via-transparent"></div>
+        <figcaption class="absolute bottom-6 left-6 right-6 flex items-end justify-between">
+          <div><p class="font-display text-white text-xl font-semibold" data-t="villamar.3">156.000 m² de área construída</p><p class="text-white/70 text-sm" data-t="villamar.4">Praia Grande · SP</p></div>
+          <span class="w-12 h-12 rounded-full grid place-items-center bg-white/10 backdrop-blur group-hover:bg-aqua group-hover:text-navy-950 transition"><i data-lucide="maximize-2" class="w-5 h-5"></i></span>
+        </figcaption>
+      </figure>
+      <figure class="group zoom relative rounded-3xl overflow-hidden" data-reveal="zoom"><img data-k="vm_atrium" alt="Átrio interno" class="w-full h-full object-cover" data-i="villamar.i3"><div class="absolute inset-0 bg-gradient-to-t from-navy-950/80 to-transparent"></div><figcaption class="absolute bottom-4 left-4 text-sm font-display text-white" data-t="villamar.5">Pé-direito elevado e luz natural</figcaption></figure>
+      <figure class="group zoom relative rounded-3xl overflow-hidden" data-reveal="zoom"><img data-k="vm_food" alt="Praça de alimentação" class="w-full h-full object-cover" data-i="villamar.i4"><div class="absolute inset-0 bg-gradient-to-t from-navy-950/80 to-transparent"></div><figcaption class="absolute bottom-4 left-4 text-sm font-display text-white" data-t="villamar.6">1.700 lugares na alimentação</figcaption></figure>
+      <figure class="group zoom relative rounded-3xl overflow-hidden" data-reveal="zoom"><img data-k="vm_entrance" alt="Entrada principal" class="w-full h-full object-cover" data-i="villamar.i5"><div class="absolute inset-0 bg-gradient-to-t from-navy-950/80 to-transparent"></div><figcaption class="absolute bottom-4 left-4 text-sm font-display text-white" data-t="villamar.7">Acesso direto às vias principais</figcaption></figure>
+      <figure class="group zoom relative rounded-3xl overflow-hidden" data-reveal="zoom"><img data-k="vm_corridor" alt="Corredor de lojas" class="w-full h-full object-cover" data-i="villamar.i6"><div class="absolute inset-0 bg-gradient-to-t from-navy-950/80 to-transparent"></div><figcaption class="absolute bottom-4 left-4 text-sm font-display text-white" data-t="villamar.8">Aço, granito e madeira</figcaption></figure>
+    </div>
+
+    <!-- Numbers -->
+    <div class="mt-6 grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="spot group glass rounded-3xl p-6" data-reveal>
+        <div class="ico ico-pulse w-12 h-12 rounded-2xl grid place-items-center bg-brand/15 text-brand-300 mb-5"><i data-lucide="layout-grid" class="w-6 h-6"></i></div>
+        <div class="font-display text-3xl font-bold text-white"><span data-count="42">0</span>.000 m²</div><p class="text-white/60 text-sm mt-1" data-t="villamar.9">de ABL — área bruta locável</p>
+      </div>
+      <div class="spot group glass rounded-3xl p-6" data-reveal>
+        <div class="ico ico-pulse w-12 h-12 rounded-2xl grid place-items-center bg-aqua/15 text-aqua mb-5"><i data-lucide="store" class="w-6 h-6"></i></div>
+        <div class="font-display text-3xl font-bold text-white"><span data-count="345">0</span> lojas</div><p class="text-white/60 text-sm mt-1" data-t="villamar.10">com 8 âncoras estratégicas</p>
+      </div>
+      <div class="spot group glass rounded-3xl p-6" data-reveal>
+        <div class="ico ico-pulse w-12 h-12 rounded-2xl grid place-items-center bg-coral/15 text-coral mb-5"><i data-lucide="clapperboard" class="w-6 h-6"></i></div>
+        <div class="font-display text-3xl font-bold text-white"><span data-count="6">0</span> salas</div><p class="text-white/60 text-sm mt-1" data-t="villamar.11">Cineflix no modelo Stadium</p>
+      </div>
+      <div class="spot group glass rounded-3xl p-6" data-reveal>
+        <div class="ico ico-pulse w-12 h-12 rounded-2xl grid place-items-center bg-gold/15 text-gold-300 mb-5"><i data-lucide="car-front" class="w-6 h-6"></i></div>
+        <div class="font-display text-3xl font-bold text-white"><span data-count="1900">0</span> vagas</div><p class="text-white/60 text-sm mt-1" data-t="villamar.12">60% cobertas</p>
+      </div>
+    </div>
+
+    <!-- Why + qualifier -->
+    <div class="mt-20 grid lg:grid-cols-2 gap-10 lg:gap-16">
+      <div>
+        <h3 class="font-display text-2xl sm:text-3xl font-semibold text-white mb-8" data-reveal data-t="villamar.13">Por que abrir sua operação no Villamar</h3>
+        <div class="space-y-3" id="whyList">
+          <details class="group glass rounded-2xl p-5 open:bg-white/[.06] transition" data-reveal open>
+            <summary class="flex items-center gap-4 cursor-pointer list-none"><span class="ico w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-brand/15 text-brand-300"><i data-lucide="map-pin" class="w-5 h-5"></i></span><span class="font-display font-semibold text-white flex-1" data-t="villamar.14">Localização no coração de Praia Grande</span><i data-lucide="plus" class="w-5 h-5 text-white/50 transition group-open:rotate-45"></i></summary>
+            <p class="mt-3 pl-14 text-white/65 leading-relaxed" data-t="villamar.15">Acesso direto à Av. Presidente Kennedy, Via Expressa Sul e Rodovia Padre Manoel da Nóbrega. Cercado por Prefeitura, Fórum, Hospital Municipal e Terminal Rodoviário — fluxo recorrente desde o primeiro dia.</p>
+          </details>
+          <details class="group glass rounded-2xl p-5 open:bg-white/[.06] transition" data-reveal>
+            <summary class="flex items-center gap-4 cursor-pointer list-none"><span class="ico w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-aqua/15 text-aqua"><i data-lucide="trending-up" class="w-5 h-5"></i></span><span class="font-display font-semibold text-white flex-1" data-t="villamar.16">A cidade que mais cresce na Baixada</span><i data-lucide="plus" class="w-5 h-5 text-white/50 transition group-open:rotate-45"></i></summary>
+            <p class="mt-3 pl-14 text-white/65 leading-relaxed" data-t="villamar.17">Mais de 370 mil habitantes e 1,5 milhão de visitantes na temporada de verão. A área de influência, com Mongaguá, Itanhaém e Peruíbe, soma quase 1 milhão de pessoas — e a oferta de varejo moderno ainda está abaixo da demanda.</p>
+          </details>
+          <details class="group glass rounded-2xl p-5 open:bg-white/[.06] transition" data-reveal>
+            <summary class="flex items-center gap-4 cursor-pointer list-none"><span class="ico w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-coral/15 text-coral"><i data-lucide="route" class="w-5 h-5"></i></span><span class="font-display font-semibold text-white flex-1" data-t="villamar.18">Layout desenhado para vender em todos os pisos</span><i data-lucide="plus" class="w-5 h-5 text-white/50 transition group-open:rotate-45"></i></summary>
+            <p class="mt-3 pl-14 text-white/65 leading-relaxed" data-t="villamar.19">Três pisos comerciais com âncoras ao centro, gastronomia nas extremidades e praça de alimentação no 3º piso, com cerca de 30 operações e vista panorâmica. Resultado: circulação contínua e exposição para todas as lojas.</p>
+          </details>
+          <details class="group glass rounded-2xl p-5 open:bg-white/[.06] transition" data-reveal>
+            <summary class="flex items-center gap-4 cursor-pointer list-none"><span class="ico w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-gold/15 text-gold-300"><i data-lucide="baby" class="w-5 h-5"></i></span><span class="font-display font-semibold text-white flex-1" data-t="villamar.20">2.000 m² de lazer para a família</span><i data-lucide="plus" class="w-5 h-5 text-white/50 transition group-open:rotate-45"></i></summary>
+            <p class="mt-3 pl-14 text-white/65 leading-relaxed" data-t="villamar.21">Parque indoor, espaço para festas e atrações digitais interativas. Mais recorrência de visitas, mais tempo de permanência, mais oportunidades de consumo.</p>
+          </details>
+          <details class="group glass rounded-2xl p-5 open:bg-white/[.06] transition" data-reveal>
+            <summary class="flex items-center gap-4 cursor-pointer list-none"><span class="ico w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-brand/15 text-brand-300"><i data-lucide="pen-tool" class="w-5 h-5"></i></span><span class="font-display font-semibold text-white flex-1" data-t="villamar.22">Arquitetura assinada</span><i data-lucide="plus" class="w-5 h-5 text-white/50 transition group-open:rotate-45"></i></summary>
+            <p class="mt-3 pl-14 text-white/65 leading-relaxed" data-t="villamar.23">Projeto de Roberto Saviello e interiores de Jayme Lago Mistieri, especialista em experiência do consumidor. Construção Miramar, com mais de 50 anos de excelência técnica.</p>
+          </details>
+        </div>
+      </div>
+
+      <!-- Qualifier -->
+      <div data-reveal="right">
+        <div class="border-anim rounded-[28px]">
+          <div class="relative rounded-[28px] bg-navy-900/90 p-7 sm:p-9 overflow-hidden">
+            <div class="absolute -top-20 -right-20 w-60 h-60 rounded-full bg-aqua/20 blur-3xl"></div>
+            <div class="flex items-center gap-3 mb-6">
+              <span class="relative w-11 h-11 rounded-full grid place-items-center bg-gradient-to-br from-brand to-aqua text-navy-950"><i data-lucide="bot" class="w-5 h-5"></i></span>
+              <div><p class="font-display font-semibold text-white" data-t="villamar.24">Assistente Villamar</p><p class="text-xs text-aqua flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-aqua animate-pulse"></span> Atendimento 24/7</p></div>
+              <span class="ml-auto text-xs text-white/50 font-display" id="qStep" data-t="villamar.25">1/3</span>
+            </div>
+            <div class="h-1 rounded-full bg-white/10 mb-7 overflow-hidden"><div id="qBar" class="h-full w-1/3 bg-gradient-to-r from-brand to-aqua transition-all duration-500"></div></div>
+
+            <div id="q1" class="qpane">
+              <p class="font-display text-xl text-white mb-5" data-t="villamar.26">Qual é o segmento da sua marca?</p>
+              <div class="flex flex-wrap gap-2.5" data-group="seg">
+                <span class="chip" data-t="villamar.27">Moda & Calçados</span><span class="chip" data-t="villamar.28">Alimentação</span><span class="chip" data-t="villamar.29">Serviços</span><span class="chip" data-t="villamar.30">Beleza & Saúde</span><span class="chip" data-t="villamar.31">Casa & Decoração</span><span class="chip" data-t="villamar.32">Tecnologia</span><span class="chip" data-t="villamar.33">Entretenimento</span><span class="chip" data-t="villamar.34">Âncora / Mega loja</span>
+              </div>
+            </div>
+            <div id="q2" class="qpane hidden">
+              <p class="font-display text-xl text-white mb-5" data-t="villamar.35">De quanto espaço sua operação precisa?</p>
+              <div class="flex flex-wrap gap-2.5" data-group="area">
+                <span class="chip" data-t="villamar.36">Quiosque</span><span class="chip" data-t="villamar.37">Até 50 m²</span><span class="chip" data-t="villamar.38">50 a 150 m²</span><span class="chip" data-t="villamar.39">150 a 500 m²</span><span class="chip" data-t="villamar.40">Acima de 500 m²</span>
+              </div>
+            </div>
+            <div id="q3" class="qpane hidden">
+              <p class="font-display text-xl text-white mb-5" data-t="villamar.41">Quase lá. Para quem enviamos a proposta?</p>
+              <form id="qForm" class="grid gap-3">
+                <input class="field" required placeholder="Seu nome">
+                <input class="field" required placeholder="Marca / Razão social">
+                <div class="grid sm:grid-cols-2 gap-3"><input class="field" required type="email" placeholder="E-mail"><input class="field" required placeholder="WhatsApp"></div>
+                <button class="btn btn-primary justify-center py-4 mt-2">Receber plantas e condições <i data-lucide="arrow-right" class="arr w-5 h-5"></i></button>
+              </form>
+            </div>
+            <div id="q4" class="qpane hidden text-center py-6">
+              <div class="w-16 h-16 mx-auto rounded-full grid place-items-center bg-gradient-to-br from-brand to-aqua text-navy-950 mb-5"><i data-lucide="check" class="w-8 h-8"></i></div>
+              <p class="font-display text-2xl text-white font-semibold" data-t="villamar.42">Perfil recebido!</p>
+              <p class="text-white/65 mt-2" data-t="villamar.43">Um executivo de expansão do Villamar entrará em contato com plantas, CDU e custo de ocupação para o seu perfil.</p>
+            </div>
+            <p class="mt-7 text-xs text-white/40 flex items-center gap-2"><i data-lucide="shield-check" class="w-4 h-4"></i> Seus dados são tratados conforme a LGPD.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MARQUEE ============ -->
+<section id="marcas" class="py-10 border-y border-white/10 bg-navy-900 overflow-hidden">
+  <div class="marquee gap-16 items-center font-display text-2xl sm:text-3xl font-semibold text-white/25 whitespace-nowrap" aria-hidden="true">
+    <span class="flex gap-16 items-center">Praiamar Shopping <i data-lucide="sparkle" class="w-5 h-5 text-brand"></i> Brisamar Shopping <i data-lucide="sparkle" class="w-5 h-5 text-aqua"></i> Praiamar Corporate <i data-lucide="sparkle" class="w-5 h-5 text-gold"></i> Miramar Construtora <i data-lucide="sparkle" class="w-5 h-5 text-coral"></i> Villamar Shopping <i data-lucide="sparkle" class="w-5 h-5 text-brand"></i> Sheraton Santos Hotel <i data-lucide="sparkle" class="w-5 h-5 text-aqua"></i> Parque Balneário Hotel <i data-lucide="sparkle" class="w-5 h-5 text-gold"></i> Jovem Pan Santos <i data-lucide="sparkle" class="w-5 h-5 text-coral"></i> Ineer Energia <i data-lucide="sparkle" class="w-5 h-5 text-brand"></i></span>
+    <span class="flex gap-16 items-center">Praiamar Shopping <i data-lucide="sparkle" class="w-5 h-5 text-brand"></i> Brisamar Shopping <i data-lucide="sparkle" class="w-5 h-5 text-aqua"></i> Praiamar Corporate <i data-lucide="sparkle" class="w-5 h-5 text-gold"></i> Miramar Construtora <i data-lucide="sparkle" class="w-5 h-5 text-coral"></i> Villamar Shopping <i data-lucide="sparkle" class="w-5 h-5 text-brand"></i> Sheraton Santos Hotel <i data-lucide="sparkle" class="w-5 h-5 text-aqua"></i> Parque Balneário Hotel <i data-lucide="sparkle" class="w-5 h-5 text-gold"></i> Jovem Pan Santos <i data-lucide="sparkle" class="w-5 h-5 text-coral"></i> Ineer Energia <i data-lucide="sparkle" class="w-5 h-5 text-brand"></i></span>
+  </div>
+</section>
+
+<!-- ============ ATUAÇÃO ============ -->
+<section id="atuacao" class="relative py-28 lg:py-36">
+  <div class="absolute inset-0 grid-bg"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="max-w-3xl mb-16">
+      <p class="font-display text-sm tracking-[.3em] uppercase text-aqua mb-5" data-reveal data-t="atuacao.1">Ecossistema de negócios</p>
+      <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold text-white leading-[1.05]">Quatro frentes. <span class="text-grad" data-t="atuacao.2">Uma visão</span> de longo prazo.</h2>
+      <p class="mt-6 text-lg text-white/65" data-reveal data-t="atuacao.3">Integramos desenvolvimento imobiliário, operação de ativos e serviços para gerar valor contínuo — para investidores, lojistas, clientes e para a região.</p>
+    </div>
+
+    <div class="grid md:grid-cols-6 gap-5">
+      <a href="#malls" data-go class="spot group md:col-span-4 relative rounded-3xl overflow-hidden min-h-[380px] border border-white/10" data-tilt data-reveal>
+        <img data-k="praiamar_int" alt="" class="absolute inset-0 w-full h-full object-cover opacity-40 group-hover:opacity-55 group-hover:scale-105 transition duration-1000" data-i="atuacao.i1">
+        <div class="absolute inset-0 bg-gradient-to-tr from-navy-950 via-navy-950/70 to-transparent"></div>
+        <div class="relative p-8 lg:p-10 h-full flex flex-col">
+          <div class="ico ico-pulse w-14 h-14 rounded-2xl grid place-items-center bg-brand text-navy-950"><i data-lucide="shopping-bag" class="w-7 h-7"></i></div>
+          <div class="mt-auto">
+            <p class="font-display text-sm text-brand-300 tracking-widest uppercase" data-t="atuacao.4">01 · Malls</p>
+            <h3 class="font-display text-3xl lg:text-4xl font-bold text-white mt-2" data-t="atuacao.5">Shopping centers que são referência regional</h3>
+            <p class="text-white/65 mt-3 max-w-xl" data-t="atuacao.6">Praiamar, Brisamar, Praiamar Corporate e o futuro Villamar. Gestão, comercialização e operação de ativos de grande porte há quase quatro décadas.</p>
+            <span class="inline-flex items-center gap-2 mt-6 font-display text-white group-hover:text-aqua transition">Ver malls <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:translate-x-1 group-hover:-translate-y-1 transition"></i></span>
+          </div>
+        </div>
+      </a>
+      <a href="#incorporacoes" data-go class="spot group md:col-span-2 relative rounded-3xl overflow-hidden min-h-[380px] border border-white/10" data-tilt data-reveal>
+        <img data-k="tower_navegantes" alt="" class="absolute inset-0 w-full h-full object-cover opacity-45 group-hover:opacity-60 group-hover:scale-105 transition duration-1000" data-i="atuacao.i2">
+        <div class="absolute inset-0 bg-gradient-to-t from-navy-950 via-navy-950/60 to-transparent"></div>
+        <div class="relative p-8 h-full flex flex-col">
+          <div class="ico ico-pulse w-14 h-14 rounded-2xl grid place-items-center bg-aqua text-navy-950"><i data-lucide="building" class="w-7 h-7"></i></div>
+          <div class="mt-auto">
+            <p class="font-display text-sm text-aqua tracking-widest uppercase" data-t="atuacao.7">02 · Incorporações</p>
+            <h3 class="font-display text-2xl font-bold text-white mt-2" data-t="atuacao.8">Miramar Construtora</h3>
+            <p class="text-white/65 mt-2 text-sm" data-t="atuacao.9">50 anos lançando os endereços mais desejados de Santos.</p>
+          </div>
+        </div>
+      </a>
+      <a href="#servicos" data-go class="spot group md:col-span-3 relative rounded-3xl overflow-hidden min-h-[300px] border border-white/10 glass" data-tilt data-reveal>
+        <div class="relative p-8 h-full flex flex-col">
+          <div class="flex items-center justify-between">
+            <div class="ico ico-pulse w-14 h-14 rounded-2xl grid place-items-center bg-gold text-navy-950"><i data-lucide="concierge-bell" class="w-7 h-7"></i></div>
+            <i data-lucide="arrow-up-right" class="w-6 h-6 text-white/40 group-hover:text-gold-300 group-hover:rotate-45 transition duration-500"></i>
+          </div>
+          <div class="mt-auto">
+            <p class="font-display text-sm text-gold-300 tracking-widest uppercase" data-t="atuacao.10">03 · Serviços</p>
+            <h3 class="font-display text-2xl font-bold text-white mt-2" data-t="atuacao.11">Hotelaria e mídia</h3>
+            <p class="text-white/65 mt-2" data-t="atuacao.12">Sheraton Santos Hotel, Parque Balneário Hotel e Jovem Pan Santos 95.1 FM.</p>
+          </div>
+        </div>
+      </a>
+      <a href="#servicos" data-go class="spot group md:col-span-3 relative rounded-3xl overflow-hidden min-h-[300px] border border-white/10 glass" data-tilt data-reveal>
+        <div class="absolute -right-10 -bottom-10 w-56 h-56 rounded-full border border-coral/20 ring-spin"></div>
+        <div class="absolute -right-2 -bottom-2 w-40 h-40 rounded-full border border-dashed border-coral/30 ring-spin" style="animation-direction:reverse"></div>
+        <div class="relative p-8 h-full flex flex-col">
+          <div class="flex items-center justify-between">
+            <div class="ico ico-pulse w-14 h-14 rounded-2xl grid place-items-center bg-coral text-navy-950"><i data-lucide="sun" class="w-7 h-7"></i></div>
+            <i data-lucide="arrow-up-right" class="w-6 h-6 text-white/40 group-hover:text-coral group-hover:rotate-45 transition duration-500"></i>
+          </div>
+          <div class="mt-auto">
+            <p class="font-display text-sm text-coral tracking-widest uppercase" data-t="atuacao.13">04 · Energia</p>
+            <h3 class="font-display text-2xl font-bold text-white mt-2" data-t="atuacao.14">Ineer Energia</h3>
+            <p class="text-white/65 mt-2" data-t="atuacao.15">Geração solar distribuída para empresas: economia e sustentabilidade na conta de energia.</p>
+          </div>
+        </div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MALLS ============ -->
+<section id="malls" class="light relative py-28 lg:py-36 overflow-hidden">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-14">
+      <div class="max-w-2xl">
+        <p class="font-display text-sm tracking-[.3em] uppercase text-brand mb-5" data-reveal data-t="malls.1">Malls</p>
+        <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-navy-800">Onde as marcas <span class="text-brand" data-t="malls.2">encontram o público</span>.</h2>
+      </div>
+      <div class="flex flex-wrap gap-2" role="tablist" id="mallTabs" data-reveal>
+        <button class="tab px-5 py-2.5 rounded-full border border-navy-800/15 font-display text-sm font-semibold text-navy-800 transition" aria-selected="true" data-tab="praiamar" data-t="malls.3">Praiamar Shopping</button>
+        <button class="tab px-5 py-2.5 rounded-full border border-navy-800/15 font-display text-sm font-semibold text-navy-800 transition" aria-selected="false" data-tab="brisamar" data-t="malls.4">Brisamar Shopping</button>
+        <button class="tab px-5 py-2.5 rounded-full border border-navy-800/15 font-display text-sm font-semibold text-navy-800 transition" aria-selected="false" data-tab="corporate" data-t="malls.5">Praiamar Corporate</button>
+      </div>
+    </div>
+
+    <!-- Praiamar -->
+    <div class="mall-pane grid lg:grid-cols-12 gap-8" data-pane="praiamar">
+      <div class="lg:col-span-7 relative rounded-[32px] overflow-hidden min-h-[440px] group zoom shadow-2xl shadow-navy-800/20">
+        <img data-k="praiamar_ext" alt="Praiamar Shopping" class="absolute inset-0 w-full h-full object-cover" data-i="malls.i1">
+        <div class="absolute inset-0 bg-gradient-to-t from-navy-950/85 via-navy-950/10 to-transparent"></div>
+        <div class="absolute top-6 left-6 inline-flex items-center gap-2 rounded-full bg-white/90 px-4 py-1.5 text-navy-800 text-xs font-display font-bold"><i data-lucide="award" class="w-4 h-4 text-gold-600"></i> 22x Top of Mind</div>
+        <div class="absolute bottom-8 left-8 right-8 text-white">
+          <p class="font-display text-sm tracking-widest uppercase text-brand-300" data-t="malls.6">Santos · desde 2000</p>
+          <h3 class="font-display text-3xl lg:text-4xl font-bold mt-1" data-t="malls.7">O maior e mais completo shopping da Baixada Santista</h3>
+        </div>
+      </div>
+      <div class="lg:col-span-5 flex flex-col">
+        <p class="muted text-lg leading-relaxed" data-t="malls.8">Referência em moda e estilo na região, com mix de marcas de sucesso — várias delas exclusivas — e um calendário promocional que gera grandes oportunidades de venda o ano inteiro. A chegada do Papai Noel é um dos eventos mais aguardados da cidade.</p>
+        <div class="grid grid-cols-2 gap-3 mt-8">
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.9">+1 mi</div><div class="text-sm muted" data-t="malls.10">consumidores/mês</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.11">+200</div><div class="text-sm muted" data-t="malls.12">operações</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.13">2.400</div><div class="text-sm muted" data-t="malls.14">vagas fixas</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.15">10</div><div class="text-sm muted" data-t="malls.16">salas de cinema</div></div>
+        </div>
+        <p class="text-sm muted mt-5"><strong class="text-navy-800" data-t="malls.17">Âncoras:</strong> Cinemark, Renner, Riachuelo e Sodimac · 1.100 lugares na praça de alimentação. Fluxo dobra em feriados e férias.</p>
+        <div class="mt-auto pt-8 grid sm:grid-cols-2 gap-3 text-sm">
+          <div class="rounded-2xl border border-navy-800/10 p-4"><p class="font-display font-bold text-navy-800" data-t="malls.18">Lojas</p><p class="muted" data-t="malls.19">Mara Lucia Ferreira</p><p class="muted" data-t="malls.20">(13) 99755-4898</p><p class="text-brand break-all" data-t="malls.21">mara.lucia@grupomendes.com.br</p></div>
+          <div class="rounded-2xl border border-navy-800/10 p-4"><p class="font-display font-bold text-navy-800" data-t="malls.22">Merchandising</p><p class="muted" data-t="malls.23">Carla Moura</p><p class="muted" data-t="malls.24">(13) 99609-7000</p><p class="text-brand break-all" data-t="malls.25">carla.moura@praiamarshopping.com.br</p></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Brisamar -->
+    <div class="mall-pane hidden grid lg:grid-cols-12 gap-8" data-pane="brisamar">
+      <div class="lg:col-span-7 relative rounded-[32px] overflow-hidden min-h-[440px] group zoom shadow-2xl shadow-navy-800/20">
+        <img data-k="brisamar" alt="Brisamar Shopping" class="absolute inset-0 w-full h-full object-cover" data-i="malls.i2">
+        <div class="absolute inset-0 bg-gradient-to-t from-navy-950/85 via-navy-950/10 to-transparent"></div>
+        <div class="absolute top-6 left-6 inline-flex items-center gap-2 rounded-full bg-white/90 px-4 py-1.5 text-navy-800 text-xs font-display font-bold"><i data-lucide="trophy" class="w-4 h-4 text-gold-600"></i> Prêmio Abrasce</div>
+        <div class="absolute bottom-8 left-8 right-8 text-white">
+          <p class="font-display text-sm tracking-widest uppercase text-brand-300" data-t="malls.26">São Vicente · desde 2007</p>
+          <h3 class="font-display text-3xl lg:text-4xl font-bold mt-1" data-t="malls.27">O primeiro e único grande shopping de São Vicente</h3>
+        </div>
+      </div>
+      <div class="lg:col-span-5 flex flex-col">
+        <p class="muted text-lg leading-relaxed" data-t="malls.28">A uma quadra da praia do Gonzaguinha, o Brisamar trouxe a modernidade que a cidade esperava. São quatro pisos com mix equilibrado, supermercado, as únicas salas de cinema da cidade e uma passarela que conecta o shopping ao edifício-garagem.</p>
+        <div class="grid grid-cols-2 gap-3 mt-8">
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.29">800 mil</div><div class="text-sm muted" data-t="malls.30">visitantes/mês</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.31">+110</div><div class="text-sm muted" data-t="malls.32">operações</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.33">+1.000</div><div class="text-sm muted" data-t="malls.34">vagas</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.35">+800</div><div class="text-sm muted" data-t="malls.36">lugares na alimentação</div></div>
+        </div>
+        <p class="text-sm muted mt-5"><strong class="text-navy-800" data-t="malls.37">Âncoras:</strong> Lojas Americanas, Riachuelo, C&amp;A e Cine Roxy. Recebe por mês mais que o dobro da população da cidade.</p>
+        <div class="mt-auto pt-8 grid sm:grid-cols-2 gap-3 text-sm">
+          <div class="rounded-2xl border border-navy-800/10 p-4"><p class="font-display font-bold text-navy-800" data-t="malls.38">Lojas</p><p class="muted" data-t="malls.39">Vitor Costa</p><p class="muted" data-t="malls.40">(13) 97415-9466</p><p class="text-brand break-all" data-t="malls.41">vitor.costa@brisamarshopping.com.br</p></div>
+          <div class="rounded-2xl border border-navy-800/10 p-4"><p class="font-display font-bold text-navy-800" data-t="malls.42">Merchandising e quiosques</p><p class="muted" data-t="malls.43">Leissi Campos</p><p class="muted" data-t="malls.44">(13) 99791-8302</p><p class="text-brand break-all" data-t="malls.45">leissi.campos@brisamarshopping.com.br</p></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Corporate -->
+    <div class="mall-pane hidden grid lg:grid-cols-12 gap-8" data-pane="corporate">
+      <div class="lg:col-span-7 relative rounded-[32px] overflow-hidden min-h-[440px] group zoom shadow-2xl shadow-navy-800/20">
+        <img data-k="corporate" alt="Praiamar Corporate" class="absolute inset-0 w-full h-full object-cover" data-i="malls.i3">
+        <div class="absolute inset-0 bg-gradient-to-t from-navy-950/85 via-navy-950/10 to-transparent"></div>
+        <div class="absolute top-6 left-6 inline-flex items-center gap-2 rounded-full bg-white/90 px-4 py-1.5 text-navy-800 text-xs font-display font-bold"><i data-lucide="plane" class="w-4 h-4 text-brand"></i> Heliponto + hangar</div>
+        <div class="absolute bottom-8 left-8 right-8 text-white">
+          <p class="font-display text-sm tracking-widest uppercase text-brand-300" data-t="malls.46">Santos · desde 2017</p>
+          <h3 class="font-display text-3xl lg:text-4xl font-bold mt-1" data-t="malls.47">O primeiro multiuso do Litoral Paulista</h3>
+        </div>
+      </div>
+      <div class="lg:col-span-5 flex flex-col">
+        <p class="muted text-lg leading-relaxed" data-t="malls.48">Salas comerciais, residências e o hotel Sheraton em um só endereço, conectado ao Praiamar Shopping. Único na região com heliponto e hangar para 4 helicópteros, elevadores inteligentes e controle de acesso por aproximação.</p>
+        <div class="grid grid-cols-2 gap-3 mt-8">
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.49">138 mil</div><div class="text-sm muted" data-t="malls.50">m² construídos</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.51">400</div><div class="text-sm muted" data-t="malls.52">salas comerciais</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-2xl font-bold text-navy-800" data-t="malls.53">31 a 1.790 m²</div><div class="text-sm muted" data-t="malls.54">lajes flexíveis</div></div>
+          <div class="rounded-2xl bg-white p-5 shadow-sm border border-navy-800/5 hover:-translate-y-1 hover:shadow-lg transition"><div class="font-display text-3xl font-bold text-navy-800" data-t="malls.55">2 torres</div><div class="text-sm muted" data-t="malls.56">25 pavimentos-tipo</div></div>
+        </div>
+        <p class="text-sm muted mt-5" data-t="malls.57">Infraestrutura para piso elevado, fibra óptica e ar-condicionado. Business Center com auditório, salas de reunião, academia e lounge.</p>
+        <div class="mt-auto pt-8 flex flex-wrap gap-3">
+          <a href="https://construtoramiramar.com.br/praiamar-corporate/" target="_blank" rel="noopener" class="btn bg-navy-800 text-white px-6 py-3.5 hover:shadow-xl">Conhecer o Corporate <i data-lucide="arrow-right" class="arr w-4 h-4"></i></a>
+          <div class="text-sm"><p class="font-display font-bold text-navy-800" data-t="malls.58">Central de vendas</p><p class="muted" data-t="malls.59">(13) 3228-7500</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ INCORPORAÇÕES ============ -->
+<section id="incorporacoes" class="relative py-28 lg:py-36 overflow-hidden">
+  <div class="orb w-[460px] h-[460px] bg-aqua/50 top-20 -left-40"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="grid lg:grid-cols-12 gap-10 items-end mb-14">
+      <div class="lg:col-span-7">
+        <p class="font-display text-sm tracking-[.3em] uppercase text-aqua mb-5" data-reveal data-t="incorporacoes.1">Incorporações · Miramar Construtora</p>
+        <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-white">Endereços que <span class="text-grad" data-t="incorporacoes.2">valorizam</span> com o tempo.</h2>
+        <p class="mt-6 text-lg text-white/65 max-w-xl" data-reveal data-t="incorporacoes.3">A primeira empresa do Grupo, fundada em 1975, tornou-se sinônimo de qualidade, confiança e inovação — a construtora mais lembrada e admirada de Santos.</p>
+      </div>
+      <div class="lg:col-span-5 grid grid-cols-3 gap-3" data-reveal="right">
+        <div class="glass rounded-2xl p-5 text-center"><div class="font-display text-2xl sm:text-3xl font-bold text-white" data-t="incorporacoes.4">33 mil+</div><div class="text-xs text-white/55 mt-1" data-t="incorporacoes.5">unidades</div></div>
+        <div class="glass rounded-2xl p-5 text-center"><div class="font-display text-2xl sm:text-3xl font-bold text-white" data-t="incorporacoes.6">3,3 mi</div><div class="text-xs text-white/55 mt-1" data-t="incorporacoes.7">m² construídos</div></div>
+        <div class="glass rounded-2xl p-5 text-center"><div class="font-display text-2xl sm:text-3xl font-bold text-gold" data-t="incorporacoes.8">19x</div><div class="text-xs text-white/55 mt-1" data-t="incorporacoes.9">Top of Mind seguidas</div></div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap gap-2 mb-8" id="incFilter" data-reveal>
+      <button class="tab chip font-display" aria-selected="true" data-f="all" data-t="incorporacoes.10">Todos</button>
+      <button class="tab chip font-display" aria-selected="false" data-f="lanc" data-t="incorporacoes.11">Lançamentos</button>
+      <button class="tab chip font-display" aria-selected="false" data-f="pronto" data-t="incorporacoes.12">Prontos para morar</button>
+      <button class="tab chip font-display" aria-selected="false" data-f="familia" data-t="incorporacoes.13">Para a família</button>
+      <button class="tab chip font-display" aria-selected="false" data-f="biz" data-t="incorporacoes.14">Vida a dois & business</button>
+    </div>
+
+    <div id="incGrid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+
+    <div class="mt-12 flex flex-wrap items-center gap-4" data-reveal>
+      <a href="https://www.construtoramiramar.com.br/" target="_blank" rel="noopener" class="btn btn-primary px-7 py-4">Visitar Miramar Construtora <i data-lucide="arrow-right" class="arr w-5 h-5"></i></a>
+      <p class="text-white/60 text-sm">Central de vendas: <strong class="text-white" data-t="incorporacoes.15">(13) 3261-6959</strong> · Al. Armênio Mendes, 55 — Aparecida, Santos</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ BUILT TO SUIT ============ -->
+<section id="bts" class="relative py-28 lg:py-36 bg-gradient-to-b from-navy-900 to-navy-950 overflow-hidden">
+  <div class="absolute inset-0 grid-bg"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8 grid lg:grid-cols-12 gap-12">
+    <div class="lg:col-span-5 lg:sticky lg:top-32 self-start">
+      <p class="font-display text-sm tracking-[.3em] uppercase text-gold-300 mb-5" data-reveal data-t="bts.1">Built to Suit</p>
+      <h2 class="split font-display text-4xl sm:text-5xl font-bold leading-[1.05] text-white">Seu imóvel sob medida. <span class="text-gold" data-t="bts.2">Nosso capital.</span></h2>
+      <p class="mt-6 text-lg text-white/65 leading-relaxed" data-reveal data-t="bts.3">Desenvolvemos e construímos o empreendimento ideal para a sua operação, com investimento próprio do Grupo Mendes e contrato de locação de longo prazo. Você foca no seu negócio; nós entregamos a estrutura.</p>
+      <ul class="mt-8 space-y-3" data-reveal>
+        <li class="flex gap-3 text-white/80"><i data-lucide="wallet" class="w-5 h-5 text-aqua shrink-0 mt-0.5"></i> Capital de giro livre: sem imobilizar recursos em imóveis</li>
+        <li class="flex gap-3 text-white/80"><i data-lucide="receipt-text" class="w-5 h-5 text-aqua shrink-0 mt-0.5"></i> Locação dedutível da base do IR</li>
+        <li class="flex gap-3 text-white/80"><i data-lucide="line-chart" class="w-5 h-5 text-aqua shrink-0 mt-0.5"></i> Balanço com maior liquidez</li>
+        <li class="flex gap-3 text-white/80"><i data-lucide="handshake" class="w-5 h-5 text-aqua shrink-0 mt-0.5"></i> Parceria de longo prazo para expansões e modernizações</li>
+      </ul>
+      <a href="#contato" data-go data-subject="Built to Suit" class="btn btn-primary px-7 py-4 mt-10" data-magnet>Apresente sua demanda <i data-lucide="arrow-right" class="arr w-5 h-5"></i></a>
+    </div>
+    <div class="lg:col-span-7 relative">
+      <div class="absolute left-[27px] top-4 bottom-4 w-px bg-gradient-to-b from-brand via-aqua to-gold"></div>
+      <div class="space-y-5" id="btsSteps"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ IMÓVEIS DISPONÍVEIS ============ -->
+<section id="imoveis" class="light relative py-28 lg:py-32">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-12">
+      <div>
+        <p class="font-display text-sm tracking-[.3em] uppercase text-brand mb-4" data-reveal data-t="imoveis.1">Oportunidades</p>
+        <h2 class="split font-display text-4xl sm:text-5xl font-bold text-navy-800 leading-[1.05]" data-t="imoveis.2">Imóveis disponíveis</h2>
+        <p class="muted mt-4 max-w-xl" data-reveal data-t="imoveis.3">Lojas, salas, terrenos e residenciais do portfólio do Grupo para locação ou venda.</p>
+      </div>
+      <div class="flex gap-2" id="imovFilter" data-reveal>
+        <button class="tab px-5 py-2.5 rounded-full border border-navy-800/15 font-display text-sm font-semibold text-navy-800" aria-selected="true" data-f="all" data-t="imoveis.4">Todos</button>
+        <button class="tab px-5 py-2.5 rounded-full border border-navy-800/15 font-display text-sm font-semibold text-navy-800" aria-selected="false" data-f="Locação" data-t="imoveis.5">Locação</button>
+        <button class="tab px-5 py-2.5 rounded-full border border-navy-800/15 font-display text-sm font-semibold text-navy-800" aria-selected="false" data-f="Venda" data-t="imoveis.6">Venda</button>
+      </div>
+    </div>
+    <div id="imovGrid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+    <div class="mt-10 rounded-3xl bg-navy-800 text-white p-8 lg:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6" data-reveal>
+      <div><p class="font-display text-2xl font-semibold" data-t="imoveis.7">Procura algo específico?</p><p class="text-white/65 mt-1" data-t="imoveis.8">Fale com nosso time de locação: (13) 3228-7500 · locacao@grupomendes.com.br</p></div>
+      <a href="#contato" data-go data-subject="Locação / Venda de imóvel" class="btn btn-primary px-7 py-4 shrink-0">Falar com um especialista <i data-lucide="arrow-right" class="arr w-5 h-5"></i></a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SERVIÇOS ============ -->
+<section id="servicos" class="relative py-28 lg:py-36 overflow-hidden">
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="max-w-3xl mb-14">
+      <p class="font-display text-sm tracking-[.3em] uppercase text-gold-300 mb-5" data-reveal data-t="servicos.1">Serviços & Energia</p>
+      <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-white">Hospitalidade, informação e <span class="text-gold" data-t="servicos.2">energia limpa</span>.</h2>
+    </div>
+    <div class="grid md:grid-cols-2 gap-5">
+      <article class="spot group glass rounded-3xl overflow-hidden" data-reveal>
+        <div class="zoom relative h-64 overflow-hidden"><img data-k="corporate2" alt="Sheraton Santos Hotel no Praiamar Corporate" class="w-full h-full object-cover" data-i="servicos.i1"><div class="absolute inset-0 bg-gradient-to-t from-navy-950 to-transparent"></div><span class="absolute top-5 left-5 rounded-full bg-navy-950/70 backdrop-blur px-3 py-1 text-xs font-display text-gold-300" data-t="servicos.3">5 estrelas · desde 2018</span></div>
+        <div class="p-8">
+          <h3 class="font-display text-2xl font-bold text-white" data-t="servicos.4">Sheraton Santos Hotel</h3>
+          <p class="text-white/65 mt-3" data-t="servicos.5">Padrão internacional conectado ao Praiamar Shopping, ao lado de um dos portos mais movimentados da América Latina. Lounge executivo, coworking, piscina aquecida panorâmica e o restaurante português O Lagar.</p>
+          <div class="flex flex-wrap gap-2 mt-5 text-xs font-display"><span class="rounded-full border border-white/15 px-3 py-1.5" data-t="servicos.6">212 apartamentos</span><span class="rounded-full border border-white/15 px-3 py-1.5" data-t="servicos.7">1.200 m² para eventos</span><span class="rounded-full border border-white/15 px-3 py-1.5" data-t="servicos.8">Até 500 pessoas</span></div>
+          <a href="https://www.marriott.com/pt-br/hotels/saoss-sheraton-santos-hotel" target="_blank" rel="noopener" class="inline-flex items-center gap-2 mt-6 font-display text-gold-300 hover:text-white transition">Reservar ou orçar evento <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:rotate-45 transition"></i></a>
+        </div>
+      </article>
+      <article class="spot group glass rounded-3xl overflow-hidden" data-reveal>
+        <div class="relative h-64 overflow-hidden bg-gradient-to-br from-gold-600/40 via-navy-800 to-navy-950 grid place-items-center">
+          <div class="absolute inset-0 grid-bg"></div>
+          <div class="relative text-center">
+            <p class="font-display text-7xl font-bold text-gold" data-t="servicos.9">1914</p>
+            <p class="font-display text-sm tracking-[.3em] uppercase text-white/60 mt-2" data-t="servicos.10">Um ícone do Balneário Santista</p>
+          </div>
+          <span class="absolute top-5 left-5 rounded-full bg-navy-950/70 backdrop-blur px-3 py-1 text-xs font-display text-gold-300" data-t="servicos.11">Do Grupo desde 1996</span>
+        </div>
+        <div class="p-8">
+          <h3 class="font-display text-2xl font-bold text-white" data-t="servicos.12">Parque Balneário Hotel</h3>
+          <p class="text-white/65 mt-3" data-t="servicos.13">Entre os anos 40 e 60 foi considerado o melhor hotel da América Latina e recebeu nomes como Nat King Cole. Hoje alia tradição ao conforto contemporâneo, com administração da rede Atlântica.</p>
+          <div class="flex flex-wrap gap-2 mt-5 text-xs font-display"><span class="rounded-full border border-white/15 px-3 py-1.5" data-t="servicos.14">119 apartamentos</span><span class="rounded-full border border-white/15 px-3 py-1.5" data-t="servicos.15">9 categorias</span><span class="rounded-full border border-white/15 px-3 py-1.5" data-t="servicos.16">Personality Floor</span></div>
+          <a href="https://www.reserveatlantica.com.br/" target="_blank" rel="noopener" class="inline-flex items-center gap-2 mt-6 font-display text-gold-300 hover:text-white transition">Fazer reserva <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:rotate-45 transition"></i></a>
+        </div>
+      </article>
+      <article class="spot group glass rounded-3xl p-8 flex gap-6 items-start" data-reveal>
+        <div class="ico ico-pulse w-16 h-16 shrink-0 rounded-2xl grid place-items-center bg-gradient-to-br from-brand to-navy-600 text-white"><i data-lucide="radio" class="w-8 h-8"></i></div>
+        <div>
+          <p class="font-display text-xs tracking-widest uppercase text-brand-300" data-t="servicos.17">95.1 FM · desde 1994</p>
+          <h3 class="font-display text-2xl font-bold text-white mt-1" data-t="servicos.18">Jovem Pan Santos</h3>
+          <p class="text-white/65 mt-3" data-t="servicos.19">Terceira afiliada da Jovem Pan no Brasil. Jornalismo, prestação de serviço e entretenimento para toda a Baixada Santista — e uma vitrine poderosa para anunciantes.</p>
+          <a href="https://jovempan.com.br/afiliada/santos-fm" target="_blank" rel="noopener" class="inline-flex items-center gap-2 mt-5 font-display text-brand-300 hover:text-white transition">Anuncie: (13) 3289-2200 <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:rotate-45 transition"></i></a>
+        </div>
+      </article>
+      <article class="spot group glass rounded-3xl p-8 flex gap-6 items-start" data-reveal>
+        <div class="ico ico-pulse w-16 h-16 shrink-0 rounded-2xl grid place-items-center bg-gradient-to-br from-coral to-gold text-navy-950"><i data-lucide="zap" class="w-8 h-8"></i></div>
+        <div>
+          <p class="font-display text-xs tracking-widest uppercase text-coral" data-t="servicos.20">Geração distribuída · desde 2022</p>
+          <h3 class="font-display text-2xl font-bold text-white mt-1" data-t="servicos.21">Ineer Energia</h3>
+          <p class="text-white/65 mt-3" data-t="servicos.22">Energia solar fotovoltaica para empresas, gerada em fazendas próprias no interior de São Paulo. Mais economia na conta e um compromisso real com a sustentabilidade.</p>
+          <a href="https://ineer.com.br/" target="_blank" rel="noopener" class="inline-flex items-center gap-2 mt-5 font-display text-coral hover:text-white transition">Simule sua economia <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:rotate-45 transition"></i></a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ O GRUPO / HISTÓRIA ============ -->
+<section id="grupo" class="relative py-28 lg:py-36 bg-navy-900 overflow-hidden noise">
+  <div class="orb w-[500px] h-[500px] bg-gold/30 -top-40 right-0"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="grid lg:grid-cols-12 gap-12 items-center">
+      <div class="lg:col-span-5 relative" data-reveal="left">
+        <div class="relative aspect-square max-w-md mx-auto">
+          <div class="absolute inset-0 rounded-full border border-gold/20 ring-spin"></div>
+          <div class="absolute inset-8 rounded-full border border-dashed border-brand/30 ring-spin" style="animation-direction:reverse;animation-duration:45s"></div>
+          <div class="absolute inset-0 grid place-items-center"><img data-k="selo50" alt="Grupo Mendes 50 anos" class="w-3/4 drop-shadow-[0_0_60px_rgba(212,180,90,.35)]" data-i="grupo.i1"></div>
+        </div>
+      </div>
+      <div class="lg:col-span-7">
+        <p class="font-display text-sm tracking-[.3em] uppercase text-gold-300 mb-5" data-reveal data-t="grupo.1">Nossa história</p>
+        <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-white">De uma bicicletaria 24h ao <span class="text-gold" data-t="grupo.2">maior grupo empreendedor</span> do Litoral.</h2>
+        <div class="mt-8 space-y-5 text-lg text-white/70 leading-relaxed" data-reveal>
+          <p data-t="grupo.3">Em 25 de abril de 1963, o jovem Armenio Mendes, aos 18 anos, desembarcou no Porto de Santos vindo de Portugal com suas ferramentas de marcenaria, pouco dinheiro e muita vontade de vencer.</p>
+          <p data-t="grupo.4">Trabalhou em estaleiro, comprou um caminhão para aterrar o bairro de Santa Rosa, no Guarujá, e percebeu que os trabalhadores do porto precisavam de bicicletas a qualquer hora — abriu uma oficina e estacionamento 24h. Do sucesso veio a construção civil e, em 1975, a Construtora Miramar: o início do Grupo Mendes.</p>
+        </div>
+        <blockquote class="mt-10 border-l-2 border-gold pl-6" data-reveal>
+          <p class="font-display text-2xl sm:text-3xl text-white italic" data-t="grupo.5">“Celebrar o presente com os olhos no futuro.”</p>
+          <cite class="block mt-3 not-italic text-gold-300 font-display text-sm tracking-widest uppercase" data-t="grupo.6">Armenio Mendes · Fundador</cite>
+        </blockquote>
+      </div>
+    </div>
+
+    <!-- Timeline -->
+    <div class="mt-24">
+      <div class="flex items-center justify-between mb-8">
+        <h3 class="font-display text-2xl font-semibold text-white" data-reveal data-t="grupo.7">Linha do tempo das marcas</h3>
+        <div class="flex gap-2"><button id="tlPrev" class="w-11 h-11 rounded-full glass grid place-items-center hover:border-aqua transition" aria-label="Anterior"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><button id="tlNext" class="w-11 h-11 rounded-full glass grid place-items-center hover:border-aqua transition" aria-label="Próximo"><i data-lucide="arrow-right" class="w-5 h-5"></i></button></div>
+      </div>
+      <div id="timeline" class="hscroll overflow-x-auto pb-6 -mx-5 px-5">
+        <div class="relative flex gap-5 w-max">
+          <div class="absolute left-0 right-0 top-[38px] h-px bg-gradient-to-r from-gold via-brand to-aqua"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CULTURA ============ -->
+<section id="cultura" class="light relative py-28 lg:py-36">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="grid lg:grid-cols-2 gap-10 mb-16">
+      <div>
+        <p class="font-display text-sm tracking-[.3em] uppercase text-brand mb-5" data-reveal data-t="cultura.1">Cultura</p>
+        <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-navy-800">Excelência não é meta. <span class="text-brand" data-t="cultura.2">É o nosso padrão.</span></h2>
+      </div>
+      <div class="grid gap-4" data-reveal="right">
+        <div class="rounded-3xl bg-white p-7 border border-navy-800/5 shadow-sm hover:shadow-xl hover:-translate-y-1 transition">
+          <p class="font-display text-sm tracking-widest uppercase text-brand flex items-center gap-2"><i data-lucide="target" class="w-4 h-4"></i> Missão</p>
+          <p class="mt-3 text-navy-800 leading-relaxed" data-t="cultura.3">Ser o melhor em tudo o que nos propusermos a fazer, com excelência na gestão, alta performance e crescimento sustentável — gerando oportunidades para colaboradores e fornecedores e honrando nossas conquistas.</p>
+        </div>
+        <div class="rounded-3xl bg-navy-800 text-white p-7 shadow-xl hover:-translate-y-1 transition">
+          <p class="font-display text-sm tracking-widest uppercase text-gold-300 flex items-center gap-2"><i data-lucide="compass" class="w-4 h-4"></i> Propósito</p>
+          <p class="mt-3 text-white/85 leading-relaxed" data-t="cultura.4">Transformar sonhos em realidade, impulsionar o progresso e deixar um legado de relevância.</p>
+        </div>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-3 gap-4" id="values"></div>
+  </div>
+</section>
+
+<!-- ============ PRÊMIOS ============ -->
+<section id="premios" class="relative py-24 overflow-hidden">
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="text-center max-w-2xl mx-auto mb-14">
+      <p class="font-display text-sm tracking-[.3em] uppercase text-gold-300 mb-5" data-reveal data-t="premios.1">Reconhecimento</p>
+      <h2 class="split font-display text-4xl sm:text-5xl font-bold text-white leading-[1.05]">Marcas que a região <span class="text-gold" data-t="premios.2">lembra e admira</span>.</h2>
+    </div>
+    <div class="grid md:grid-cols-3 gap-5">
+      <div class="spot group glass rounded-3xl p-8 text-center" data-tilt data-reveal>
+        <div class="ico mx-auto w-16 h-16 rounded-full grid place-items-center bg-gradient-to-br from-gold-300 to-gold-600 text-navy-950"><i data-lucide="award" class="w-8 h-8"></i></div>
+        <p class="font-display text-6xl font-bold text-gold mt-6"><span data-count="22">0</span>x</p>
+        <p class="font-display text-white font-semibold mt-2" data-t="premios.3">Top of Mind</p>
+        <p class="text-white/60 text-sm mt-2" data-t="premios.4">Praiamar Shopping, o maior vencedor do prêmio do Grupo A Tribuna — além de 2 prêmios Alshop Visa.</p>
+      </div>
+      <div class="spot group glass rounded-3xl p-8 text-center" data-tilt data-reveal>
+        <div class="ico mx-auto w-16 h-16 rounded-full grid place-items-center bg-gradient-to-br from-gold-300 to-gold-600 text-navy-950"><i data-lucide="medal" class="w-8 h-8"></i></div>
+        <p class="font-display text-6xl font-bold text-gold mt-6"><span data-count="19">0</span>x</p>
+        <p class="font-display text-white font-semibold mt-2" data-t="premios.5">Top of Mind consecutivos</p>
+        <p class="text-white/60 text-sm mt-2" data-t="premios.6">Construtora Miramar, a construtora mais lembrada de Santos.</p>
+      </div>
+      <div class="spot group glass rounded-3xl p-8 text-center" data-tilt data-reveal>
+        <div class="ico mx-auto w-16 h-16 rounded-full grid place-items-center bg-gradient-to-br from-gold-300 to-gold-600 text-navy-950"><i data-lucide="trophy" class="w-8 h-8"></i></div>
+        <p class="font-display text-6xl font-bold text-gold mt-6" data-t="premios.7">1º</p>
+        <p class="font-display text-white font-semibold mt-2" data-t="premios.8">Prêmio Abrasce</p>
+        <p class="text-white/60 text-sm mt-2" data-t="premios.9">Brisamar, o primeiro shopping da Baixada Santista premiado pela Abrasce.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SOCIAL / PROJETO CUIDAR ============ -->
+<section id="social" class="relative py-28 lg:py-32 bg-gradient-to-br from-navy-800 via-navy-900 to-navy-950 overflow-hidden">
+  <div class="absolute inset-0 grid-bg"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8 grid lg:grid-cols-12 gap-12 items-center">
+    <div class="lg:col-span-6">
+      <p class="font-display text-sm tracking-[.3em] uppercase text-aqua mb-5" data-reveal data-t="social.1">Responsabilidade social</p>
+      <h2 class="split font-display text-4xl sm:text-5xl font-bold leading-[1.05] text-white">Projeto Cuidar: <span class="text-grad" data-t="social.2">cuidar de dentro para fora</span></h2>
+      <p class="mt-6 text-lg text-white/70 leading-relaxed" data-reveal data-t="social.3">Fortalecer laços locais é parte do nosso legado. Por meio de iniciativas em educação, assistência e saúde, revitalizamos sedes, equipamos espaços e apoiamos instituições que transformam a Baixada Santista.</p>
+      <div class="mt-8 grid grid-cols-3 gap-3" data-reveal>
+        <div class="glass rounded-2xl p-5"><div class="font-display text-3xl font-bold text-white"><span data-count="12">0</span>+</div><div class="text-xs text-white/55 mt-1" data-t="social.4">instituições apoiadas</div></div>
+        <div class="glass rounded-2xl p-5"><div class="font-display text-3xl font-bold text-white">3</div><div class="text-xs text-white/55 mt-1" data-t="social.5">eixos: educação, assistência e saúde</div></div>
+        <div class="glass rounded-2xl p-5"><div class="font-display text-3xl font-bold text-white">2</div><div class="text-xs text-white/55 mt-1" data-t="social.6">cidades: Santos e São Vicente</div></div>
+      </div>
+      <a href="#contato" data-go data-subject="Projeto Cuidar — indicar instituição" class="btn btn-ghost px-7 py-4 mt-10">Indique um projeto para apoiarmos <i data-lucide="heart-handshake" class="w-5 h-5"></i></a>
+    </div>
+    <div class="lg:col-span-6 flex flex-wrap gap-3" data-reveal="right" id="ongs"></div>
+  </div>
+</section>
+
+<!-- ============ VENDA SEU TERRENO + TRABALHE ============ -->
+<section id="oportunidades" class="light py-24">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8 grid md:grid-cols-2 gap-5">
+    <a href="#contato" data-go data-subject="Venda de terreno" class="group relative rounded-[32px] overflow-hidden bg-navy-800 text-white p-10 min-h-[300px] flex flex-col" data-reveal>
+      <img data-k="vm_aerial" alt="" class="absolute inset-0 w-full h-full object-cover opacity-25 group-hover:opacity-40 group-hover:scale-105 transition duration-1000" data-i="oportunidades.i1">
+      <div class="absolute inset-0 bg-gradient-to-tr from-navy-950 via-navy-900/70 to-transparent"></div>
+      <div class="relative">
+        <div class="ico w-14 h-14 rounded-2xl grid place-items-center bg-aqua text-navy-950"><i data-lucide="land-plot" class="w-7 h-7"></i></div>
+      </div>
+      <div class="relative mt-auto">
+        <h3 class="font-display text-3xl font-bold" data-t="oportunidades.1">Venda seu terreno</h3>
+        <p class="text-white/70 mt-2 max-w-md" data-t="oportunidades.2">Estamos expandindo para novos bairros e cidades. Tem uma área com potencial? Envie sua proposta para o Grupo Mendes.</p>
+        <span class="inline-flex items-center gap-2 mt-5 font-display text-aqua">Enviar proposta <i data-lucide="arrow-right" class="w-4 h-4 group-hover:translate-x-2 transition"></i></span>
+      </div>
+    </a>
+    <a href="https://grupomendes.gupy.io/" target="_blank" rel="noopener" class="group relative rounded-[32px] overflow-hidden bg-gradient-to-br from-brand to-aqua text-navy-950 p-10 min-h-[300px] flex flex-col" data-reveal>
+      <div class="absolute -right-16 -bottom-16 w-72 h-72 rounded-full border-2 border-navy-950/10 ring-spin"></div>
+      <div class="relative"><div class="ico w-14 h-14 rounded-2xl grid place-items-center bg-navy-950 text-aqua"><i data-lucide="users-round" class="w-7 h-7"></i></div></div>
+      <div class="relative mt-auto">
+        <h3 class="font-display text-3xl font-bold" data-t="oportunidades.3">Faça parte do time</h3>
+        <p class="text-navy-950/75 mt-2 max-w-md" data-t="oportunidades.4">Gente obstinada por resultados, com comprometimento de dono. Conheça nossas vagas e construa o próximo capítulo com a gente.</p>
+        <span class="inline-flex items-center gap-2 mt-5 font-display font-bold">Ver vagas abertas <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:rotate-45 transition"></i></span>
+      </div>
+    </a>
+  </div>
+</section>
+
+<!-- ============ CONTATO ============ -->
+<section id="contato" class="relative py-28 lg:py-36 overflow-hidden">
+  <div class="orb w-[520px] h-[520px] bg-brand/60 -bottom-60 -right-40"></div>
+  <div class="relative mx-auto max-w-7xl px-5 lg:px-8 grid lg:grid-cols-12 gap-12">
+    <div class="lg:col-span-5">
+      <p class="font-display text-sm tracking-[.3em] uppercase text-aqua mb-5" data-reveal data-t="contato.1">Contato</p>
+      <h2 class="split font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-white">Vamos fazer <span class="text-grad" data-t="contato.2">grandes negócios</span> juntos.</h2>
+      <p class="mt-6 text-lg text-white/65" data-reveal data-t="contato.3">Conte o que você busca e direcionamos sua mensagem ao time certo — comercial, expansão, locação, institucional ou jurídico.</p>
+      <div class="mt-10 space-y-4" data-reveal>
+        <div class="group flex items-center gap-4"><span class="ico w-12 h-12 rounded-xl glass grid place-items-center text-aqua"><i data-lucide="phone" class="w-5 h-5"></i></span><div><p class="text-white/50 text-sm" data-t="contato.4">Central</p><p class="font-display text-white text-lg" data-t="contato.5">(13) 3228-7500</p></div></div>
+        <div class="group flex items-center gap-4"><span class="ico w-12 h-12 rounded-xl glass grid place-items-center text-aqua"><i data-lucide="mail" class="w-5 h-5"></i></span><div><p class="text-white/50 text-sm" data-t="contato.6">E-mail</p><p class="font-display text-white text-lg" data-t="contato.7">contato@grupomendes.com.br</p></div></div>
+        <div class="group flex items-center gap-4"><span class="ico w-12 h-12 rounded-xl glass grid place-items-center text-aqua"><i data-lucide="map-pin" class="w-5 h-5"></i></span><div><p class="text-white/50 text-sm" data-t="contato.8">Sede</p><p class="font-display text-white">Alameda Armenio Mendes, 66 · 24º andar<br>Aparecida · Santos/SP · 11035-260</p></div></div>
+        <div class="group flex items-center gap-4"><span class="ico w-12 h-12 rounded-xl glass grid place-items-center text-aqua"><i data-lucide="mic" class="w-5 h-5"></i></span><div><p class="text-white/50 text-sm" data-t="contato.9">Assessoria de imprensa</p><p class="font-display text-white" data-t="contato.10">(13) 3301-1766</p></div></div>
+      </div>
+    </div>
+    <div class="lg:col-span-7" data-reveal="right">
+      <form id="contactForm" class="glass rounded-[32px] p-7 sm:p-10 grid gap-4">
+        <div class="grid sm:grid-cols-2 gap-4">
+          <label class="grid gap-2 text-sm text-white/70">Nome<input class="field" required placeholder="Como podemos te chamar?"></label>
+          <label class="grid gap-2 text-sm text-white/70">Empresa<input class="field" placeholder="Opcional"></label>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-4">
+          <label class="grid gap-2 text-sm text-white/70">E-mail<input class="field" type="email" required placeholder="voce@empresa.com.br"></label>
+          <label class="grid gap-2 text-sm text-white/70">Telefone / WhatsApp<input class="field" required placeholder="(13) 90000-0000"></label>
+        </div>
+        <label class="grid gap-2 text-sm text-white/70">Assunto
+          <select id="subject" class="field">
+            <option>Quero ser lojista no Villamar Shopping</option>
+            <option>Comercial — Praiamar / Brisamar</option>
+            <option>Praiamar Corporate — salas e lajes</option>
+            <option>Built to Suit</option>
+            <option>Locação / Venda de imóvel</option>
+            <option>Venda de terreno</option>
+            <option>Projeto Cuidar — indicar instituição</option>
+            <option>Institucional</option>
+            <option>Jurídico</option>
+            <option>Outros</option>
+          </select>
+        </label>
+        <label class="grid gap-2 text-sm text-white/70">Mensagem<textarea class="field min-h-[130px]" placeholder="Conte um pouco sobre sua necessidade"></textarea></label>
+        <label class="flex items-start gap-3 text-sm text-white/60"><input type="checkbox" required class="mt-1 accent-[#00D1C1]"> Concordo com o tratamento dos meus dados conforme a LGPD.</label>
+        <button class="btn btn-primary justify-center py-4 text-base mt-2" data-magnet>Enviar mensagem <i data-lucide="send" class="arr w-5 h-5"></i></button>
+      </form>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- ============ FOOTER ============ -->
+<footer class="relative border-t border-white/10 bg-navy-950 pt-20 pb-10">
+  <div class="mx-auto max-w-7xl px-5 lg:px-8">
+    <div class="grid md:grid-cols-2 lg:grid-cols-5 gap-10">
+      <div class="lg:col-span-2">
+        <img data-k="logo_white" alt="Grupo Mendes" class="h-14">
+        <p class="text-white/55 mt-5 max-w-sm">Malls, incorporações, serviços e energia. Há 50 anos assinando o desenvolvimento do Litoral Paulista.</p>
+        <div class="flex gap-3 mt-6">
+          <a href="https://www.instagram.com/grupomendesoficial" target="_blank" rel="noopener" aria-label="Instagram" class="w-11 h-11 rounded-full glass grid place-items-center hover:bg-brand hover:text-navy-950 hover:-translate-y-1 transition"><i data-lucide="instagram" class="w-5 h-5"></i></a>
+          <a href="https://www.facebook.com/oficialgrupomendes" target="_blank" rel="noopener" aria-label="Facebook" class="w-11 h-11 rounded-full glass grid place-items-center hover:bg-brand hover:text-navy-950 hover:-translate-y-1 transition"><i data-lucide="facebook" class="w-5 h-5"></i></a>
+          <a href="https://www.youtube.com/channel/UCfRNPMW9tdOIicrIv7-RTlQ" target="_blank" rel="noopener" aria-label="YouTube" class="w-11 h-11 rounded-full glass grid place-items-center hover:bg-brand hover:text-navy-950 hover:-translate-y-1 transition"><i data-lucide="youtube" class="w-5 h-5"></i></a>
+        </div>
+      </div>
+      <div>
+        <p class="font-display text-white font-semibold mb-4">Empresas do Grupo</p>
+        <ul class="space-y-2.5 text-white/55 text-sm">
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://www.construtoramiramar.com.br/">Miramar Construtora</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="http://www.praiamarshopping.com.br/">Praiamar Shopping</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="http://brisamarshopping.com.br/">Brisamar Shopping</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://construtoramiramar.com.br/praiamar-corporate/">Praiamar Corporate</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://www.marriott.com.br/hotels/travel/saoss-sheraton-santos-hotel/">Sheraton Santos Hotel</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://www.letsatlantica.com.br/hotel/parque-balneario-santos-by-atlantica">Parque Balneário Hotel</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="http://jovempansantos.com.br/">Jovem Pan Santos</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://ineer.com.br/">Ineer Energia</a></li>
+        </ul>
+      </div>
+      <div>
+        <p class="font-display text-white font-semibold mb-4">Áreas restritas</p>
+        <ul class="space-y-2.5 text-white/55 text-sm">
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://portalmalls.grupomendes.com.br/login">Portal Malls</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://portaldocliente.construtoramiramar.com.br/">Portal Cliente Miramar</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="http://extranet.grupomendes.com.br/login">Portal do Colaborador</a></li>
+          <li><a class="hover:text-aqua transition" target="_blank" rel="noopener" href="https://www.intranetmall.com/cms-sites/">Imóveis Grupo Mendes</a></li>
+        </ul>
+      </div>
+      <div>
+        <p class="font-display text-white font-semibold mb-4">Fale conosco</p>
+        <ul class="space-y-2.5 text-white/55 text-sm">
+          <li>(13) 3228-7500</li>
+          <li>contato@grupomendes.com.br</li>
+          <li>Imprensa: (13) 3301-1766</li>
+          <li class="pt-2">Al. Armenio Mendes, 66 · 24º andar<br>Santos · SP · 11035-260</li>
+        </ul>
+      </div>
+    </div>
+    <div class="mt-16 pt-8 border-t border-white/10 flex flex-col sm:flex-row justify-between gap-4 text-sm text-white/40">
+      <p>© 2026 Grupo Mendes. Todos os direitos reservados.</p>
+      <div class="flex gap-6"><a href="https://grupomendes.com.br/lgpd/" target="_blank" rel="noopener" class="hover:text-white transition">LGPD e Privacidade</a><a href="#top" data-go class="hover:text-white transition flex items-center gap-1">Voltar ao topo <i data-lucide="arrow-up" class="w-4 h-4"></i></a></div>
+    </div>
+  </div>
+</footer>
+
+<!-- Floating CTA -->
+<a href="#villamar" data-go id="fab" class="fixed bottom-5 right-24 z-50 btn btn-primary px-5 py-3.5 text-sm shadow-2xl translate-y-24 opacity-0 transition-all duration-500"><i data-lucide="store" class="w-4 h-4"></i> Seja lojista Villamar</a>
+
+<!-- Toast -->
+<div id="toast" class="fixed bottom-5 z-[90] glass bg-navy-900/95 rounded-2xl px-6 py-4 flex items-center gap-3 shadow-2xl max-w-[92vw]">
+  <span class="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-brand to-aqua text-navy-950"><i data-lucide="check" class="w-5 h-5"></i></span>
+  <div><p class="font-display text-white font-semibold">Obrigado pelo contato!</p><p class="text-white/60 text-sm">Nossa equipe retornará em breve.</p></div>
+</div>
+
+<script>
+(function(){
+  const $=(s,c=document)=>c.querySelector(s), $$=(s,c=document)=>[...c.querySelectorAll(s)];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- Data ---------- */
+  let inc = [
+    {n:'Ilhas Resort', b:'Ponta da Praia · Santos', t:'lanc', tag:'Lançamento', d:['113 m² · 2 suítes','163 m² · 3 suítes','214 m² · 3 suítes','301 m² · 4 suítes'], url:'https://construtoramiramar.com.br/ilhasresort/', c:'from-brand to-aqua'},
+    {n:'Residencial Navegantes', b:'Ponta da Praia · Santos', t:'lanc', tag:'Em construção', d:['218 e 227 m² · 3 suítes','290 e 500 m² · 4 suítes','até 4 vagas'], url:'https://construtoramiramar.com.br/navegantes/', c:'from-aqua to-gold', img:true},
+    {n:'Carina Home', b:'Aparecida · Santos', t:'pronto', tag:'Pronto para morar', d:['43 e 53 m²','1 suíte'], url:'https://construtoramiramar.com.br/residencialcarinahome', c:'from-brand-300 to-brand'},
+    {n:'Residencial Reserva Brasil', b:'Aparecida · Santos', t:'pronto', tag:'Pronto para morar', d:['82 m² · 2 dorms','120 m² · 3 dorms','1 ou 2 vagas'], url:'https://construtoramiramar.com.br/residencial-reserva-brasil/', c:'from-aqua to-brand'},
+    {n:'Vianna Home', b:'Boqueirão · Santos', t:'pronto', tag:'Pronto para morar', d:['54 e 83 m²','1 e 2 suítes'], url:'https://construtoramiramar.com.br/vianna-home', c:'from-coral to-gold'},
+    {n:'Terrazas Residence', b:'Ponta da Praia · Santos', t:'familia', tag:'Para a família', d:['135 e 155 m²','2 e 3 suítes · 2 vagas'], url:'https://construtoramiramar.com.br/', c:'from-gold to-coral'},
+    {n:'Ville de France', b:'Ponta da Praia · Santos', t:'familia', tag:'Alto padrão', d:['324 e 345 m²','4 suítes · 3 vagas'], url:'https://construtoramiramar.com.br/', c:'from-gold-300 to-gold-600'},
+    {n:'Praiamar Residence', b:'Aparecida · Santos', t:'biz', tag:'Vida a dois', d:['68 e 103 m²','1 suíte · 1 vaga'], url:'https://construtoramiramar.com.br/', c:'from-brand to-navy-600'},
+    {n:'Praiamar Corporate', b:'Aparecida · Santos', t:'biz pronto', tag:'Salas e lajes', d:['84 a 1.790 m²','Locação corporativa'], url:'https://construtoramiramar.com.br/praiamar-corporate/', c:'from-navy-600 to-aqua'}
+  ];
+  const incGrid=$('#incGrid');
+  const renderInc=()=>{incGrid.innerHTML = inc.map(p=>`
+    <a href="${p.url}" target="_blank" rel="noopener" class="inc-card spot group glass rounded-3xl overflow-hidden flex flex-col transition duration-500" data-tilt>
+      <div class="relative h-40 overflow-hidden bg-gradient-to-br ${p.c}">
+        ${p.img?'<img data-k="tower_navegantes" alt="" class="absolute inset-0 w-full h-full object-cover group-hover:scale-110 transition duration-1000">':'<div class="absolute inset-0 grid-bg opacity-70"></div><svg class="absolute right-6 bottom-0 h-32 text-navy-950/25 group-hover:-translate-y-2 transition duration-700" viewBox="0 0 120 130" fill="currentColor"><rect x="10" y="40" width="30" height="90"/><rect x="45" y="10" width="34" height="120"/><rect x="84" y="60" width="26" height="70"/></svg>'}
+        <span class="absolute top-4 left-4 rounded-full bg-navy-950/80 backdrop-blur px-3 py-1 text-xs font-display text-white">${p.tag}</span>
+      </div>
+      <div class="p-6 flex-1 flex flex-col">
+        <p class="text-xs text-aqua font-display tracking-wider uppercase flex items-center gap-1.5"><i data-lucide="map-pin" class="w-3.5 h-3.5"></i>${p.b}</p>
+        <h3 class="font-display text-xl font-bold text-white mt-2">${p.n}</h3>
+        <ul class="mt-3 space-y-1 text-sm text-white/60 flex-1">${p.d.map(x=>`<li class="flex gap-2"><span class="text-aqua">›</span>${x}</li>`).join('')}</ul>
+        <span class="inline-flex items-center gap-2 mt-5 font-display text-sm text-white group-hover:text-aqua transition">Ver empreendimento <i data-lucide="arrow-up-right" class="w-4 h-4 group-hover:rotate-45 transition"></i></span>
+      </div>
+    </a>`).join('');};renderInc();
+
+  let bts=[
+    ['search','Identificação da demanda','Entendemos a estratégia do seu negócio, a localização ideal, as características da operação, prazos e orçamento.'],
+    ['map','Desenvolvimento da solução','Avaliamos zoneamento, vocação, acessos e incentivos fiscais. Desenvolvemos projetos e memoriais sob medida com a melhor relação custo-benefício.'],
+    ['file-signature','Proposta e negociação','Conduzimos a concorrência entre construtoras qualificadas, negociamos o terreno e buscamos o valor de locação mais competitivo até a assinatura do contrato BTS.'],
+    ['hard-hat','Construção','Aquisição do terreno, licenças e alvarás, contratação dos projetos executivos e gerenciamento completo da obra, com relatórios periódicos para você.'],
+    ['key-round','Entrega e parceria de longo prazo','Imóvel entregue no prazo e no padrão acordado, com garantia construtiva e uma parceria aberta a expansões, modernizações e novas demandas.']
+  ];
+  const renderBts=()=>{$('#btsSteps').innerHTML = bts.map((s,i)=>`
+    <div class="bts-step group relative pl-20" data-reveal>
+      <div class="absolute left-0 top-0 w-14 h-14 rounded-2xl grid place-items-center bg-navy-900 border border-white/15 text-aqua group-hover:bg-gradient-to-br group-hover:from-brand group-hover:to-aqua group-hover:text-navy-950 group-hover:border-transparent transition duration-500 ico"><i data-lucide="${s[0]}" class="w-6 h-6"></i></div>
+      <div class="spot glass rounded-3xl p-6 lg:p-7 cursor-pointer">
+        <div class="flex items-center gap-3"><span class="font-display text-sm text-gold-300">0${i+1}</span><h3 class="font-display text-xl font-semibold text-white flex-1">${s[1]}</h3><i data-lucide="chevron-down" class="chev w-5 h-5 text-white/40 transition duration-500"></i></div>
+        <div class="grid transition-all duration-500 ${i===0?'grid-rows-[1fr] mt-3':'grid-rows-[0fr]'} bts-body"><p class="overflow-hidden text-white/65 leading-relaxed">${s[2]}</p></div>
+      </div>
+    </div>`).join('');};renderBts();
+
+  let imov=[
+    {t:'Loja comercial',m:'Locação',p:'R$ 40.000/mês',a:'980,8 m²',l:'Av. Presidente Wilson, 598 · Centro · São Vicente',i:'store'},
+    {t:'Terreno',m:'Locação',p:'Valor sob consulta',a:'1.596 m²',l:'Av. Gov. Mário Covas Jr. · Jussara',i:'land-plot'},
+    {t:'Sala comercial',m:'Venda',p:'R$ 800.000',a:'99,3 m²',l:'Av. Ana Costa, 151 · Conj. 52 · Santos',i:'briefcase-business'},
+    {t:'Terreno',m:'Venda',p:'R$ 4.000.000',a:'940,5 m²',l:'R. Promotor Gabriel Netuzzi Perez, 199 · Santo Amaro · São Paulo',i:'land-plot'},
+    {t:'Flat Tower Beach Residence',m:'Venda',p:'R$ 250.000',a:'72,39 m²',l:'R. da Constituição, 604 · Ap. 67 · Itararé · São Vicente',i:'bed-double'}
+  ];
+  const renderImov=()=>{$('#imovGrid').innerHTML = imov.map(x=>`
+    <article data-m="${x.m}" class="imov group rounded-3xl bg-white border border-navy-800/5 p-7 shadow-sm hover:shadow-2xl hover:-translate-y-2 transition duration-500 flex flex-col">
+      <div class="flex items-start justify-between">
+        <span class="ico w-12 h-12 rounded-2xl grid place-items-center bg-brand/10 text-brand group-hover:bg-brand group-hover:text-white transition"><i data-lucide="${x.i}" class="w-6 h-6"></i></span>
+        <span class="rounded-full px-3 py-1 text-xs font-display font-bold ${x.m==='Venda'?'bg-gold/20 text-gold-600':'bg-aqua/15 text-teal-700'}">${x.m}</span>
+      </div>
+      <h3 class="font-display text-xl font-bold text-navy-800 mt-5">${x.t}</h3>
+      <p class="muted text-sm mt-2 flex gap-2"><i data-lucide="map-pin" class="w-4 h-4 shrink-0 mt-0.5 text-brand"></i>${x.l}</p>
+      <div class="mt-auto pt-6 flex items-end justify-between border-t border-navy-800/10 mt-6">
+        <div><p class="text-xs muted">Valor</p><p class="font-display text-lg font-bold text-navy-800">${x.p}</p></div>
+        <div class="text-right"><p class="text-xs muted">Área</p><p class="font-display font-semibold text-navy-800">${x.a}</p></div>
+      </div>
+    </article>`).join('');};renderImov();
+
+  let tl=[
+    ['1963','Chegada ao Brasil','Armenio Mendes desembarca no Porto de Santos.','gold'],
+    ['1975','Miramar Construtora','A primeira empresa do Grupo.','brand'],
+    ['1992','Carina Flat','Entrada na hotelaria.','brand'],
+    ['1994','Jovem Pan Santos','Terceira afiliada do Brasil.','brand'],
+    ['1996','Parque Balneário Hotel','Aquisição de um ícone de 1914.','brand'],
+    ['1997','Anonimato','Expansão em hotelaria.','brand'],
+    ['2000','Praiamar Shopping','O projeto da virada do milênio.','aqua'],
+    ['2001','Mendes Convention Center','O mais completo centro de eventos da região.','aqua'],
+    ['2007','Brisamar Shopping','O primeiro grande shopping de São Vicente.','aqua'],
+    ['2017','Praiamar Corporate','O primeiro multiuso do Litoral Paulista.','aqua'],
+    ['2018','Sheraton Santos Hotel','Padrão internacional conectado ao Praiamar.','aqua'],
+    ['2021','Power Center','Novo formato de varejo.','aqua'],
+    ['2022','Ineer Energia','Geração solar distribuída.','coral'],
+    ['2027','Villamar Shopping','O maior lançamento comercial da Baixada.','coral']
+  ];
+  const col={gold:'bg-gold',brand:'bg-brand',aqua:'bg-aqua',coral:'bg-coral'};
+  const renderTl=()=>{$('#timeline > div').insertAdjacentHTML('beforeend', tl.map((x,i)=>`
+    <div class="tl-item group relative w-64 shrink-0 pt-16 select-none">
+      <span class="absolute top-[30px] left-6 w-4 h-4 rounded-full ${col[x[3]]} ring-8 ring-navy-900 group-hover:scale-150 transition duration-500"></span>
+      <div class="spot glass rounded-3xl p-6 h-full group-hover:-translate-y-2 transition duration-500 ${i===tl.length-1?'border-coral/50':''}">
+        <p class="font-display text-4xl font-bold ${i===tl.length-1?'text-coral':'text-white'}">${x[0]}</p>
+        <p class="font-display font-semibold text-white mt-3">${x[1]}</p>
+        <p class="text-white/55 text-sm mt-1">${x[2]}</p>
+      </div>
+    </div>`).join(''));};renderTl();
+
+  let vals=[['heart-handshake','Foco no cliente','Olhar que entende e fideliza',''],['shield-check','Integridade','Íntegros, sempre confiáveis',''],['crown','Comprometimento de dono','Guardiões de um legado',''],['refresh-cw','Melhoria contínua','Melhores todos os dias',''],['rocket','Agilidade','O futuro não espera',''],['target','Resultado','Obstinados por resultados',''],['gem','Qualidade','Excelência é o nosso padrão',''],['messages-square','Respeito','Diálogo que une e constrói',''],['sparkles','Legado','Celebrar o presente com os olhos no futuro','']];
+  const renderVals=()=>{$('#values').innerHTML = vals.map((v,i)=>`
+    <div class="group relative rounded-3xl bg-white p-6 border border-navy-800/5 shadow-sm hover:bg-navy-800 hover:shadow-2xl hover:-translate-y-2 transition duration-500 overflow-hidden ${i===8?'col-span-2 md:col-span-1':''}" data-reveal>
+      <div class="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-brand/10 group-hover:bg-aqua/20 group-hover:scale-150 transition duration-700"></div>
+      ${v[3]?`<div class="relative mb-4 flex h-28 w-full items-center justify-center overflow-hidden rounded-2xl bg-navy-900/5 p-3 group-hover:bg-white/10 transition"><img src="${v[3]}" alt="${v[1]}" loading="lazy" class="max-h-full max-w-full object-contain rounded-xl"></div>`:`<span class="ico ico-draw relative w-12 h-12 rounded-2xl grid place-items-center bg-brand/10 text-brand group-hover:bg-aqua group-hover:text-navy-950 transition"><i data-lucide="${v[0]}" class="w-6 h-6"></i></span>`}
+      <p class="relative font-display font-bold text-navy-800 group-hover:text-white ${v[3]?'mt-2':'mt-5'} transition">${v[1]}</p>
+      <p class="relative text-sm muted group-hover:text-white/70 mt-1 transition">${v[2]}</p>
+    </div>`).join('');};renderVals();
+
+  let ongs=['Gota de Leite','Associação Entre Amigos Vila Margarida','Amigos da Vila Fátima','ONG Frutos do Amanhã','ABRACCII','Viva Vida','Creche Lar Escola Irmã Scheilla','Associação Equoterapia','Instituto Neo Mama','Creche Vovó Alaíde','Nova Dimensão','Associação Esculpir'];
+  const renderOngs=()=>{$('#ongs').innerHTML = ongs.map((o,i)=>`<span class="group glass rounded-full pl-2 pr-5 py-2 flex items-center gap-3 hover:border-aqua hover:-translate-y-1 hover:bg-white/10 transition duration-300 cursor-default"><span class="w-8 h-8 rounded-full grid place-items-center text-navy-950 ${['bg-brand','bg-aqua','bg-gold','bg-coral'][i%4]} group-hover:rotate-12 transition"><i data-lucide="heart" class="w-4 h-4"></i></span><span class="text-white/85 text-sm font-display">${o}</span></span>`).join('');};renderOngs();
+
+
+  /* ---------- Ganchos do CMS ---------- */
+  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const lines=v=>String(v||'').split('\n').map(x=>x.trim()).filter(Boolean);
+  const after=sel=>{ $$(sel+' [data-reveal]').forEach(e=>e.classList.add('in')); lucide.createIcons(); };
+  window.CMS_HOOKS={
+    empreendimentos(list){ if(!list.length) return; inc=list.map(i=>{const d=i.data||{};return {n:esc(i.title),b:esc(d.bairro||''),t:esc(d.tipo||'lanc'),tag:esc(d.etiqueta||''),d:lines(d.detalhes).map(esc),url:esc(d.link||'#'),c:esc(d.gradiente||'from-brand to-aqua'),img:!!d.imagem,src:d.imagem||''}});
+      renderInc(); $$('#incGrid img[data-k]').forEach((im,k)=>{const it=inc.filter(x=>x.img)[k]; if(it&&it.src) im.src=it.src;}); after('#incGrid'); },
+    etapas(list){ if(!list.length) return; bts=list.map(i=>[esc((i.data||{}).icone||'circle'),esc(i.title),esc((i.data||{}).texto||'')]); renderBts(); bindBts(); after('#btsSteps'); },
+    imoveis(list){ if(!list.length) return; imov=list.map(i=>{const d=i.data||{};return {t:esc(i.title),m:esc(d.modalidade||'Locação'),p:esc(d.preco||'Valor sob consulta'),a:esc(d.area||''),l:esc(d.endereco||''),i:esc(d.icone||'building-2')}}); renderImov(); after('#imovGrid'); },
+    marcos(list){ if(!list.length) return; tl=list.map(i=>{const d=i.data||{};return [esc(d.ano||''),esc(i.title),esc(d.texto||''),['gold','brand','aqua','coral'].includes(d.cor)?d.cor:'brand']}); $$('#timeline .tl-item').forEach(e=>e.remove()); renderTl(); after('#timeline'); },
+    diferenciais(list){ if(!list.length) return; vals=list.map(i=>{const d=i.data||{};const img=/^(https?:|\/|\.\/|\.\.\/|img\/|assets\/)/i.test(String(d.imagem||''))?esc(d.imagem):'';return [esc(d.icone||'sparkles'),esc(i.title),esc(d.texto||''),img]}); renderVals(); after('#values'); },
+    instituicoes(list){ if(!list.length) return; ongs=list.map(i=>esc(i.title)); renderOngs(); after('#ongs'); },
+    marcas(list){ if(!list.length) return; const ic=['text-brand','text-aqua','text-gold','text-coral']; const row=list.map((i,k)=>`${esc(i.title)} <i data-lucide="sparkle" class="w-5 h-5 ${ic[k%4]}"></i>`).join(' '); $$('#marcas .marquee > span').forEach(sp=>sp.innerHTML=row); lucide.createIcons(); }
+  };
+  $$('[data-k]').forEach(i=>{ if(window.__IMG[i.dataset.k]) i.src=__IMG[i.dataset.k]; });
+  lucide.createIcons();
+
+  /* ---------- Split headlines ---------- */
+  $$('.split').forEach(el=>{
+    const walk=(node)=>{
+      [...node.childNodes].forEach(n=>{
+        if(n.nodeType===3){
+          const frag=document.createDocumentFragment();
+          n.textContent.split(/(\s+)/).forEach(t=>{
+            if(!t) return;
+            if(/^\s+$/.test(t)){ frag.appendChild(document.createTextNode(' ')); return; }
+            const w=document.createElement('span'); w.className='w'; const s=document.createElement('span'); s.textContent=t; w.appendChild(s); frag.appendChild(w);
+          });
+          n.replaceWith(frag);
+        } else if(n.nodeType===1 && !n.classList.contains('w')){
+          if(n.classList.contains('text-grad')||n.classList.contains('text-gold')||n.classList.contains('text-brand')){
+            const w=document.createElement('span'); w.className='w'; n.replaceWith(w); const s=document.createElement('span'); s.appendChild(n); w.appendChild(s);
+          } else walk(n);
+        }
+      });
+    };
+    walk(el);
+    $$('.w > span',el).forEach((s,i)=>s.style.transitionDelay=(i*60)+'ms');
+  });
+
+  /* ---------- Reveal + counters ---------- */
+  const fmt=(v,dec)=> dec? v.toFixed(dec).replace('.',',') : Math.round(v).toLocaleString('pt-BR');
+  const count=(el)=>{
+    const to=parseFloat(el.dataset.count), dec=+el.dataset.dec||0, dur=1800, st=performance.now();
+    if(reduce){ el.textContent=fmt(to,dec); return; }
+    const tick=(t)=>{ const p=Math.min(1,(t-st)/dur), e=1-Math.pow(1-p,4); el.textContent=fmt(to*e,dec); if(p<1) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  };
+  const io=new IntersectionObserver(es=>es.forEach(e=>{
+    if(!e.isIntersecting) return;
+    const el=e.target; el.classList.add('in');
+    $$('[data-count]',el).forEach(c=>{ if(!c.dataset.done){ c.dataset.done=1; count(c);} });
+    if(el.dataset.count && !el.dataset.done){ el.dataset.done=1; count(el); }
+    io.unobserve(el);
+  }),{threshold:.15, rootMargin:'0px 0px -40px 0px'});
+  $$('[data-reveal],.split,[data-count]').forEach((el,i)=>{
+    if(el.hasAttribute('data-reveal')){ const sib=[...el.parentElement.children].filter(c=>c.hasAttribute('data-reveal')); el.style.transitionDelay=(Math.min(sib.indexOf(el),6)*90)+'ms'; }
+    io.observe(el);
+  });
+
+  /* ---------- Hero slideshow ---------- */
+  const slides=$$('.slide'), dots=$('#dots'), cap=$('#caption'); let cur=0, timer;
+  slides.forEach((s,i)=>{ const b=document.createElement('button'); b.className='h-1.5 rounded-full transition-all duration-500 '+(i?'w-6 bg-white/30':'w-12 bg-aqua'); b.setAttribute('aria-label','Slide '+(i+1)); b.onclick=()=>{go(i);restart();}; dots.appendChild(b); });
+  function go(i){ slides[cur].classList.remove('on'); dots.children[cur].className='h-1.5 rounded-full transition-all duration-500 w-6 bg-white/30'; cur=i; slides[cur].classList.add('on'); dots.children[cur].className='h-1.5 rounded-full transition-all duration-500 w-12 bg-aqua'; cap.style.opacity=0; setTimeout(()=>{cap.textContent=slides[cur].dataset.caption; cap.style.opacity=1;},300); }
+  function restart(){ clearInterval(timer); timer=setInterval(()=>go((cur+1)%slides.length),6500); }
+  restart();
+
+  /* ---------- Header / progress / fab ---------- */
+  const hdr=$('#hdrInner'), prog=$('#progress'), fab=$('#fab');
+  const onScroll=()=>{
+    const y=scrollY, h=document.documentElement.scrollHeight-innerHeight;
+    prog.style.transform=`scaleX(${h>0?y/h:0})`;
+    hdr.classList.toggle('glass',y>40); hdr.classList.toggle('bg-navy-950/70',y>40); hdr.classList.toggle('shadow-2xl',y>40);
+    const vm=$('#villamar').getBoundingClientRect(), ct=$('#contato').getBoundingClientRect();
+    const show = y>innerHeight*.8 && !(vm.top<innerHeight*.5 && vm.bottom>innerHeight*.5) && ct.top>innerHeight*.6;
+    fab.classList.toggle('opacity-0',!show); fab.classList.toggle('translate-y-24',!show);
+    // active nav
+    ['villamar','atuacao','malls','incorporacoes','bts','grupo'].forEach(id=>{ const r=$('#'+id).getBoundingClientRect(); const a=$(`nav a[href="#${id}"]`); if(a) a.classList.toggle('active', r.top<innerHeight*.4 && r.bottom>innerHeight*.4); });
+  };
+  addEventListener('scroll',onScroll,{passive:true}); onScroll();
+
+  /* ---------- Smooth anchors ---------- */
+  const mnav=$('#mnav');
+  const closeMenu=()=>{ mnav.classList.add('opacity-0','invisible'); document.body.style.overflow=''; };
+  $('#menuBtn').onclick=()=>{ mnav.classList.remove('opacity-0','invisible'); document.body.style.overflow='hidden'; };
+  $('#menuClose').onclick=closeMenu;
+  $$('[data-go]').forEach(a=>a.addEventListener('click',e=>{
+    const id=a.getAttribute('href'); const t=id==='#top'?document.body:$(id); if(!t) return;
+    e.preventDefault(); closeMenu();
+    if(a.dataset.subject){ const s=$('#subject'); [...s.options].forEach(o=>{ if(o.text===a.dataset.subject) s.value=o.value; }); }
+    if(id==='#top') scrollTo({top:0,behavior:reduce?'auto':'smooth'}); else t.scrollIntoView({behavior:reduce?'auto':'smooth'});
+  }));
+
+  /* ---------- Spotlight + tilt + magnet + cursor ---------- */
+  document.addEventListener('pointermove',e=>{
+    const c=$('#cursor'); if(c){ c.style.left=e.clientX+'px'; c.style.top=e.clientY+'px'; }
+  },{passive:true});
+  const bindSpot=()=>$$('.spot').forEach(el=>{ if(el._s) return; el._s=1; el.addEventListener('pointermove',e=>{ const r=el.getBoundingClientRect(); el.style.setProperty('--mx',(e.clientX-r.left)+'px'); el.style.setProperty('--my',(e.clientY-r.top)+'px'); }); });
+  bindSpot();
+  if(!reduce && matchMedia('(pointer:fine)').matches){
+    $$('[data-tilt]').forEach(el=>{
+      el.addEventListener('pointermove',e=>{ const r=el.getBoundingClientRect(), x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5; el.style.transform=`perspective(1000px) rotateX(${-y*6}deg) rotateY(${x*8}deg) translateY(-4px)`; });
+      el.addEventListener('pointerleave',()=>el.style.transform='');
+    });
+    $$('[data-magnet]').forEach(el=>{
+      el.addEventListener('pointermove',e=>{ const r=el.getBoundingClientRect(); el.style.transform=`translate(${(e.clientX-r.left-r.width/2)*.18}px,${(e.clientY-r.top-r.height/2)*.3}px)`; });
+      el.addEventListener('pointerleave',()=>el.style.transform='');
+    });
+  }
+
+  /* ---------- Tabs: malls ---------- */
+  $$('#mallTabs .tab').forEach(b=>b.onclick=()=>{
+    $$('#mallTabs .tab').forEach(x=>x.setAttribute('aria-selected',x===b));
+    $$('.mall-pane').forEach(p=>{ const on=p.dataset.pane===b.dataset.tab; p.classList.toggle('hidden',!on); if(on){ p.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:600,easing:'cubic-bezier(.2,.7,.2,1)'}); } });
+  });
+
+  /* ---------- Filter: incorporações ---------- */
+  $$('#incFilter .tab').forEach(b=>b.onclick=()=>{
+    $$('#incFilter .tab').forEach(x=>x.setAttribute('aria-selected',x===b));
+    const f=b.dataset.f;
+    $$('.inc-card').forEach((c,i)=>{ const on=f==='all'||c.dataset.t.split(' ').includes(f); c.style.display=on?'':'none'; if(on) c.animate([{opacity:0,transform:'scale(.95)'},{opacity:1,transform:'none'}],{duration:450,delay:i*40,fill:'backwards'}); });
+  });
+
+  /* ---------- Filter: imóveis ---------- */
+  $$('#imovFilter .tab').forEach(b=>b.onclick=()=>{
+    $$('#imovFilter .tab').forEach(x=>x.setAttribute('aria-selected',x===b));
+    $$('.imov').forEach(c=>{ const on=b.dataset.f==='all'||c.dataset.m===b.dataset.f; c.style.display=on?'':'none'; if(on) c.animate([{opacity:0,transform:'translateY(16px)'},{opacity:1,transform:'none'}],{duration:450}); });
+  });
+
+  /* ---------- BTS accordion ---------- */
+  const bindBts=()=>$$('.bts-step').forEach((s,i)=>{
+    const card=s.querySelector('.spot'); if(i===0) s.querySelector('.chev').style.transform='rotate(180deg)';
+    card.onclick=()=>$$('.bts-step').forEach(o=>{ const open=o===s && !o.querySelector('.bts-body').classList.contains('grid-rows-[1fr]'); const b=o.querySelector('.bts-body'); b.classList.toggle('grid-rows-[1fr]',open); b.classList.toggle('mt-3',open); b.classList.toggle('grid-rows-[0fr]',!open); o.querySelector('.chev').style.transform=open?'rotate(180deg)':''; });
+  });
+  bindBts();
+
+  /* ---------- Timeline drag ---------- */
+  const sc=$('#timeline'); let down=false,sx=0,sl=0;
+  sc.addEventListener('pointerdown',e=>{ if(e.pointerType!=='mouse') return; down=true; sx=e.pageX; sl=sc.scrollLeft; sc.classList.add('drag'); });
+  addEventListener('pointerup',()=>{ down=false; sc.classList.remove('drag'); });
+  sc.addEventListener('pointermove',e=>{ if(!down) return; e.preventDefault(); sc.scrollLeft=sl-(e.pageX-sx); });
+  $('#tlNext').onclick=()=>sc.scrollBy({left:560,behavior:'smooth'});
+  $('#tlPrev').onclick=()=>sc.scrollBy({left:-560,behavior:'smooth'});
+
+  /* ---------- Villamar qualifier ---------- */
+  let step=1;
+  const show=(n)=>{ step=n; $$('.qpane').forEach(p=>p.classList.add('hidden')); const p=$('#q'+n); p.classList.remove('hidden'); p.animate([{opacity:0,transform:'translateX(24px)'},{opacity:1,transform:'none'}],{duration:450,easing:'ease-out'}); $('#qBar').style.width=Math.min(100,n/3*100)+'%'; $('#qStep').textContent=n>3?'✓':n+'/3'; };
+  $$('[data-group] .chip').forEach(c=>c.onclick=()=>{ $$('.chip',c.parentElement).forEach(x=>x.classList.remove('sel')); c.classList.add('sel'); setTimeout(()=>show(c.parentElement.dataset.group==='seg'?2:3),350); });
+  $('#qForm').addEventListener('submit',e=>{
+    e.preventDefault();
+    const inputs=[...e.target.querySelectorAll('input')];
+    const seg=($('[data-group="seg"] .chip.sel')||{}).textContent||'';
+    const area=($('[data-group="area"] .chip.sel')||{}).textContent||'';
+    const nome=(inputs[0]&&inputs[0].value||'').trim();
+    const marca=(inputs[1]&&inputs[1].value||'').trim();
+    const email=(inputs[2]&&inputs[2].value||'').trim();
+    const phone=(inputs[3]&&inputs[3].value||'').trim();
+    if(typeof window.NEXUS_SEND_LEAD==='function'){
+      window.NEXUS_SEND_LEAD({
+        name: nome,
+        email: email,
+        phone: phone,
+        interest: ['Lojista Villamar', marca, seg, area].filter(Boolean).join(' · '),
+        unit: 'Villamar Shopping',
+        source: 'lp_villamar_lojista'
+      });
+    }
+    show(4);
+  });
+
+  /* ---------- Contact ---------- */
+  const toast=$('#toast');
+  $('#contactForm').addEventListener('submit',e=>{
+    e.preventDefault();
+    const inputs=[...e.target.querySelectorAll('input:not([type="checkbox"])')];
+    const nome=(inputs[0]&&inputs[0].value||'').trim();
+    const empresa=(inputs[1]&&inputs[1].value||'').trim();
+    const email=(inputs[2]&&inputs[2].value||'').trim();
+    const phone=(inputs[3]&&inputs[3].value||'').trim();
+    const subj=($('#subject')&&$('#subject').value)||'Contato Villamar';
+    const msg=(e.target.querySelector('textarea')&&e.target.querySelector('textarea').value||'').trim();
+    if(typeof window.NEXUS_SEND_LEAD==='function'){
+      window.NEXUS_SEND_LEAD({
+        name: nome,
+        email: email,
+        phone: phone,
+        interest: [subj, empresa, msg].filter(Boolean).join(' — '),
+        unit: 'Villamar Shopping',
+        source: 'lp_villamar_contato'
+      });
+    }
+    e.target.reset(); toast.classList.add('show'); setTimeout(()=>toast.classList.remove('show'),4200);
+  });
+})();
+</script>
+</body>
+</html>

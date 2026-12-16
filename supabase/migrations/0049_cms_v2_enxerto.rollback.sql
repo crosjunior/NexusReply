@@ -1,0 +1,20 @@
+-- Rollback da Migration 0049 (Enxerto CMS v2 Multiempresa)
+begin;
+drop table if exists public.cms_ad_stats cascade;
+drop table if exists public.cms_audit cascade;
+drop table if exists public.cms_sections cascade;
+drop table if exists public.cms_items cascade;
+drop table if exists public.cms_collections cascade;
+drop table if exists public.cms_sites cascade;
+drop table if exists public.cms_admins cascade;
+drop function if exists public.cms_track_ad(uuid, text, text);
+drop function if exists public.cms_set_role(text, text, text, text);
+drop function if exists public.cms_list_users();
+drop function if exists public.cms_is_owner();
+drop function if exists public.cms_is_admin();
+drop function if exists public.cms_log();
+drop function if exists public.cms_touch();
+drop policy if exists cms_media_read on storage.objects;
+drop policy if exists cms_media_write on storage.objects;
+commit;
+notify pgrst, 'reload schema';
