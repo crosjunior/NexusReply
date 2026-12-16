@@ -214,13 +214,16 @@ export async function runWaAiAttendanceReply(opts: {
     }
   }
 
-  // 1. Processa agendamentos [[SCHEDULE:ISO|Título|email_opcional]] com trava anti-repetição e convite real (OAuth ou .ics)
+  // 1. Processa agendamentos [[SCHEDULE:ISO|Título|email_opcional]] com trava anti-repetição, dossiê completo e convite real (OAuth ou .ics)
   const scheduleProcessed = await processScheduleTagsInReply({
     reply,
     workspaceId: account.workspace_id,
     contactId: contact.id,
     contactName: customerIdentity.contactName || contact.name,
+    contactPhone: customerIdentity.phoneNumber || contact.phone_number || null,
     contactEmail: customerIdentity.email ?? null,
+    conversationId: conversation.id,
+    channel: "whatsapp",
     userMessage,
     history,
     appUrl: env.appUrl,

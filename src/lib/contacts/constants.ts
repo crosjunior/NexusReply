@@ -6,6 +6,7 @@
 export const LEAD_SOURCES = [
   "Anúncio (Google Ads)",
   "Anúncio (Meta Ads)",
+  "Anúncio Instagram (Meta Ads)",
   "Cold Call / Prospecção Ativa",
   "E-mail Marketing",
   "Evento / Feira",

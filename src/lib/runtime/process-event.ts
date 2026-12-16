@@ -8,6 +8,7 @@ import { getUserProfile, sendMessage } from "../instagram/api";
 import type { NormalizedEvent } from "../instagram/webhook";
 import { markWaRead } from "../whatsapp/api";
 import { fetchEvolutionMediaBase64, markEvolutionRead } from "../whatsapp/evolution";
+import { detectWhatsAppLeadAttribution } from "../whatsapp/lead-attribution";
 import type { NormalizedWaEvent } from "../whatsapp/webhook";
 import { findActiveAgentForChannel, matchesHandoffKeyword } from "../ai/agent-service";
 import { transcribeAudio } from "../ai/transcribe";
@@ -886,14 +887,40 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
       existingContact = data;
     }
 
+    const attribution = ev.fromMe
+      ? null
+      : detectWhatsAppLeadAttribution({ referral: ev.referral, text: ev.text });
+
     let contact: ContactRow;
     let isNewContact = false;
     if (existingContact) {
       const patch: Record<string, unknown> = { ...windowPatch };
       if (!ev.fromMe && ev.name && !existingContact.name) patch.name = ev.name;
       if (ev.jid && existingContact.wa_jid !== ev.jid) patch.wa_jid = ev.jid;
+      const existingLeadSource = (existingContact as { lead_source?: string | null }).lead_source;
+      if (
+        attribution?.isAd &&
+        (!existingLeadSource || existingLeadSource.toLowerCase() === "whatsapp")
+      ) {
+        patch.lead_source = attribution.leadSource;
+        const curTags = Array.isArray(existingContact.tags) ? existingContact.tags : [];
+        const mergedTags = Array.from(new Set([...curTags, ...attribution.tags]));
+        if (mergedTags.length !== curTags.length) patch.tags = mergedTags;
+        if (attribution.adReferral) {
+          const curFields =
+            existingContact.fields && typeof existingContact.fields === "object"
+              ? (existingContact.fields as Record<string, unknown>)
+              : {};
+          patch.fields = { ...curFields, ad_referral: attribution.adReferral };
+        }
+      }
       if (Object.keys(patch).length) {
-        await db.from("contacts").update(patch).eq("id", existingContact.id);
+        const upRes = await db.from("contacts").update(patch).eq("id", existingContact.id);
+        if (upRes.error && /lead_source/i.test(upRes.error.message ?? "")) {
+          const fallbackPatch = { ...patch };
+          delete fallbackPatch.lead_source;
+          await db.from("contacts").update(fallbackPatch).eq("id", existingContact.id);
+        }
       }
       contact = { ...existingContact, ...patch };
     } else {
@@ -902,11 +929,12 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         wa_account_id: account.id,
         channel: "whatsapp",
         origin: "whatsapp",
+        lead_source: attribution?.leadSource ?? "WhatsApp",
         phone_number: ev.from,
         wa_jid: ev.jid ?? null,
         name: ev.name ?? null,
-        tags: [],
-        fields: {},
+        tags: attribution?.tags ?? [],
+        fields: attribution?.adReferral ? { ad_referral: attribution.adReferral } : {},
         ...windowPatch,
       };
       let { data, error } = await db
@@ -914,9 +942,10 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         .insert(insertPayload)
         .select("*")
         .single<ContactRow>();
-      if (error && /origin/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
+      if (error && /(origin|lead_source)/i.test(error.message ?? "") && /column|schema cache|does not exist/i.test(error.message ?? "")) {
         const legacyPayload: Record<string, unknown> = { ...insertPayload };
-        delete legacyPayload.origin;
+        if (/origin/i.test(error.message ?? "")) delete legacyPayload.origin;
+        if (/lead_source/i.test(error.message ?? "")) delete legacyPayload.lead_source;
         ({ data, error } = await db
           .from("contacts")
           .insert(legacyPayload)

@@ -90,6 +90,7 @@ export async function handleSiteAgentReply(opts: {
   }
 
   const resolvedContactName = opts.contactName || (contact?.name as string | null) || null;
+  const resolvedContactPhone = (contact as { phone_number?: string | null } | null)?.phone_number ?? null;
   const resolvedContactEmail = (contact as { email?: string | null } | null)?.email ?? null;
 
   const cmsResult = await runCmsUnifiedAttendance({
@@ -135,13 +136,16 @@ export async function handleSiteAgentReply(opts: {
     };
   }
 
-  // Processa agendamentos [[SCHEDULE:ISO|Título|email]] com trava anti-repetição e convite real
+  // Processa agendamentos [[SCHEDULE:ISO|Título|email]] com trava anti-repetição, dossiê completo e convite real
   const scheduleProcessed = await processScheduleTagsInReply({
     reply: rawReply,
     workspaceId: opts.workspaceId,
     contactId: opts.contactId,
     contactName: resolvedContactName,
+    contactPhone: resolvedContactPhone,
     contactEmail: resolvedContactEmail,
+    conversationId: opts.conversationId,
+    channel: "webchat",
     userMessage: opts.userMessage,
     history,
     appUrl: env.appUrl,

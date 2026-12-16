@@ -1,6 +1,7 @@
 import { admin } from "../supabase/admin";
 import { isWorkspaceFeatureEnabled } from "../workspace/features";
 import { notify } from "../crm/audit";
+import { refreshContactLeadScore } from "../crm/lead-scoring-realtime";
 import {
   createProviderEvent,
   fetchProviderBusyRanges,
@@ -133,26 +134,74 @@ export async function getConnectedCalendarInfo(workspaceId: string): Promise<{
   };
 }
 
-async function maybeMoveDealToMeetingScheduled(workspaceId: string, contactId?: string | null, dealId?: string | null) {
+export interface PipelineStageLike {
+  id: string;
+  name?: string | null;
+  position?: number | null;
+  is_won?: boolean | null;
+  is_lost?: boolean | null;
+}
+
+/**
+ * Seleciona a coluna de destino no funil ao agendar uma reunião com um lead qualificado:
+ * 1) Etapa explícita de reunião/agendamento/visita;
+ * 2) Etapa de lead interessado / descoberta / demonstração / qualificado;
+ * 3) Etapa de qualificação.
+ * Nunca retrocede o card se ele já estiver em uma etapa posterior do funil.
+ */
+export function pickMeetingTargetStage(
+  stages: PipelineStageLike[],
+  currentStageId?: string | null,
+): PipelineStageLike | null {
+  const active = [...stages]
+    .filter((s) => !s.is_won && !s.is_lost)
+    .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+  if (active.length === 0) return null;
+
+  const target =
+    active.find((s) => /(reuni[aã]o|agendad|visita)/i.test(String(s.name ?? ""))) ??
+    active.find((s) => /(interessad|descoberta|demonstra[cç][aã]o|qualificad)/i.test(String(s.name ?? ""))) ??
+    active.find((s) => /qualifica[cç][aã]o/i.test(String(s.name ?? ""))) ??
+    null;
+
+  if (!target || target.id === currentStageId) return null;
+
+  if (currentStageId) {
+    const current = active.find((s) => s.id === currentStageId);
+    if (current && (Number(current.position) || 0) >= (Number(target.position) || 0)) {
+      return null;
+    }
+  }
+  return target;
+}
+
+async function maybeMoveDealToMeetingScheduled(
+  workspaceId: string,
+  contactId?: string | null,
+  dealId?: string | null,
+  dossierSummary?: string | null,
+): Promise<{ dealId: string | null; movedToStageName: string | null }> {
   try {
     const db = admin();
     let targetDealId = dealId ?? null;
     let pipelineId: string | null = null;
     let currentStageId: string | null = null;
+    let existingSummary: string | null = null;
 
     if (targetDealId) {
       const { data: d } = await db
         .from("deals")
-        .select("id, pipeline_id, stage_id")
+        .select("id, pipeline_id, stage_id, qualification_summary")
         .eq("id", targetDealId)
         .eq("workspace_id", workspaceId)
         .maybeSingle();
       pipelineId = (d?.pipeline_id as string) ?? null;
       currentStageId = (d?.stage_id as string) ?? null;
+      existingSummary = (d?.qualification_summary as string | null) ?? null;
     } else if (contactId) {
       const { data: d } = await db
         .from("deals")
-        .select("id, pipeline_id, stage_id")
+        .select("id, pipeline_id, stage_id, qualification_summary")
         .eq("workspace_id", workspaceId)
         .eq("contact_id", contactId)
         .eq("status", "open")
@@ -164,41 +213,66 @@ async function maybeMoveDealToMeetingScheduled(workspaceId: string, contactId?: 
         targetDealId = String(d.id);
         pipelineId = String(d.pipeline_id);
         currentStageId = String(d.stage_id);
+        existingSummary = (d.qualification_summary as string | null) ?? null;
       }
     }
 
-    if (!targetDealId || !pipelineId) return;
+    if (!targetDealId || !pipelineId) return { dealId: targetDealId, movedToStageName: null };
 
     const { data: stages } = await db
       .from("pipeline_stages")
-      .select("id, name, is_won, is_lost")
+      .select("id, name, position, is_won, is_lost")
       .eq("pipeline_id", pipelineId)
       .eq("workspace_id", workspaceId);
 
-    const meetingStage = (stages ?? []).find(
-      (s) => !s.is_won && !s.is_lost && /(reuni[aã]o|agendad|visita)/i.test(String(s.name ?? "")),
-    );
-    if (!meetingStage || meetingStage.id === currentStageId) return;
+    const meetingStage = pickMeetingTargetStage((stages ?? []) as PipelineStageLike[], currentStageId);
+    const summarySnippet = dossierSummary?.trim() ? dossierSummary.trim().slice(0, 1500) : null;
 
-    await db
-      .from("deals")
-      .update({
+    if (meetingStage) {
+      const updatePatch: Record<string, unknown> = {
         stage_id: meetingStage.id,
         stage_entered_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
-      })
-      .eq("id", targetDealId)
-      .eq("workspace_id", workspaceId);
+      };
+      if (summarySnippet && !existingSummary?.trim()) {
+        updatePatch.qualification_summary = summarySnippet;
+      }
 
-    await db.from("deal_stage_history").insert({
-      workspace_id: workspaceId,
-      deal_id: targetDealId,
-      from_stage_id: currentStageId,
-      to_stage_id: meetingStage.id,
-      reason: "Reunião agendada automaticamente",
-    });
+      const upRes = await db
+        .from("deals")
+        .update(updatePatch)
+        .eq("id", targetDealId)
+        .eq("workspace_id", workspaceId);
+
+      if (upRes.error && /qualification_summary/i.test(upRes.error.message ?? "")) {
+        delete updatePatch.qualification_summary;
+        await db.from("deals").update(updatePatch).eq("id", targetDealId).eq("workspace_id", workspaceId);
+      }
+
+      await db.from("deal_stage_history").insert({
+        workspace_id: workspaceId,
+        deal_id: targetDealId,
+        from_stage_id: currentStageId,
+        to_stage_id: meetingStage.id,
+        reason: "Reunião agendada automaticamente pelo Agente IA",
+      });
+
+      return { dealId: targetDealId, movedToStageName: meetingStage.name ?? null };
+    }
+
+    if (summarySnippet && !existingSummary?.trim()) {
+      await db
+        .from("deals")
+        .update({ qualification_summary: summarySnippet, updated_at: new Date().toISOString() })
+        .eq("id", targetDealId)
+        .eq("workspace_id", workspaceId)
+        .then(() => undefined, () => undefined);
+    }
+
+    return { dealId: targetDealId, movedToStageName: null };
   } catch (err) {
-    console.warn("[calendar] falha isolada ao mover card para Reunião marcada:", err);
+    console.warn("[calendar] falha isolada ao mover card para etapa de reunião/interesse:", err);
+    return { dealId: dealId ?? null, movedToStageName: null };
   }
 }
 
@@ -297,18 +371,31 @@ export async function createAppointment(opts: {
   if (res.error) throw res.error;
 
   if (integrationEnabled) {
-    await maybeMoveDealToMeetingScheduled(opts.workspaceId, opts.contactId, opts.dealId);
+    const moveRes = await maybeMoveDealToMeetingScheduled(
+      opts.workspaceId,
+      opts.contactId,
+      opts.dealId,
+      opts.description ?? null,
+    );
+    if (opts.contactId) {
+      await refreshContactLeadScore(opts.workspaceId, opts.contactId).catch(() => {});
+    }
     const execUserId = opts.userId ?? conn?.user_id ?? null;
     const whenBr = safeStart.toLocaleString("pt-BR", {
       timeZone: "America/Sao_Paulo",
       dateStyle: "short",
       timeStyle: "short",
     });
+    const bodyParts = [
+      `${whenBr}${createdRealEvent ? " (evento criado na agenda com sala e dossiê completo)" : ""}`,
+      opts.attendeeEmail ? `Lead: ${opts.attendeeEmail}` : null,
+      moveRes.movedToStageName ? `Card movido para: ${moveRes.movedToStageName}` : null,
+    ].filter(Boolean);
     await notify(opts.workspaceId, {
       type: "appointment_scheduled",
       title: `Reunião marcada: ${opts.title}`,
-      body: `${whenBr}${createdRealEvent ? " (evento criado na agenda com sala)" : ""}`,
-      link: "/app/crm/activities",
+      body: bodyParts.join(" · "),
+      link: moveRes.dealId ? `/app/deals/${moveRes.dealId}` : "/app/crm/activities",
       severity: "info",
       userId: execUserId,
     });

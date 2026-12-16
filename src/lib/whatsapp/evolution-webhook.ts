@@ -3,6 +3,7 @@
  * no mesmo formato usado pela WhatsApp Cloud API (NormalizedWaEvent).
  */
 import type { NormalizedWaEvent } from "./webhook";
+import type { WaReferralInfo } from "./lead-attribution";
 
 export interface EvolutionMessageKey {
   remoteJid?: string;
@@ -18,6 +19,7 @@ export interface EvolutionMessageData {
   key?: EvolutionMessageKey;
   pushName?: string;
   message?: Record<string, unknown> | null;
+  contextInfo?: Record<string, unknown> | null;
   messageType?: string;
   messageTimestamp?: number | string;
   status?: string;
@@ -123,6 +125,30 @@ export function extractContent(
   return null;
 }
 
+function extractEvolutionReferral(data: EvolutionMessageData): WaReferralInfo | undefined {
+  const m = unwrap(data.message as Msg);
+  const ctx =
+    (m?.extendedTextMessage?.contextInfo as Msg | undefined) ??
+    (m?.imageMessage?.contextInfo as Msg | undefined) ??
+    (m?.videoMessage?.contextInfo as Msg | undefined) ??
+    (data.contextInfo as Msg | undefined);
+  const ad = (ctx?.externalAdReply as Msg | undefined) ?? (ctx?.ctwaContext as Msg | undefined);
+  if (!ad || typeof ad !== "object") return undefined;
+
+  const sourceUrl = typeof ad.sourceUrl === "string" ? ad.sourceUrl : typeof ad.source_url === "string" ? ad.source_url : null;
+  const sourceType = typeof ad.sourceType === "string" ? ad.sourceType : typeof ad.source_type === "string" ? ad.source_type : null;
+  const sourceId = typeof ad.sourceId === "string" ? ad.sourceId : typeof ad.source_id === "string" ? ad.source_id : null;
+  const sourceApp = typeof ad.sourceApp === "string" ? ad.sourceApp : typeof ad.source_app === "string" ? ad.source_app : null;
+  const headline = typeof ad.title === "string" ? ad.title : typeof ad.headline === "string" ? ad.headline : null;
+  const body = typeof ad.body === "string" ? ad.body : null;
+  const ctwaClid = typeof ad.ctwaClid === "string" ? ad.ctwaClid : typeof ad.ctwa_clid === "string" ? ad.ctwa_clid : null;
+
+  if (!sourceUrl && !sourceType && !sourceId && !sourceApp && !headline && !ctwaClid) {
+    return undefined;
+  }
+  return { sourceUrl, sourceType, sourceId, sourceApp, headline, body, ctwaClid };
+}
+
 /** Converte um webhook da Evolution em eventos de mensagem normalizados. */
 export function normalizeEvolutionWebhook(body: EvolutionWebhookBody): NormalizedWaEvent[] {
   const out: NormalizedWaEvent[] = [];
@@ -137,6 +163,7 @@ export function normalizeEvolutionWebhook(body: EvolutionWebhookBody): Normalize
     if (!sender) continue;
     const content = extractContent(d.message as Msg);
     if (!content) continue;
+    const referral = d.key.fromMe ? undefined : extractEvolutionReferral(d);
 
     const ts = Number(d.messageTimestamp);
     out.push({
@@ -154,6 +181,7 @@ export function normalizeEvolutionWebhook(body: EvolutionWebhookBody): Normalize
       isButtonReply: content.isButtonReply,
       buttonPayload: content.buttonPayload,
       buttonTitle: content.buttonTitle,
+      ...(referral ? { referral } : {}),
       ...(content.media ? { mediaType: content.media } : {}),
       ...(content.audioMimeType ? { audioMimeType: content.audioMimeType } : {}),
       ...(content.media && d.key.remoteJid

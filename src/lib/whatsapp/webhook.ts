@@ -2,6 +2,8 @@
  * Normaliza o payload de webhook da WhatsApp Cloud API da Meta em eventos internos.
  */
 
+import type { WaReferralInfo } from "./lead-attribution";
+
 export type NormalizedWaEvent =
   | {
       kind: "wa_message";
@@ -29,6 +31,8 @@ export type NormalizedWaEvent =
       audioMimeType?: string;
       /** Chave completa da Evolution API para download da mídia sob demanda */
       waMessageKey?: { id: string; remoteJid: string; fromMe: boolean };
+      /** Metadados de anúncio Click-to-WhatsApp (Instagram / Meta Ads) quando presentes */
+      referral?: WaReferralInfo;
     }
   | {
       kind: "ignored";
@@ -63,6 +67,14 @@ interface RawWaEntry {
           list_reply?: { id: string; title: string; description?: string };
         };
         image?: { id: string; caption?: string; mime_type?: string };
+        referral?: {
+          source_url?: string;
+          source_type?: string;
+          source_id?: string;
+          headline?: string;
+          body?: string;
+          ctwa_clid?: string;
+        };
       }>;
       statuses?: Array<{
         id: string;
@@ -111,6 +123,16 @@ export function normalizeWaWebhook(body: { object?: string; entry?: RawWaEntry[]
         const from = m.from;
         const name = contactsMap.get(from);
         const mid = m.id;
+        const referral: WaReferralInfo | undefined = m.referral
+          ? {
+              sourceUrl: m.referral.source_url ?? null,
+              sourceType: m.referral.source_type ?? null,
+              sourceId: m.referral.source_id ?? null,
+              headline: m.referral.headline ?? null,
+              body: m.referral.body ?? null,
+              ctwaClid: m.referral.ctwa_clid ?? null,
+            }
+          : undefined;
 
         if (m.type === "interactive" && m.interactive) {
           const btn = m.interactive.button_reply || m.interactive.list_reply;
@@ -126,6 +148,7 @@ export function normalizeWaWebhook(body: { object?: string; entry?: RawWaEntry[]
             isButtonReply: true,
             buttonPayload: btn?.id,
             buttonTitle: btn?.title,
+            ...(referral ? { referral } : {}),
           });
         } else if (m.type === "text" && m.text) {
           out.push({
@@ -137,6 +160,7 @@ export function normalizeWaWebhook(body: { object?: string; entry?: RawWaEntry[]
             mid,
             timestamp,
             text: m.text.body,
+            ...(referral ? { referral } : {}),
           });
         } else if (m.type === "image") {
           out.push({
@@ -148,6 +172,7 @@ export function normalizeWaWebhook(body: { object?: string; entry?: RawWaEntry[]
             mid,
             timestamp,
             text: m.image?.caption ?? "[imagem]",
+            ...(referral ? { referral } : {}),
           });
         } else {
           out.push({
@@ -160,6 +185,7 @@ export function normalizeWaWebhook(body: { object?: string; entry?: RawWaEntry[]
             timestamp,
             text: `[${m.type}]`,
             ...(m.type === "audio" ? { mediaType: "audio" } : {}),
+            ...(referral ? { referral } : {}),
           });
         }
       }

@@ -376,17 +376,130 @@ async function resolveOrganizerInfo(
   };
 }
 
+const MAX_DOSSIER_CHARS = 6500;
+
+function stripInternalTagsForTranscript(text: string): string {
+  return text
+    .replace(/\[\[SCHEDULE:[^\]]+\]\]/gi, "")
+    .replace(/\[\[SEND_IMAGE:[^\]]+\]\]/gi, "[imagem enviada]")
+    .replace(/\[\[QUALIFY:[^\]]+\]\]/gi, "")
+    .replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "")
+    .replace(/\[\[OPEN_TICKET:[^\]]+\]\]/gi, "")
+    .replace(/\[\[HANDOFF\]\]/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export interface AppointmentDossierInput {
+  title: string;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  leadSource?: string | null;
+  interest?: string | null;
+  channel?: "whatsapp" | "instagram" | "webchat" | string | null;
+  qualificationAnswers?: Record<string, string> | null;
+  qualificationScore?: number | null;
+  qualificationSummary?: string | null;
+  transcript?: Array<{ role: "user" | "assistant" | string; content: string }>;
+  crmLink?: string | null;
+}
+
+/**
+ * Monta o dossiê completo da reunião para o corpo do convite (Google Calendar / Outlook / .ics)
+ * e para o registro interno do Executivo de Vendas: dados do lead, interesse/qualificação e
+ * transcrição organizada da conversa realizada pelo agente de IA.
+ */
+export function buildAppointmentDossierDescription(input: AppointmentDossierInput): string {
+  const sections: string[] = [];
+
+  const headerLines = [
+    `📋 DOSSIÊ DO LEAD — ${input.title || "Reunião Comercial"}`,
+    `• Nome: ${input.contactName?.trim() || "Não informado"}`,
+  ];
+  if (input.contactPhone?.trim()) headerLines.push(`• Telefone / WhatsApp: ${input.contactPhone.trim()}`);
+  if (input.contactEmail?.trim()) headerLines.push(`• E-mail: ${input.contactEmail.trim()}`);
+  if (input.leadSource?.trim()) headerLines.push(`• Origem do Lead: ${input.leadSource.trim()}`);
+  if (input.channel?.trim()) {
+    const chLabel =
+      input.channel === "whatsapp"
+        ? "WhatsApp"
+        : input.channel === "instagram"
+          ? "Instagram"
+          : input.channel === "webchat"
+            ? "Chatbot do Site"
+            : input.channel;
+    headerLines.push(`• Canal de atendimento: ${chLabel}`);
+  }
+  if (input.interest?.trim()) headerLines.push(`• Interesse principal: ${input.interest.trim()}`);
+  if (input.crmLink?.trim()) headerLines.push(`• Abrir no CRM: ${input.crmLink.trim()}`);
+  sections.push(headerLines.join("\n"));
+
+  const qEntries = Object.entries(input.qualificationAnswers ?? {}).filter(
+    ([, val]) => typeof val === "string" && val.trim().length > 0,
+  );
+  if (qEntries.length > 0 || (input.qualificationScore && input.qualificationScore > 0) || input.qualificationSummary?.trim()) {
+    const qualLines: string[] = ["🎯 QUALIFICAÇÃO & INTERESSE"];
+    if (input.qualificationScore && input.qualificationScore > 0) {
+      qualLines.push(`• Pontuação de qualificação: ${input.qualificationScore}/100`);
+    }
+    for (const [k, v] of qEntries) {
+      qualLines.push(`• ${k}: ${v.trim()}`);
+    }
+    if (input.qualificationSummary?.trim()) {
+      qualLines.push(`• Resumo: ${input.qualificationSummary.trim()}`);
+    }
+    sections.push(qualLines.join("\n"));
+  }
+
+  const cleanTurns = (input.transcript ?? [])
+    .map((t) => ({
+      role: t.role === "user" ? "Lead" : "Agente IA",
+      content: stripInternalTagsForTranscript(String(t.content ?? "")),
+    }))
+    .filter((t) => t.content.length > 0);
+
+  if (cleanTurns.length > 0) {
+    const baseText = sections.join("\n\n");
+    const transcriptHeader = "💬 CONVERSA REALIZADA COM O AGENTE IA";
+    const budget = Math.max(400, MAX_DOSSIER_CHARS - baseText.length - transcriptHeader.length - 32);
+
+    const formattedLines: string[] = [];
+    let used = 0;
+    // Prioriza manter as mensagens mais recentes caso ultrapasse o limite do provedor de calendário
+    for (let i = cleanTurns.length - 1; i >= 0; i--) {
+      const line = `${cleanTurns[i].role}: ${cleanTurns[i].content.slice(0, 600)}`;
+      if (used + line.length + 1 > budget && formattedLines.length > 0) {
+        formattedLines.unshift("(... mensagens anteriores disponíveis no Inbox do CRM ...)");
+        break;
+      }
+      formattedLines.unshift(line);
+      used += line.length + 1;
+    }
+
+    sections.push(`${transcriptHeader}\n${formattedLines.join("\n")}`);
+  }
+
+  return sections.join("\n\n").slice(0, MAX_DOSSIER_CHARS);
+}
+
 /**
  * Processa tags `[[SCHEDULE:ISO|Título|email_opcional]]` no texto gerado pela IA (CMS ou agente),
  * aplicando trava anti-repetição (30 min), sanitização de URLs `action=TEMPLATE` alucinadas,
- * atualização best-effort de `contacts.email` e geração de convite oficial (OAuth ou `.ics` assinado).
+ * atualização best-effort de `contacts.email`, montagem do dossiê completo da conversa para o
+ * convite do executivo e geração de convite oficial (OAuth ou `.ics` assinado).
  */
 export async function processScheduleTagsInReply(opts: {
   reply: string;
   workspaceId: string;
   contactId: string;
   contactName?: string | null;
+  contactPhone?: string | null;
   contactEmail?: string | null;
+  conversationId?: string | null;
+  leadSource?: string | null;
+  interest?: string | null;
+  channel?: "whatsapp" | "instagram" | "webchat";
   userMessage: string;
   history?: Array<{ role: string; content: string }>;
   organizerFallbackName?: string | null;
@@ -433,12 +546,131 @@ export async function processScheduleTagsInReply(opts: {
   }
 
   try {
+    // Enriquecimento best-effort para montar o dossiê completo do convite (dados + qualificação + conversa)
+    let resolvedName = opts.contactName?.trim() || null;
+    let resolvedPhone = opts.contactPhone?.trim() || null;
+    let resolvedLeadSource = opts.leadSource?.trim() || null;
+    let resolvedInterest = opts.interest?.trim() || null;
+    let qualificationAnswers: Record<string, string> | null = null;
+    let qualificationScore: number | null = null;
+    let qualificationSummary: string | null = null;
+    let transcript: Array<{ role: string; content: string }> = Array.isArray(opts.history)
+      ? [...opts.history]
+      : [];
+
+    try {
+      const db = admin();
+      const [contactRes, qualRes, msgsRes] = await Promise.all([
+        opts.contactId
+          ? db
+              .from("contacts")
+              .select("name, phone_number, lead_source, interest")
+              .eq("id", opts.contactId)
+              .eq("workspace_id", opts.workspaceId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        opts.conversationId
+          ? db
+              .from("qualification_responses")
+              .select("answers, score, summary")
+              .eq("workspace_id", opts.workspaceId)
+              .eq("conversation_id", opts.conversationId)
+              .maybeSingle()
+          : opts.contactId
+            ? db
+                .from("qualification_responses")
+                .select("answers, score, summary")
+                .eq("workspace_id", opts.workspaceId)
+                .eq("contact_id", opts.contactId)
+                .order("updated_at", { ascending: false })
+                .limit(1)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+        opts.conversationId
+          ? db
+              .from("messages")
+              .select("direction, text")
+              .eq("conversation_id", opts.conversationId)
+              .order("created_at", { ascending: true })
+              .limit(40)
+          : Promise.resolve({ data: null }),
+      ]);
+
+      const cRow = contactRes?.data as {
+        name?: string | null;
+        phone_number?: string | null;
+        lead_source?: string | null;
+        interest?: string | null;
+      } | null;
+      if (cRow) {
+        if (!resolvedName && cRow.name) resolvedName = String(cRow.name).trim();
+        if (!resolvedPhone && cRow.phone_number) resolvedPhone = String(cRow.phone_number).trim();
+        if (!resolvedLeadSource && cRow.lead_source) resolvedLeadSource = String(cRow.lead_source).trim();
+        if (!resolvedInterest && cRow.interest) resolvedInterest = String(cRow.interest).trim();
+      }
+
+      const qRow = qualRes?.data as {
+        answers?: Record<string, string> | null;
+        score?: number | null;
+        summary?: string | null;
+      } | null;
+      if (qRow) {
+        if (qRow.answers && typeof qRow.answers === "object" && !Array.isArray(qRow.answers)) {
+          qualificationAnswers = qRow.answers;
+        }
+        if (typeof qRow.score === "number") qualificationScore = qRow.score;
+        if (qRow.summary) qualificationSummary = String(qRow.summary);
+      }
+
+      const dbMsgs = Array.isArray(msgsRes?.data)
+        ? (msgsRes.data as Array<{ direction?: string; text?: string | null }>)
+        : [];
+      if (dbMsgs.length > 0) {
+        transcript = dbMsgs
+          .filter((m) => typeof m.text === "string" && m.text.trim().length > 0)
+          .map((m) => ({
+            role: m.direction === "in" ? "user" : "assistant",
+            content: String(m.text),
+          }));
+      }
+    } catch {
+      // fallback silencioso usando opts.history / props já recebidos
+    }
+
+    // Garante que a última mensagem do usuário conste na transcrição se ainda não estiver lá
+    const trimmedUserMsg = opts.userMessage?.trim();
+    if (
+      trimmedUserMsg &&
+      !transcript.some((t) => t.role === "user" && t.content.trim() === trimmedUserMsg)
+    ) {
+      transcript.push({ role: "user", content: trimmedUserMsg });
+    }
+
+    const baseAppUrl = (opts.appUrl || env.appUrl || "").replace(/\/+$/, "");
+    const crmLink = baseAppUrl && opts.contactId ? `${baseAppUrl}/app/contacts/${opts.contactId}` : null;
+
+    const dossierDescription = buildAppointmentDossierDescription({
+      title,
+      contactName: resolvedName,
+      contactPhone: resolvedPhone,
+      contactEmail: resolvedEmail,
+      leadSource: resolvedLeadSource,
+      interest: resolvedInterest,
+      channel: opts.channel ?? null,
+      qualificationAnswers,
+      qualificationScore,
+      qualificationSummary,
+      transcript,
+      crmLink,
+    });
+
     const creator = opts.createAppointmentFn ?? (await import("./service")).createAppointment;
     const appt = await creator({
       workspaceId: opts.workspaceId,
       contactId: opts.contactId,
       attendeeEmail: resolvedEmail,
       title,
+      description: dossierDescription,
       startTime: isoStart,
       preferIcsInvite: true,
     });
