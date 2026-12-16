@@ -20,6 +20,8 @@ import {
   FileText,
 } from "lucide-react";
 import { createAgentFromWizard, createQuickKnowledgeBaseAction } from "@/app/app/agents/actions";
+import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
+import type { AgentPapel } from "@/lib/agents/types";
 
 interface KnowledgeBaseItem {
   id: string;
@@ -44,6 +46,8 @@ export function AgentWizard({
   // Form State
   const [name, setName] = useState("Sofia - Assistente Virtual");
   const [role, setRole] = useState("Especialista em Atendimento e Vendas");
+  const [areas, setAreas] = useState<ServiceArea[]>(["commercial"]);
+  const [papel, setPapel] = useState<AgentPapel>("especialista_intencao");
   const [targetAudience, setTargetAudience] = useState("Clientes e leads interessados nos serviços e produtos");
   const [toneOfVoice, setToneOfVoice] = useState("consultative");
   const [primaryObjective, setPrimaryObjective] = useState("hybrid");
@@ -82,6 +86,16 @@ export function AgentWizard({
     );
   };
 
+  const toggleArea = (ak: ServiceArea) => {
+    setAreas((prev) =>
+      prev.includes(ak)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== ak)
+          : prev
+        : [...prev, ak],
+    );
+  };
+
   async function handleFinish() {
     setLoading(true);
     setError(null);
@@ -96,10 +110,14 @@ export function AgentWizard({
         instructions,
         knowledgeBaseIds: selectedBases,
         channels,
+        areas,
+        papel,
         calendarConnectionId: enableCalendar ? calendarId || null : null,
         guardrails: {
           handoff_keywords: ["falar com humano", "especialista", "atendente", "humano"],
           protect_pricing: false,
+          area: areas[0],
+          areas,
         },
       });
 
@@ -253,6 +271,51 @@ export function AgentWizard({
                 placeholder="Ex: Empreendedores e gestores de pequenas empresas"
                 className="input w-full text-sm"
               />
+            </div>
+
+            <div>
+              <label className="label">Tipo do Agente</label>
+              <select
+                value={papel}
+                onChange={(e) => setPapel(e.target.value as AgentPapel)}
+                className="input w-full text-sm font-medium"
+              >
+                <option value="especialista_intencao">Especialista / Atendimento por Área</option>
+                <option value="atendimento_unidade">Atendimento por Unidade / Empreendimento</option>
+                <option value="orquestrador">Orquestrador (Triagem e Roteamento)</option>
+              </select>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                A empresa pode ter vários agentes do tipo Orquestrador, mas apenas um será definido como o Orquestrador Padrão obrigatório.
+              </p>
+            </div>
+
+            <div>
+              <label className="label">
+                Áreas de Atuação ({areas.length} {areas.length === 1 ? "selecionada" : "selecionadas"})
+              </label>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {SERVICE_AREAS.map((ak) => {
+                  const selected = areas.includes(ak);
+                  return (
+                    <button
+                      key={ak}
+                      type="button"
+                      onClick={() => toggleArea(ak)}
+                      className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                        selected
+                          ? `${AREA_META[ak].badgeClass} border-current shadow-xs`
+                          : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50"
+                      }`}
+                    >
+                      <span className={`h-2 w-2 rounded-full ${AREA_META[ak].dotClass}`} />
+                      {AREA_META[ak].label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-zinc-500">
+                Selecione uma ou mais áreas que este agente está autorizado a atender.
+              </p>
             </div>
           </div>
         </div>

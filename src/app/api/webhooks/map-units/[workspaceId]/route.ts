@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
+import { isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
 import { notifyInterestedLeadsForUnitChanges } from "@/lib/maps/notify-interested";
 import {
   applyUnitsImportAtomic,
@@ -85,6 +86,12 @@ export async function POST(
   }
 
   const settings = await loadWorkspaceSettingsCached(wsId);
+  if (!isGlobalModuleEnabled(settings, "maps_and_plants")) {
+    return NextResponse.json(
+      { error: "Módulo Mapa e Plantas desativado para este workspace." },
+      { status: 403 },
+    );
+  }
   const configuredSecret =
     typeof settings.map_units_webhook_secret === "string"
       ? settings.map_units_webhook_secret.trim()

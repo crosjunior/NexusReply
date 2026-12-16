@@ -218,6 +218,7 @@ async function handleAiReplyJob(payload: AiReplyJobPayload) {
       const agent = await findActiveAgentForChannel(waAccount.workspace_id, "whatsapp", {
         preferredAgentId: waRouting.agent_id,
         area: waRouting.area,
+        areas: waRouting.areas,
       });
       const history = collapsePendingUserTurns(await loadHistory(ctx.conversation.id), pending.mergedText);
       const AI_REPLY_TIMEOUT_MS = 25_000;

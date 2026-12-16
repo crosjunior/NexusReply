@@ -21,16 +21,27 @@ import {
   X,
   HelpCircle,
   FileText,
+  ShieldCheck,
+  Lock,
+  Crown,
 } from "lucide-react";
 import {
   publishAgentVersionAction,
+  publishPendingAgentVersionAction,
   saveAgentDraftAction,
   rollbackAgentVersionAction,
-  toggleAgentStatus,
+  setDefaultOrchestratorAction,
 } from "@/app/app/agents/actions";
 import { useConfirm } from "@/context/ConfirmContext";
-import type { AgentData, AgentVersion } from "@/lib/agents/types";
-import { AREA_META, SERVICE_AREAS, normalizeArea, type ServiceArea } from "@/lib/crm/areas";
+import {
+  getVersionStatus,
+  normalizeAgentAreas,
+  normalizeAgentPapel,
+  type AgentData,
+  type AgentPapel,
+  type AgentVersion,
+} from "@/lib/agents/types";
+import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
 
 interface KnowledgeBaseItem {
   id: string;
@@ -50,16 +61,19 @@ export function AgentEditor({
   agent,
   knowledgeBases,
   calendars,
+  isCompanyAdmin = false,
 }: {
   agent: AgentData;
   knowledgeBases: KnowledgeBaseItem[];
   calendars: CalendarItem[];
+  isCompanyAdmin?: boolean;
 }) {
   const confirmDialog = useConfirm();
   const router = useRouter();
   const [tab, setTab] = useState<"edit" | "history">("edit");
   const [isPending, startTransition] = useTransition();
 
+  const isDefaultOrchestrator = Boolean(agent.is_default_orchestrator);
   const versions: AgentVersion[] = Array.isArray(agent.guardrails?.versions)
     ? agent.guardrails.versions
     : [
@@ -75,16 +89,20 @@ export function AgentEditor({
           knowledge_base_ids: agent.knowledge_base_ids || [],
           channels: agent.channels || ["instagram", "whatsapp"],
           calendar_connection_id: agent.calendar_connection_id,
+          areas: normalizeAgentAreas(agent.areas, agent.area, agent.guardrails?.area),
+          papel: normalizeAgentPapel(agent.papel),
           guardrails: agent.guardrails,
           change_summary: "Versão inicial",
           published_at: agent.created_at,
           created_at: agent.created_at,
+          status: "active",
           is_active: true,
         },
       ];
 
   const activeVersion =
     versions.find((v) => v.is_active) || versions[versions.length - 1];
+  const pendingVersions = versions.filter((v) => getVersionStatus(v) === "pending");
   const draft = agent.guardrails?.draft;
 
   // Estado dos campos do formulário (inicia com o rascunho se houver, ou a versão ativa)
@@ -98,8 +116,17 @@ export function AgentEditor({
   const [toneOfVoice, setToneOfVoice] = useState(
     initialSource.tone_of_voice || agent.tone_of_voice || "consultative"
   );
-  const [area, setArea] = useState<ServiceArea>(
-    normalizeArea((initialSource.guardrails?.area as string) || (agent.guardrails?.area as string))
+  const [areas, setAreas] = useState<ServiceArea[]>(
+    normalizeAgentAreas(
+      initialSource.areas ?? (initialSource.guardrails?.areas as unknown) ?? agent.areas,
+      (initialSource.guardrails?.area as string) || agent.area,
+      agent.guardrails?.area,
+    ),
+  );
+  const [papel, setPapel] = useState<AgentPapel>(
+    isDefaultOrchestrator
+      ? "orquestrador"
+      : normalizeAgentPapel(initialSource.papel ?? agent.papel),
   );
   const [primaryObjective, setPrimaryObjective] = useState(
     initialSource.primary_objective || agent.primary_objective || "hybrid"
@@ -161,6 +188,16 @@ export function AgentEditor({
     );
   };
 
+  const toggleArea = (ak: ServiceArea) => {
+    setAreas((prev) =>
+      prev.includes(ak)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== ak)
+          : prev
+        : [...prev, ak],
+    );
+  };
+
   // Salvar Rascunho
   function handleSaveDraft() {
     startTransition(async () => {
@@ -175,7 +212,9 @@ export function AgentEditor({
         knowledge_base_ids: selectedBases,
         channels,
         calendar_connection_id: calendarId || null,
-        guardrails: { ...(agent.guardrails || {}), area },
+        areas,
+        papel: isDefaultOrchestrator ? "orquestrador" : papel,
+        guardrails: { ...(agent.guardrails || {}), area: areas[0], areas },
       };
 
       const res = await saveAgentDraftAction(agent.id, draftData);
@@ -187,7 +226,7 @@ export function AgentEditor({
     });
   }
 
-  // Publicar Nova Versão
+  // Salvar / Publicar Nova Versão
   function handlePublish() {
     startTransition(async () => {
       const keywordsArray = handoffKeywords
@@ -206,9 +245,12 @@ export function AgentEditor({
         knowledgeBaseIds: selectedBases,
         channels,
         calendarConnectionId: calendarId || null,
+        areas,
+        papel: isDefaultOrchestrator ? "orquestrador" : papel,
         guardrails: {
           ...agent.guardrails,
-          area,
+          area: areas[0],
+          areas,
           handoff_keywords: keywordsArray,
         },
         changeSummary:
@@ -219,10 +261,59 @@ export function AgentEditor({
       setChangeSummary("");
 
       if (res.ok) {
-        showToast(`Versão ${res.version} publicada e ativa em produção!`);
+        if ("pendingApproval" in res && res.pendingApproval) {
+          showToast(
+            `Versão v${res.version} criada como aguardando publicação! Publique-a no Histórico de Versões.`,
+          );
+          setTab("history");
+        } else {
+          showToast(`Versão ${res.version} publicada e ativa em produção!`);
+        }
+        router.refresh();
+      } else {
+        showToast(res.error || "Erro ao salvar versão", false);
+      }
+    });
+  }
+
+  // Publicar explicitamente uma versão pendente (Administrador da empresa)
+  async function handlePublishPending(verNum: number) {
+    const ok = await confirmDialog({
+      title: `Publicar Versão v${verNum} em produção`,
+      description: `A Versão v${verNum} passará a responder em produção imediatamente. A versão anterior continuará preservada no histórico.`,
+      confirmLabel: "Publicar em produção",
+      danger: false,
+    });
+    if (!ok) return;
+
+    startTransition(async () => {
+      const res = await publishPendingAgentVersionAction(agent.id, verNum);
+      if (res.ok) {
+        showToast(`Versão v${verNum} publicada em produção com sucesso!`);
         router.refresh();
       } else {
         showToast(res.error || "Erro ao publicar versão", false);
+      }
+    });
+  }
+
+  // Promover este orquestrador a Orquestrador Padrão
+  async function handlePromoteDefaultOrchestrator() {
+    const ok = await confirmDialog({
+      title: "Definir como Orquestrador Padrão",
+      description: `Tornar "${name}" o único Agente Orquestrador Padrão da empresa? O orquestrador padrão atual perderá a marca de padrão (sem ser excluído) e este agente passará a ficar sempre ativo e obrigatório.`,
+      confirmLabel: "Definir como padrão",
+      danger: false,
+    });
+    if (!ok) return;
+
+    startTransition(async () => {
+      const res = await setDefaultOrchestratorAction(agent.id);
+      if (res.ok) {
+        showToast("Agente definido como Orquestrador Padrão da empresa!");
+        router.refresh();
+      } else {
+        showToast(res.error || "Erro ao definir orquestrador padrão", false);
       }
     });
   }
@@ -267,8 +358,13 @@ export function AgentEditor({
               <Bot className="h-6 w-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-2xl font-bold text-zinc-900">{name}</h1>
+                {isDefaultOrchestrator && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                    <Crown className="h-3 w-3" /> Orquestrador Padrão
+                  </span>
+                )}
                 <span className="rounded-full bg-brand-50 border border-brand-200 px-2.5 py-0.5 text-xs font-bold text-brand-700">
                   v{activeVersion?.version || 1} Ativa
                 </span>
@@ -289,7 +385,19 @@ export function AgentEditor({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!isDefaultOrchestrator && papel === "orquestrador" && isCompanyAdmin && (
+              <button
+                type="button"
+                onClick={handlePromoteDefaultOrchestrator}
+                disabled={isPending}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 transition"
+              >
+                <Crown className="h-3.5 w-3.5" />
+                Definir como Orquestrador Padrão
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleSaveDraft}
@@ -307,7 +415,7 @@ export function AgentEditor({
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-brand-500/20 hover:bg-brand-500 transition"
             >
               <Rocket className="h-4 w-4" />
-              Publicar Nova Versão
+              {isDefaultOrchestrator ? "Gerar Nova Versão (Pendente)" : "Publicar Nova Versão"}
             </button>
           </div>
         </div>
@@ -347,22 +455,41 @@ export function AgentEditor({
         >
           <History className="h-4 w-4" />
           Histórico de Versões ({versions.length})
+          {pendingVersions.length > 0 && (
+            <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+              {pendingVersions.length} aguardando publicação
+            </span>
+          )}
         </button>
       </div>
 
       {/* CONTEÚDO DA ABA DE EDIÇÃO */}
       {tab === "edit" && (
         <div className="space-y-6">
-          {/* Alerta de Publicação */}
-          <div className="rounded-xl border border-brand-100 bg-brand-50/50 p-4 text-xs text-brand-900 flex items-start gap-3">
-            <Sparkles className="h-5 w-5 text-brand-600 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold block">Como funciona a edição e publicação de versões:</span>
-              <p className="text-zinc-600 mt-0.5 leading-relaxed">
-                Você pode fazer todas as alterações necessárias com tranquilidade. Seu agente em produção continuará utilizando a versão anterior até que você clique em <strong>Publicar Nova Versão</strong>. Cada publicação cria uma nova versão histórica, mantendo o histórico completo e permitindo reverter para qualquer versão passada a qualquer momento.
-              </p>
+          {/* Alerta de Publicação / Governança */}
+          {isDefaultOrchestrator ? (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs text-indigo-950 flex items-start gap-3">
+              <ShieldCheck className="h-5 w-5 text-indigo-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <span className="font-bold block">
+                  Governança do Agente Orquestrador Padrão (obrigatório)
+                </span>
+                <p className="text-indigo-900/90 leading-relaxed">
+                  Este é o único <strong>Orquestrador Padrão</strong> da empresa: ele <strong>nunca pode ser pausado ou excluído</strong> e é selecionado automaticamente em canais com mais de uma área de atendimento. A cada atualização salva, uma <strong>nova versão</strong> é registrada sem sobrescrever a anterior e <strong>não é publicada automaticamente</strong> — o Administrador da empresa deve publicá-la manualmente na aba <strong>Histórico de Versões</strong>.
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-brand-100 bg-brand-50/50 p-4 text-xs text-brand-900 flex items-start gap-3">
+              <Sparkles className="h-5 w-5 text-brand-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold block">Como funciona a edição e publicação de versões:</span>
+                <p className="text-zinc-600 mt-0.5 leading-relaxed">
+                  Você pode fazer todas as alterações necessárias com tranquilidade. Seu agente em produção continuará utilizando a versão anterior até que você clique em <strong>Publicar Nova Versão</strong>. Cada publicação cria uma nova versão histórica, mantendo o histórico completo e permitindo reverter para qualquer versão passada a qualquer momento.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Dados Gerais */}
           <div className="card p-6 space-y-4">
@@ -415,18 +542,51 @@ export function AgentEditor({
                 </select>
               </div>
               <div>
-                <label className="label">Área de Atuação (Módulo)</label>
+                <label className="label">Tipo do Agente</label>
                 <select
-                  value={area}
-                  onChange={(e) => setArea(e.target.value as ServiceArea)}
-                  className="input w-full text-sm font-medium"
+                  value={papel}
+                  disabled={isDefaultOrchestrator}
+                  onChange={(e) => setPapel(e.target.value as AgentPapel)}
+                  className="input w-full text-sm font-medium disabled:bg-zinc-100 disabled:text-zinc-600"
                 >
-                  {SERVICE_AREAS.map((ak) => (
-                    <option key={ak} value={ak}>
-                      {AREA_META[ak].label}
-                    </option>
-                  ))}
+                  <option value="especialista_intencao">Especialista / Atendimento por Área</option>
+                  <option value="atendimento_unidade">Atendimento por Unidade / Empreendimento</option>
+                  <option value="orquestrador">Orquestrador (Triagem e Roteamento)</option>
                 </select>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {isDefaultOrchestrator
+                    ? "Travado como Orquestrador por ser o Orquestrador Padrão da empresa."
+                    : "Você pode criar vários agentes do tipo Orquestrador, mas apenas um será o Orquestrador Padrão da empresa."}
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="label">
+                  Áreas de Atuação ({areas.length} {areas.length === 1 ? "selecionada" : "selecionadas"})
+                </label>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {SERVICE_AREAS.map((ak) => {
+                    const selected = areas.includes(ak);
+                    return (
+                      <button
+                        key={ak}
+                        type="button"
+                        onClick={() => toggleArea(ak)}
+                        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                          selected
+                            ? `${AREA_META[ak].badgeClass} border-current shadow-xs`
+                            : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50"
+                        }`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${AREA_META[ak].dotClass}`} />
+                        {AREA_META[ak].label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-[11px] text-zinc-500">
+                  Selecione uma ou várias áreas que este agente pode atender. Em canais multi-área, o Orquestrador Padrão consulta automaticamente os agentes ativos compatíveis com as áreas configuradas no canal.
+                </p>
               </div>
             </div>
           </div>
@@ -626,25 +786,33 @@ export function AgentEditor({
 
           <div className="space-y-3">
             {[...versions].reverse().map((v) => {
-              const isCurrent = v.is_active;
+              const vStatus = getVersionStatus(v);
+              const isCurrent = vStatus === "active";
+              const isPendingApproval = vStatus === "pending";
               return (
                 <div
                   key={v.version}
                   className={`card p-5 transition ${
                     isCurrent
                       ? "border-2 border-emerald-500 bg-emerald-50/20 shadow-md"
-                      : "hover:border-zinc-300"
+                      : isPendingApproval
+                        ? "border-2 border-amber-300 bg-amber-50/30"
+                        : "hover:border-zinc-300"
                   }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-sm text-zinc-900">
                           Versão {v.version}
                         </span>
                         {isCurrent ? (
                           <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800 flex items-center gap-1">
                             <CheckCircle2 className="h-3 w-3" /> ATIVA EM PRODUÇÃO
+                          </span>
+                        ) : isPendingApproval ? (
+                          <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800 flex items-center gap-1">
+                            <Clock className="h-3 w-3" /> AGUARDANDO PUBLICAÇÃO
                           </span>
                         ) : (
                           <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
@@ -660,16 +828,22 @@ export function AgentEditor({
                         {v.change_summary || "Alterações de configuração e prompt"}
                       </p>
 
-                      <div className="flex items-center gap-3 text-[11px] text-zinc-500 pt-1">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 pt-1">
                         <span>Tom: <strong>{v.tone_of_voice}</strong></span>
                         <span>•</span>
                         <span>{v.knowledge_base_ids?.length || 0} bases conectadas</span>
                         <span>•</span>
                         <span>Canais: {(v.channels || []).join(", ")}</span>
+                        {v.areas && v.areas.length > 0 && (
+                          <>
+                            <span>•</span>
+                            <span>Áreas: {v.areas.map((a) => AREA_META[a]?.shortLabel ?? a).join(", ")}</span>
+                          </>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 self-end sm:self-center">
+                    <div className="flex flex-wrap items-center gap-2 self-end sm:self-center">
                       <button
                         type="button"
                         onClick={() => setInspectingVersion(v)}
@@ -678,7 +852,24 @@ export function AgentEditor({
                         <Eye className="h-3.5 w-3.5" /> Ver Detalhes
                       </button>
 
-                      {!isCurrent && (
+                      {isPendingApproval && (
+                        isCompanyAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePublishPending(v.version)}
+                            disabled={isPending}
+                            className="btn-primary text-xs py-1.5 px-3 bg-emerald-600 hover:bg-emerald-500 flex items-center gap-1"
+                          >
+                            <Rocket className="h-3.5 w-3.5" /> Publicar em Produção
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+                            <Lock className="h-3 w-3" /> Publicação restrita ao Administrador
+                          </span>
+                        )
+                      )}
+
+                      {!isCurrent && !isPendingApproval && (!isDefaultOrchestrator || isCompanyAdmin) && (
                         <button
                           type="button"
                           onClick={() => handleRollback(v.version)}
@@ -705,7 +896,9 @@ export function AgentEditor({
               <div className="flex items-center gap-2">
                 <Rocket className="h-5 w-5 text-brand-600" />
                 <h3 className="text-base font-bold text-zinc-900">
-                  Publicar Nova Versão do Agente
+                  {isDefaultOrchestrator
+                    ? "Gerar Nova Versão do Orquestrador Padrão"
+                    : "Publicar Nova Versão do Agente"}
                 </h3>
               </div>
               <button
@@ -717,9 +910,15 @@ export function AgentEditor({
               </button>
             </div>
 
-            <p className="text-xs text-zinc-600 leading-relaxed">
-              Ao publicar, uma nova versão será gerada (<strong>Versão {versions.length + 1}</strong>) e se tornará a única versão ativa no WhatsApp e Instagram. As versões anteriores continuam salvas no histórico.
-            </p>
+            {isDefaultOrchestrator ? (
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                Uma nova versão (<strong>Versão {Math.max(...versions.map((v) => v.version), 0) + 1}</strong>) será criada <strong>sem substituir a versão atual</strong> e <strong>sem publicar automaticamente</strong>. Ela ficará com status <em>Aguardando publicação</em> até que o Administrador da empresa a publique em produção.
+              </p>
+            ) : (
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                Ao publicar, uma nova versão será gerada (<strong>Versão {Math.max(...versions.map((v) => v.version), 0) + 1}</strong>) e se tornará a única versão ativa no WhatsApp e Instagram. As versões anteriores continuam salvas no histórico.
+              </p>
+            )}
 
             <div>
               <label className="label">O que mudou nesta versão? (Opcional)</label>
@@ -747,7 +946,11 @@ export function AgentEditor({
                 className="btn-primary text-xs flex items-center gap-1.5"
               >
                 <Rocket className="h-4 w-4" />
-                {isPending ? "Publicando..." : "Confirmar & Publicar"}
+                {isPending
+                  ? "Salvando..."
+                  : isDefaultOrchestrator
+                    ? "Criar Versão Pendente"
+                    : "Confirmar & Publicar"}
               </button>
             </div>
           </div>
@@ -769,7 +972,9 @@ export function AgentEditor({
                   )}
                 </h3>
                 <span className="text-xs text-zinc-400">
-                  Publicada em {new Date(inspectingVersion.published_at).toLocaleString("pt-BR")}
+                  {inspectingVersion.published_at
+                    ? `Publicada em ${new Date(inspectingVersion.published_at).toLocaleString("pt-BR")}`
+                    : `Criada em ${new Date(inspectingVersion.created_at).toLocaleString("pt-BR")} (aguardando publicação)`}
                 </span>
               </div>
               <button

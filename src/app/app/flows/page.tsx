@@ -4,7 +4,7 @@ import { TEMPLATES } from "@/lib/flow-templates";
 import { createFlow } from "../actions";
 import { FlowRowActions } from "@/components/FlowRowActions";
 import type { StartData, FlowGraph, MessageData, TriggerConfig } from "@/lib/engine/types";
-import { Film, Image as ImageIcon, Sparkles, Clock, MessageSquare, ExternalLink } from "lucide-react";
+import { Film, Image as ImageIcon, Sparkles, Clock, MessageSquare, ExternalLink, Camera } from "lucide-react";
 
 const TRIGGER_LABEL: Record<string, string> = {
   comment_keyword: "Comentário",
@@ -53,13 +53,28 @@ export default async function FlowsPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-8">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Automações & Regras</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">
-            Gerencie fluxos automáticos de resposta para comentários e DMs do Instagram e WhatsApp.
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-zinc-900">Automações &amp; Regras do Instagram</h1>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-pink-200 bg-pink-50 px-2.5 py-0.5 text-xs font-semibold text-pink-700">
+              <Camera className="h-3.5 w-3.5" />
+              Exclusivo para Instagram
+            </span>
+          </div>
+          <p className="text-sm text-zinc-500 mt-1">
+            Gerencie fluxos automáticos de resposta exclusivamente para comentários, DMs e stories do <strong>Instagram</strong>.
           </p>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-pink-100 bg-pink-50/40 px-4 py-3 text-xs text-zinc-700 flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong>Atenção:</strong> esta tela controla apenas regras e fluxos de chatbot do <strong>Instagram</strong> (comentários em posts/Reels, Direct e respostas de Stories). Para atendimento no WhatsApp, utilize <strong>Agentes &amp; Canais</strong>.
+        </span>
+        <Link href="/app/agents" className="font-semibold text-brand-700 hover:underline whitespace-nowrap">
+          Ir para Agentes &amp; Canais →
+        </Link>
       </div>
 
       <form action={createFlow} className="card space-y-4 p-5 bg-gradient-to-br from-white to-zinc-50/50">

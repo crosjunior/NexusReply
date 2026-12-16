@@ -5,6 +5,8 @@ import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { invalidatePlatformBrandCache } from "@/lib/platform/brand";
 import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
+import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
+import { GLOBAL_MODULE_MAP, type GlobalModuleKey } from "@/lib/workspace/global-modules";
 
 function ensureSuperAdmin(email?: string | null) {
   if (!isPlatformSuperAdmin(email)) {
@@ -120,5 +122,68 @@ export async function savePlatformBrandAction(input: { appName: string; logoUrl?
   revalidatePath("/app", "layout");
   revalidatePath("/app/admin");
   return { ok: true };
+}
+
+export async function toggleWorkspaceModuleAction(input: {
+  workspaceId: string;
+  moduleKey: GlobalModuleKey;
+  enabled: boolean;
+}): Promise<{ ok: true; enabled: boolean } | { ok: false; error: string }> {
+  try {
+    const { user } = await requireSession();
+    ensureSuperAdmin(user.email);
+
+    if (!GLOBAL_MODULE_MAP[input.moduleKey]) {
+      return { ok: false, error: "Módulo global desconhecido." };
+    }
+
+    const db = admin();
+    const { data: ws, error: readErr } = await db
+      .from("workspaces")
+      .select("settings")
+      .eq("id", input.workspaceId)
+      .maybeSingle();
+
+    if (readErr || !ws) {
+      return { ok: false, error: readErr?.message || "Empresa não encontrada." };
+    }
+
+    const prevSettings =
+      ws.settings && typeof ws.settings === "object" && !Array.isArray(ws.settings)
+        ? (ws.settings as Record<string, unknown>)
+        : {};
+    const prevModules =
+      prevSettings.modules && typeof prevSettings.modules === "object" && !Array.isArray(prevSettings.modules)
+        ? (prevSettings.modules as Record<string, unknown>)
+        : {};
+
+    const nextSettings = {
+      ...prevSettings,
+      modules: {
+        ...prevModules,
+        [input.moduleKey]: Boolean(input.enabled),
+      },
+    };
+
+    const { error: updateErr } = await db
+      .from("workspaces")
+      .update({ settings: nextSettings })
+      .eq("id", input.workspaceId);
+
+    if (updateErr) {
+      return { ok: false, error: updateErr.message };
+    }
+
+    invalidateWorkspaceCache(input.workspaceId);
+    revalidatePath("/app", "layout");
+    revalidatePath("/app/admin");
+    revalidatePath("/app/admin/modules");
+    revalidatePath("/app/maps");
+    revalidatePath("/app/site-builder");
+
+    return { ok: true, enabled: Boolean(input.enabled) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Erro ao atualizar módulo." };
+  }
 }
 

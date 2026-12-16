@@ -21,7 +21,9 @@ export async function saveChannelRoutingAction(input: {
     const areas = input.areas.length > 0 ? Array.from(new Set(input.areas.map((a) => normalizeArea(a)))) : (["commercial"] as ServiceArea[]);
     const primaryArea = areas[0];
     const queueId = input.queueId || null;
-    const agentId = input.agentId || null;
+    // Regra multi-área: quando o canal atende mais de 1 área, o Orquestrador Padrão
+    // ("Automático por canal" → agent_id = null) é obrigatório e não pode ser alterado.
+    const agentId = areas.length > 1 ? null : (input.agentId || null);
     const empreendimentoId = input.empreendimentoId || null;
 
     // 1. Sempre persiste em workspaces.settings.channel_routing (compatibilidade progressiva)
@@ -81,6 +83,7 @@ export async function saveChannelRoutingAction(input: {
 
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/settings");
+    revalidatePath("/app/agents");
     return { ok: true };
   } catch (err) {
     return fail(err);

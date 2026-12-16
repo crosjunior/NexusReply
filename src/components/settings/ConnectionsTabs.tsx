@@ -34,7 +34,9 @@ export function ConnectionsTabs({
   igActiveCount,
   webchatEnabled,
   calendarActiveCount,
-  routingCount,
+  routingCount = 0,
+  hideRoutingTab = false,
+  urlParam = "tab",
   slots,
 }: {
   initialTab?: ConnectionTabId;
@@ -43,10 +45,14 @@ export function ConnectionsTabs({
   igActiveCount: number;
   webchatEnabled: boolean;
   calendarActiveCount: number;
-  routingCount: number;
-  slots: Record<ConnectionTabId, ReactNode>;
+  routingCount?: number;
+  hideRoutingTab?: boolean;
+  urlParam?: string;
+  slots: Partial<Record<ConnectionTabId, ReactNode>>;
 }) {
-  const [activeTab, setActiveTab] = useState<ConnectionTabId>(initialTab);
+  const safeInitial: ConnectionTabId =
+    hideRoutingTab && initialTab === "routing" ? "whatsapp-evo" : initialTab;
+  const [activeTab, setActiveTab] = useState<ConnectionTabId>(safeInitial);
 
   const tabs: TabDef[] = [
     {
@@ -89,21 +95,25 @@ export function ConnectionsTabs({
       activeDot: calendarActiveCount > 0,
       accentClass: "text-sky-600 dark:text-sky-400",
     },
-    {
-      id: "routing",
-      label: "Roteamento",
-      icon: GitBranch,
-      badge: routingCount > 0 ? routingCount : null,
-      activeDot: false,
-      accentClass: "text-brand-600 dark:text-cyan-electric",
-    },
+    ...(!hideRoutingTab
+      ? [
+          {
+            id: "routing" as ConnectionTabId,
+            label: "Roteamento",
+            icon: GitBranch,
+            badge: routingCount > 0 ? routingCount : null,
+            activeDot: false,
+            accentClass: "text-brand-600 dark:text-cyan-electric",
+          },
+        ]
+      : []),
   ];
 
   function selectTab(id: ConnectionTabId) {
     setActiveTab(id);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
-      url.searchParams.set("tab", id);
+      url.searchParams.set(urlParam, id);
       window.history.replaceState({}, "", url.toString());
     }
   }

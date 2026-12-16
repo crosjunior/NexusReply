@@ -8,6 +8,7 @@ import {
   type WorkspaceFeatureConfig,
   type WorkspaceFeatureKey,
 } from "./feature-keys";
+import { isGlobalModuleEnabled, type GlobalModuleKey } from "./global-modules";
 
 const SETTINGS_TTL_MS = 15_000;
 
@@ -71,5 +72,24 @@ export async function loadWorkspaceFeatureConfig(workspaceId: string): Promise<W
     return getFeatureConfig(settings);
   } catch {
     return getFeatureConfig(null);
+  }
+}
+
+/**
+ * Verifica se um módulo controlado pelo Administrador Global está ativo
+ * para o workspace (`workspaces.settings.modules[key] === true`).
+ * Padrão: `false` (desativado, sem processamento).
+ */
+export async function isWorkspaceModuleEnabled(
+  workspaceId: string,
+  key: GlobalModuleKey,
+): Promise<boolean> {
+  try {
+    if (!workspaceId) return false;
+    const settings = await loadWorkspaceSettingsCached(workspaceId);
+    return isGlobalModuleEnabled(settings, key);
+  } catch (err) {
+    console.warn("[workspace/features] erro ao avaliar módulo global:", key, err);
+    return false;
   }
 }

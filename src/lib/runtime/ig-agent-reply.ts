@@ -189,6 +189,7 @@ export async function handleInstagramAiReply(opts: {
   const agent = await findActiveAgentForChannel(account.workspace_id, "instagram", {
     preferredAgentId: igRouting.agent_id,
     area: igRouting.area,
+    areas: igRouting.areas,
   });
 
   // 3. Transferência imediata por palavra-chave de handoff

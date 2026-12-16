@@ -17,6 +17,7 @@ import { NAV_GROUPS } from "@/components/layout/nav-config";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
 import { hasVerifiedTotpFactor, shouldRequireMfaEnrollment } from "@/lib/crm/mfa";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
+import { GLOBAL_MODULE_BY_HREF, isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
 import { MfaRequiredGate } from "@/components/company/MfaRequiredGate";
 import { buildBrandCssVars } from "@/lib/brand/theme";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
@@ -99,8 +100,23 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     : (PROFILES.find((p) => p.key === profile)?.name ?? "Administrador");
 
   // Menu e cards aparecem apenas se o perfil possuir leitura no recurso (PRD §2.7.18)
+  // e, para módulos sob controle do Administrador Global (Mapa/Plantas, Landing Institucional),
+  // somente se explicitamente ativados para a empresa em /app/admin/modules.
   const allowed = NAV_GROUPS.flatMap((g) => g.items)
-    .filter((i) => !i.superAdminOnly && (!i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C")))
+    .filter((i) => {
+      if (i.superAdminOnly) return false;
+      const globalMod = GLOBAL_MODULE_BY_HREF[i.href];
+      if (globalMod && !isGlobalModuleEnabled(settings, globalMod)) return false;
+      if (i.href === "/app/agents") {
+        return (
+          can(profile, "agents", "R") ||
+          can(profile, "agents", "C") ||
+          can(profile, "channels", "R") ||
+          can(profile, "channels", "C")
+        );
+      }
+      return !i.resource || can(profile, i.resource, "R") || can(profile, i.resource, "C");
+    })
     .map((i) => i.href);
 
   const brandObj = (brand as { primary_color?: string; secondary_color?: string; logo_url?: string; slogan?: string; portal_greeting?: string } | null) ?? {};

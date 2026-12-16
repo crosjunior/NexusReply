@@ -1,6 +1,7 @@
 import "server-only";
 import { admin } from "@/lib/supabase/admin";
 import { resolveTenantBySlug } from "@/lib/company/tenant";
+import { isWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import {
   createDefaultLandingConfig,
   mergeLandingWithDefaults,
@@ -35,6 +36,8 @@ export async function getPublicInstitutionalLanding(
 
   if (!res.error && res.data) {
     const wsId = String(res.data.workspace_id);
+    const enabled = await isWorkspaceModuleEnabled(wsId, "institutional_landing");
+    if (!enabled) return null;
     const [wsRes, keyRes, webchatRes] = await Promise.all([
       db.from("workspaces").select("name, trade_name, brand").eq("id", wsId).maybeSingle(),
       db
@@ -75,6 +78,8 @@ export async function getPublicInstitutionalLanding(
   let publicKey: string | null = null;
   let whatsappNumber: string | null = null;
   if (tenant?.workspaceId) {
+    const enabled = await isWorkspaceModuleEnabled(tenant.workspaceId, "institutional_landing");
+    if (!enabled) return null;
     const [keyRes, webchatRes] = await Promise.all([
       db
         .from("workspace_public_keys")

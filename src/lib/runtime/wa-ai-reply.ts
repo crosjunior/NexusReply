@@ -1,6 +1,6 @@
 import "server-only";
 import { admin } from "../supabase/admin";
-import { buildAgentPrompt, type AgentRow } from "../ai/agent-service";
+import { buildAgentPrompt, findMatchingAgentsForAreas, getAgentServiceAreas, type AgentRow } from "../ai/agent-service";
 import { createAppointment } from "../calendar/service";
 import { processScheduleTagsInReply } from "../calendar/invite";
 import { applyAreaTag, type ServiceArea } from "../crm/areas";
@@ -112,7 +112,17 @@ export async function runWaAiAttendanceReply(opts: {
       qualificationSection,
     });
     if (waRouting.areas.length > 1) {
-      prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (commercial = vendas/comercial/lead; relationship = pós-venda/suporte/cliente B2B; public = público geral/dúvidas/informações). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
+      const specialists = await findMatchingAgentsForAreas(account.workspace_id, "whatsapp", waRouting.areas);
+      const specialistsSummary =
+        specialists.length > 0
+          ? `\nAgentes especialistas ativos que cobrem as áreas deste canal:\n${specialists
+              .map(
+                (s) =>
+                  `- ${s.name} (${s.role || "Especialista"}) · Áreas: ${getAgentServiceAreas(s).join(", ")}`,
+              )
+              .join("\n")}`
+          : "";
+      prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.${specialistsSummary}\nIdentifique o interesse do usuário (commercial = vendas/comercial/lead; relationship = pós-venda/suporte/cliente B2B; public = público geral/dúvidas/informações). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
     }
     reply = await generateReply({
       systemPrompt: prompt,

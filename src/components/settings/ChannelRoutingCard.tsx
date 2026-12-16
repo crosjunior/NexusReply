@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { Route, Check, Loader2, Info, Bot } from "lucide-react";
+import { Route, Check, Loader2, Info, Bot, Lock, Crown } from "lucide-react";
 import { saveChannelRoutingAction } from "@/app/app/settings/routing-actions";
 import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
 
@@ -27,6 +27,9 @@ export interface RoutingAgentOption {
   id: string;
   name: string;
   status: string;
+  areas?: ServiceArea[];
+  papel?: string | null;
+  is_default_orchestrator?: boolean;
 }
 
 export interface RoutingEmpreendimentoOption {
@@ -51,7 +54,23 @@ export function ChannelRoutingCard({
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
 
-  if (rows.length === 0) return null;
+  const defaultOrchestrator =
+    agents.find((a) => a.is_default_orchestrator) ??
+    agents.find((a) => a.papel === "orquestrador" && a.status === "active") ??
+    agents.find((a) => a.papel === "orquestrador") ??
+    null;
+
+  if (rows.length === 0) {
+    return (
+      <div className="card p-8 text-center space-y-2">
+        <Route className="mx-auto h-9 w-9 text-zinc-300" />
+        <h3 className="text-sm font-bold text-zinc-900">Nenhum canal conectado para roteamento</h3>
+        <p className="text-xs text-zinc-500">
+          Conecte uma conta de WhatsApp ou Instagram na aba <strong>Conexões</strong> para configurar as áreas de atendimento, fila padrão e agente responsável.
+        </p>
+      </div>
+    );
+  }
 
   function updateRow(id: string, patch: Partial<RoutingChannelItem>) {
     setRows((cur) => cur.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -61,20 +80,25 @@ export function ChannelRoutingCard({
     const has = row.areas.includes(area);
     if (has && row.areas.length === 1) return; // mantém ao menos 1 área selecionada
     const next = has ? row.areas.filter((a) => a !== area) : [...row.areas, area];
-    updateRow(row.id, { areas: next });
+    // Quando passa a atender mais de 1 área, trava automaticamente no Orquestrador Padrão (Automático por canal)
+    updateRow(row.id, {
+      areas: next,
+      ...(next.length > 1 ? { agentId: null } : {}),
+    });
   }
 
   function handleSave(row: RoutingChannelItem) {
     setSavingId(row.id);
     setSavedId(null);
     setError(null);
+    const effectiveAgentId = row.areas.length > 1 ? null : row.agentId;
     start(async () => {
       const res = await saveChannelRoutingAction({
         channel: row.channel,
         accountId: row.id,
         areas: row.areas,
         queueId: row.queueId,
-        agentId: row.agentId,
+        agentId: effectiveAgentId,
         empreendimentoId: row.empreendimentoId ?? null,
       });
       setSavingId(null);
@@ -82,13 +106,16 @@ export function ChannelRoutingCard({
         setError(res.error);
         return;
       }
+      if (row.areas.length > 1 && row.agentId !== null) {
+        updateRow(row.id, { agentId: null });
+      }
       setSavedId(row.id);
       setTimeout(() => setSavedId((cur) => (cur === row.id ? null : cur)), 2500);
     });
   }
 
   return (
-    <div className="space-y-4 pt-4 border-t border-zinc-200">
+    <div className="space-y-4">
       <div>
         <h2 className="flex items-center gap-2 text-lg font-semibold text-zinc-900">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
@@ -115,7 +142,7 @@ export function ChannelRoutingCard({
             </Link>
           </li>
           <li>
-            <strong>Mais de 1 Área selecionada:</strong> transforma este canal em um ponto único de entrada; o <strong>Agente Orquestrador Padrão</strong> identifica a intenção do usuário e encaminha automaticamente para a área e fila corretas.
+            <strong>Mais de 1 Área selecionada:</strong> o campo de agente fica automaticamente travado no <strong>Agente Orquestrador Padrão (Automático por canal)</strong>, que identifica a intenção do usuário e busca automaticamente todos os agentes ativos configurados para atender aquelas áreas.
           </li>
         </ul>
       </div>
@@ -125,9 +152,16 @@ export function ChannelRoutingCard({
       <div className="card divide-y divide-zinc-100">
         {rows.map((row) => {
           const isMultiArea = row.areas.length > 1;
+          const matchingSpecialists = agents.filter((a) => {
+            if (a.status !== "active") return false;
+            if (a.is_default_orchestrator || a.papel === "orquestrador") return false;
+            const agentAreas = a.areas && a.areas.length > 0 ? a.areas : [];
+            return agentAreas.some((area) => row.areas.includes(area));
+          });
+
           return (
             <div key={row.id} className="space-y-3 p-4">
-              <div className="grid gap-3 sm:grid-cols-[1.2fr_1.3fr_1fr_1fr_auto] sm:items-start">
+              <div className="grid gap-3 sm:grid-cols-[1.2fr_1.3fr_1fr_1.2fr_auto] sm:items-start">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span
@@ -174,7 +208,7 @@ export function ChannelRoutingCard({
                   <select
                     value={row.queueId ?? ""}
                     onChange={(e) => updateRow(row.id, { queueId: e.target.value || null })}
-                    className="input py-1.5 text-xs"
+                    className="input w-full py-1.5 text-xs"
                   >
                     <option value="">Sem fila fixa (Triagem)</option>
                     {queues.map((q) => (
@@ -186,21 +220,44 @@ export function ChannelRoutingCard({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase text-zinc-400">
-                    {isMultiArea ? "Agente Orquestrador" : "Agente IA"}
+                  <label className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase text-zinc-400">
+                    {isMultiArea ? (
+                      <>
+                        <Lock className="h-3 w-3 text-indigo-600" />
+                        Orquestrador Padrão (Fixo)
+                      </>
+                    ) : (
+                      "Agente IA"
+                    )}
                   </label>
-                  <select
-                    value={row.agentId ?? ""}
-                    onChange={(e) => updateRow(row.id, { agentId: e.target.value || null })}
-                    className="input py-1.5 text-xs"
-                  >
-                    <option value="">Automático por canal</option>
-                    {agents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} {a.status !== "active" ? "(pausado)" : ""}
-                      </option>
-                    ))}
-                  </select>
+                  {isMultiArea ? (
+                    <div
+                      className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-semibold text-indigo-900"
+                      title="Canais com mais de 1 área usam obrigatoriamente o Agente Orquestrador Padrão em modo Automático por canal."
+                    >
+                      <Crown className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                      <span className="truncate">
+                        {defaultOrchestrator
+                          ? `${defaultOrchestrator.name} · Automático por canal`
+                          : "Orquestrador Padrão · Automático por canal"}
+                      </span>
+                    </div>
+                  ) : (
+                    <select
+                      value={row.agentId ?? ""}
+                      onChange={(e) => updateRow(row.id, { agentId: e.target.value || null })}
+                      className="input w-full py-1.5 text-xs"
+                    >
+                      <option value="">Automático por canal</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                          {a.is_default_orchestrator ? " (Orquestrador Padrão)" : ""}
+                          {a.status !== "active" ? " (pausado)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div className="sm:pt-5">
@@ -231,7 +288,7 @@ export function ChannelRoutingCard({
                   <select
                     value={row.empreendimentoId ?? ""}
                     onChange={(e) => updateRow(row.id, { empreendimentoId: e.target.value || null })}
-                    className="input py-1.5 text-xs"
+                    className="input w-full py-1.5 text-xs"
                   >
                     <option value="">Todas as unidades (Triagem automática)</option>
                     {empreendimentos.map((emp) => (
@@ -244,12 +301,25 @@ export function ChannelRoutingCard({
               )}
 
               {isMultiArea && (
-                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
-                  <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
-                  <span>
-                    <strong>Modo Multi-atendimento ativo:</strong> como você selecionou {row.areas.length} áreas neste canal, o{" "}
-                    <strong>Agente Orquestrador padrão</strong> decidirá automaticamente para qual área e fluxo encaminhar o usuário conforme a resposta inicial.
-                  </span>
+                <div className="flex items-start gap-2 rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-2.5 text-[11px] text-indigo-950">
+                  <Bot className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
+                  <div className="space-y-1">
+                    <p>
+                      <strong>Modo Multi-atendimento ativo (Automático por canal):</strong> como você selecionou{" "}
+                      <strong>{row.areas.length} áreas</strong> neste canal, o{" "}
+                      <strong>
+                        Orquestrador Padrão
+                        {defaultOrchestrator ? ` (${defaultOrchestrator.name})` : ""}
+                      </strong>{" "}
+                      é definido automaticamente e não pode ser alterado. Ele consulta todos os agentes ativos configurados para atender essas áreas.
+                    </p>
+                    <p className="text-indigo-800">
+                      <strong>Agentes ativos compatíveis com estas áreas ({matchingSpecialists.length}):</strong>{" "}
+                      {matchingSpecialists.length > 0
+                        ? matchingSpecialists.map((a) => a.name).join(", ")
+                        : "Nenhum agente especialista ativo encontrado para estas áreas — o Orquestrador Padrão responderá diretamente."}
+                    </p>
+                  </div>
                 </div>
               )}
             </div>

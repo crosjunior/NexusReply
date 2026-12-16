@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
-import { ShieldCheck, Users, Workflow, MessageSquare, Sparkles, Clock, AlertTriangle, ClipboardList } from "lucide-react";
+import { ShieldCheck, Users, Workflow, MessageSquare, Sparkles, Clock, AlertTriangle, ClipboardList, Blocks } from "lucide-react";
 import { AdminUsersManager, type AdminUserRow } from "@/components/admin/AdminUsersManager";
 import { AdminAiProviders } from "@/components/admin/AdminAiProviders";
 import { AdminGlobalTokensCard } from "@/components/admin/AdminGlobalTokensCard";
@@ -139,9 +139,14 @@ export default async function AdminPage() {
             Acesso exclusivo para <span className="font-semibold text-zinc-800">{user.email}</span>. Gerencie todos os usuários, controle períodos de teste, libere planos ilimitados e monitore o uso da plataforma.
           </p>
         </div>
-        <Link href="/app/admin/kickoff" className="btn-secondary shrink-0 text-xs">
-          <ClipboardList className="h-4 w-4 text-brand-600" /> Respostas de Kickoff
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link href="/app/admin/modules" className="btn-primary text-xs">
+            <Blocks className="h-4 w-4" /> Módulos por Empresa
+          </Link>
+          <Link href="/app/admin/kickoff" className="btn-secondary text-xs">
+            <ClipboardList className="h-4 w-4 text-brand-600" /> Respostas de Kickoff
+          </Link>
+        </div>
       </div>
 
       {/* Identidade Global da Aplicação */}

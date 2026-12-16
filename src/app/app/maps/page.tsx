@@ -1,6 +1,8 @@
-import { Map } from "lucide-react";
+import Link from "next/link";
+import { Lock, Map } from "lucide-react";
 import { PageHeader } from "@/components/ui/page";
 import { getCrmContext } from "@/lib/crm/context";
+import { isWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import { admin } from "@/lib/supabase/admin";
 import { normalizeCompanySlug } from "@/lib/company/slug";
 import { MapsAdminClient } from "@/components/maps/MapsAdminClient";
@@ -17,6 +19,29 @@ export const dynamic = "force-dynamic";
 
 export default async function MapsAdminPage() {
   const ctx = await getCrmContext();
+  const moduleEnabled = await isWorkspaceModuleEnabled(ctx.workspaceId, "maps_and_plants");
+  if (!moduleEnabled) {
+    return (
+      <div className="mx-auto max-w-3xl p-4 sm:p-8">
+        <div className="card p-8 text-center space-y-3">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-500">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h1 className="text-lg font-bold text-zinc-900">Módulo Mapa e Plantas desativado</h1>
+          <p className="text-sm text-zinc-500">
+            Este módulo não está habilitado para a sua empresa no momento. Nenhuma planta ou sincronização está em processamento.
+          </p>
+          {ctx.isSuperAdmin && (
+            <div className="pt-2">
+              <Link href="/app/admin/modules" className="btn-primary text-xs">
+                Gerenciar módulos no Console Global
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   const db = admin();
 
   const [wsRes, floorsRes, unitsRes, historyRes] = await Promise.all([

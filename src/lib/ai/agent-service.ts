@@ -3,6 +3,8 @@ import { listKnowledgeImages, searchKnowledge } from "../knowledge/search";
 import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/service";
 import { buildSchedulingPromptSection, getUpcomingAppointmentForContact } from "../calendar/invite";
 import { buildSessionGreeting, getSaoPauloHour } from "../cms/greeting";
+import { normalizeAgentAreas } from "../agents/types";
+import type { ServiceArea } from "../crm/areas";
 
 export interface AgentBlueprintInput {
   name: string;
@@ -35,16 +37,101 @@ export interface AgentRow {
   knowledge_base_ids: string[];
   channels: string[];
   calendar_connection_id: string | null;
+  area?: string | null;
+  areas?: string[] | null;
+  papel?: string | null;
+  is_default_orchestrator?: boolean;
   guardrails: Record<string, unknown>;
   status: "active" | "paused";
   created_at: string;
 }
 
-/** Busca o agente ativo configurado para o canal ("whatsapp" ou "instagram"), priorizando agente explícito ou área. */
+export function getAgentServiceAreas(agent: Pick<AgentRow, "areas" | "area" | "guardrails">): ServiceArea[] {
+  return normalizeAgentAreas(
+    agent.areas ?? (agent.guardrails?.areas as unknown),
+    agent.area,
+    agent.guardrails?.area,
+  );
+}
+
+/**
+ * Seleciona o agente ativo a partir de uma lista (função pura para testes e runtime).
+ * Regras:
+ * - Canal multi-área (`areas.length > 1`): SEMPRE seleciona o Orquestrador Padrão
+ *   (`is_default_orchestrator = true`, fallback `papel = 'orquestrador'`).
+ * - Canal de área única: prioriza `preferredAgentId`; se ausente, busca agente ativo
+ *   cujas `areas` contenham a área do canal; fallback para Orquestrador Padrão.
+ */
+export function selectActiveAgentFromList(
+  rows: AgentRow[],
+  channel: "whatsapp" | "instagram",
+  opts?: { preferredAgentId?: string | null; area?: string | null; areas?: string[] | null },
+): AgentRow | null {
+  const activeRows = rows.filter((a) => a.status === "active");
+  if (activeRows.length === 0) return null;
+
+  const channelRows = activeRows.filter(
+    (a) => !Array.isArray(a.channels) || a.channels.length === 0 || a.channels.includes(channel),
+  );
+  const pool = channelRows.length > 0 ? channelRows : activeRows;
+
+  const defaultOrchestrator =
+    activeRows.find((a) => Boolean(a.is_default_orchestrator)) ??
+    pool.find((a) => a.papel === "orquestrador") ??
+    activeRows.find((a) => a.papel === "orquestrador") ??
+    null;
+
+  // Canal multi-área: obrigatoriamente usa o Orquestrador Padrão
+  if (Array.isArray(opts?.areas) && opts.areas.length > 1) {
+    if (defaultOrchestrator) return defaultOrchestrator;
+  }
+
+  if (opts?.preferredAgentId) {
+    const exact = activeRows.find((a) => a.id === opts.preferredAgentId);
+    if (exact) return exact;
+  }
+
+  const targetArea = opts?.area ?? (Array.isArray(opts?.areas) && opts.areas.length === 1 ? opts.areas[0] : null);
+  if (targetArea) {
+    const specialistMatch = pool.find(
+      (a) => !a.is_default_orchestrator && a.papel !== "orquestrador" && getAgentServiceAreas(a).includes(targetArea as ServiceArea),
+    );
+    if (specialistMatch) return specialistMatch;
+
+    const anyAreaMatch = pool.find((a) => getAgentServiceAreas(a).includes(targetArea as ServiceArea));
+    if (anyAreaMatch) return anyAreaMatch;
+  }
+
+  if (defaultOrchestrator) return defaultOrchestrator;
+  return (
+    activeRows.find((a) => Array.isArray(a.channels) && a.channels.includes(channel)) ??
+    activeRows.find((a) => !Array.isArray(a.channels) || a.channels.length === 0) ??
+    activeRows[0] ??
+    null
+  );
+}
+
+/** Retorna agentes especialistas ativos cujas áreas cobrem ao menos uma das áreas do canal. */
+export function filterAgentsCoveringAreas(
+  rows: AgentRow[],
+  channel: "whatsapp" | "instagram",
+  areas: string[],
+): AgentRow[] {
+  if (!areas.length) return [];
+  const wanted = new Set(areas);
+  return rows.filter((a) => {
+    if (a.status !== "active") return false;
+    if (a.is_default_orchestrator || a.papel === "orquestrador") return false;
+    if (Array.isArray(a.channels) && a.channels.length > 0 && !a.channels.includes(channel)) return false;
+    return getAgentServiceAreas(a).some((area) => wanted.has(area));
+  });
+}
+
+/** Busca o agente ativo configurado para o canal ("whatsapp" ou "instagram"), aplicando regra multi-área. */
 export async function findActiveAgentForChannel(
   workspaceId: string,
   channel: "whatsapp" | "instagram",
-  opts?: { preferredAgentId?: string | null; area?: string | null },
+  opts?: { preferredAgentId?: string | null; area?: string | null; areas?: string[] | null },
 ): Promise<AgentRow | null> {
   const { data } = await admin()
     .from("ai_agents")
@@ -52,30 +139,27 @@ export async function findActiveAgentForChannel(
     .eq("workspace_id", workspaceId)
     .eq("status", "active")
     .order("updated_at", { ascending: false })
-    .limit(20);
+    .limit(30);
 
-  const rows = (data ?? []) as AgentRow[];
-  if (opts?.preferredAgentId) {
-    const exact = rows.find((a) => a.id === opts.preferredAgentId);
-    if (exact) return exact;
-  }
-  const channelRows = rows.filter((a) => !Array.isArray(a.channels) || a.channels.length === 0 || a.channels.includes(channel));
-  if (opts?.area) {
-    const areaMatch = channelRows.find((a) => {
-      const aArea = (a as unknown as { area?: string }).area ?? (a.guardrails?.area as string | undefined);
-      return aArea === opts.area;
-    });
-    if (areaMatch) return areaMatch;
-  }
-  const orchestrator = channelRows.find(
-    (a) => (a as unknown as { papel?: string | null }).papel === "orquestrador",
-  );
-  if (orchestrator) return orchestrator;
-  return (
-    rows.find((a) => Array.isArray(a.channels) && a.channels.includes(channel)) ??
-    rows.find((a) => !Array.isArray(a.channels) || a.channels.length === 0) ??
-    null
-  );
+  return selectActiveAgentFromList((data ?? []) as AgentRow[], channel, opts);
+}
+
+/** Lista agentes especialistas ativos compatíveis com as áreas atendidas por um canal multi-área. */
+export async function findMatchingAgentsForAreas(
+  workspaceId: string,
+  channel: "whatsapp" | "instagram",
+  areas: string[],
+): Promise<AgentRow[]> {
+  if (!areas.length) return [];
+  const { data } = await admin()
+    .from("ai_agents")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "active")
+    .order("name", { ascending: true })
+    .limit(30);
+
+  return filterAgentsCoveringAreas((data ?? []) as AgentRow[], channel, areas);
 }
 
 /** Verifica se a mensagem do usuário aciona alguma palavra-chave de transferência para humano. */

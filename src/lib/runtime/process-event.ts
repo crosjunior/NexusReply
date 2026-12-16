@@ -1118,6 +1118,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     const agent = await findActiveAgentForChannel(account.workspace_id, "whatsapp", {
       preferredAgentId: waRouting.agent_id,
       area: waRouting.area,
+      areas: waRouting.areas,
     });
     if (effectiveText) {
       // Ponte Site -> WhatsApp (P12): só age se houver código [REF:XXXXXX] válido, isolada em try/catch

@@ -1,5 +1,6 @@
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { getCrmContext } from "@/lib/crm/context";
 import { notFound } from "next/navigation";
 import { AgentEditor } from "@/components/agents/AgentEditor";
 import type { AgentData } from "@/lib/agents/types";
@@ -10,7 +11,8 @@ export default async function EditAgentPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const { workspaceId } = await requireSession();
+  const [{ workspaceId }, ctx] = await Promise.all([requireSession(), getCrmContext()]);
+  const isCompanyAdmin = ctx.profile === "administrador" || ctx.isSuperAdmin;
   const db = admin();
 
   const [agentRes, kbRes, calRes] = await Promise.all([
@@ -55,6 +57,7 @@ export default async function EditAgentPage({
       agent={agent}
       knowledgeBases={knowledgeBases}
       calendars={calendars}
+      isCompanyAdmin={isCompanyAdmin}
     />
   );
 }

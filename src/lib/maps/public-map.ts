@@ -1,6 +1,7 @@
 import "server-only";
 import { admin } from "@/lib/supabase/admin";
 import { resolveTenantBySlug } from "@/lib/company/tenant";
+import { isWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import { SAMPLE_FLOORS, SAMPLE_RENDERS, SAMPLE_UNITS } from "./sample-map";
 import type {
   MapRenderItem,
@@ -77,6 +78,8 @@ export async function getPublicMapPayload(slug: string): Promise<PublicMapPayloa
   let units: PublicMapUnit[] = [];
 
   if (workspaceId) {
+    const enabled = await isWorkspaceModuleEnabled(workspaceId, "maps_and_plants");
+    if (!enabled) return null;
     const db = admin();
     const [keyRes, webchatRes, floorsRes] = await Promise.all([
       db
