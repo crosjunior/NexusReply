@@ -41,6 +41,11 @@ import {
   type AgentPapel,
   type AgentVersion,
 } from "@/lib/agents/types";
+import {
+  DEFAULT_CONVERSATION_POLICY,
+  resolveAgentConversationPolicy,
+  type AgentConversationPolicy,
+} from "@/lib/agents/conversation-policy";
 import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
 
 interface KnowledgeBaseItem {
@@ -148,12 +153,119 @@ export function AgentEditor({
   );
   const [handoffKeywords, setHandoffKeywords] = useState<string>(
     (
-      (agent.guardrails?.handoff_keywords as string[]) || [
-        "falar com humano",
-        "especialista",
-      ]
+      ((initialSource.guardrails?.handoff_keywords as string[] | undefined) ??
+        (agent.guardrails?.handoff_keywords as string[] | undefined) ?? [
+          "falar com humano",
+          "especialista",
+        ])
     ).join(", ")
   );
+
+  // Política de Conversação, Qualificação e Palavras-chave (padrão editável)
+  const initialPolicy = resolveAgentConversationPolicy(
+    (initialSource.guardrails as Record<string, unknown> | undefined) ??
+      (agent.guardrails as Record<string, unknown> | undefined),
+  );
+  const [requireNameOnFirstTurn, setRequireNameOnFirstTurn] = useState(
+    initialPolicy.requireNameOnFirstTurn,
+  );
+  const [alwaysAddressByName, setAlwaysAddressByName] = useState(
+    initialPolicy.alwaysAddressByName,
+  );
+  const [requireCompanySegmentAndEmail, setRequireCompanySegmentAndEmail] = useState(
+    initialPolicy.requireCompanySegmentAndEmail,
+  );
+  const [gatedTopicKeywords, setGatedTopicKeywords] = useState(
+    initialPolicy.gatedTopicKeywords.join(", "),
+  );
+  const [defaultMaxChars, setDefaultMaxChars] = useState(initialPolicy.defaultMaxChars);
+  const [detailedMaxChars, setDetailedMaxChars] = useState(initialPolicy.detailedMaxChars);
+  const [conciseMaxChars, setConciseMaxChars] = useState(initialPolicy.conciseMaxChars);
+  const [detailedKeywords, setDetailedKeywords] = useState(
+    initialPolicy.detailedKeywords.join(", "),
+  );
+  const [conciseKeywords, setConciseKeywords] = useState(
+    initialPolicy.conciseKeywords.join(", "),
+  );
+  const [alwaysEndWithQuestion, setAlwaysEndWithQuestion] = useState(
+    initialPolicy.alwaysEndWithQuestion,
+  );
+  const [closingKeywords, setClosingKeywords] = useState(
+    initialPolicy.closingKeywords.join(", "),
+  );
+  const [requestRatingOnClose, setRequestRatingOnClose] = useState(
+    initialPolicy.requestRatingOnClose,
+  );
+  const [closingRatingPrompt, setClosingRatingPrompt] = useState(
+    initialPolicy.closingRatingPrompt,
+  );
+  const [suggestMeetingOnFinancial, setSuggestMeetingOnFinancial] = useState(
+    initialPolicy.suggestMeetingOnFinancial,
+  );
+  const [financialKeywords, setFinancialKeywords] = useState(
+    initialPolicy.financialKeywords.join(", "),
+  );
+  const [financialMeetingSuggestion, setFinancialMeetingSuggestion] = useState(
+    initialPolicy.financialMeetingSuggestion,
+  );
+  const [highlightKeywords, setHighlightKeywords] = useState(
+    initialPolicy.highlightKeywords.join(", "),
+  );
+
+  function parseCsvKeywords(raw: string): string[] {
+    return Array.from(
+      new Set(
+        raw
+          .split(",")
+          .map((k) => k.trim())
+          .filter(Boolean),
+      ),
+    );
+  }
+
+  function buildConversationPolicyPayload(): AgentConversationPolicy {
+    return {
+      requireNameOnFirstTurn,
+      alwaysAddressByName,
+      requireCompanySegmentAndEmail,
+      gatedTopicKeywords: parseCsvKeywords(gatedTopicKeywords),
+      defaultMaxChars: Math.min(1500, Math.max(200, Number(defaultMaxChars) || 600)),
+      detailedMaxChars: Math.min(2400, Math.max(400, Number(detailedMaxChars) || 1200)),
+      conciseMaxChars: Math.min(800, Math.max(150, Number(conciseMaxChars) || 400)),
+      detailedKeywords: parseCsvKeywords(detailedKeywords),
+      conciseKeywords: parseCsvKeywords(conciseKeywords),
+      alwaysEndWithQuestion,
+      closingKeywords: parseCsvKeywords(closingKeywords),
+      requestRatingOnClose,
+      closingRatingPrompt: closingRatingPrompt.trim() || DEFAULT_CONVERSATION_POLICY.closingRatingPrompt,
+      suggestMeetingOnFinancial,
+      financialKeywords: parseCsvKeywords(financialKeywords),
+      financialMeetingSuggestion:
+        financialMeetingSuggestion.trim() || DEFAULT_CONVERSATION_POLICY.financialMeetingSuggestion,
+      highlightKeywords: parseCsvKeywords(highlightKeywords),
+    };
+  }
+
+  function handleResetConversationPolicyDefaults() {
+    setRequireNameOnFirstTurn(DEFAULT_CONVERSATION_POLICY.requireNameOnFirstTurn);
+    setAlwaysAddressByName(DEFAULT_CONVERSATION_POLICY.alwaysAddressByName);
+    setRequireCompanySegmentAndEmail(DEFAULT_CONVERSATION_POLICY.requireCompanySegmentAndEmail);
+    setGatedTopicKeywords(DEFAULT_CONVERSATION_POLICY.gatedTopicKeywords.join(", "));
+    setDefaultMaxChars(DEFAULT_CONVERSATION_POLICY.defaultMaxChars);
+    setDetailedMaxChars(DEFAULT_CONVERSATION_POLICY.detailedMaxChars);
+    setConciseMaxChars(DEFAULT_CONVERSATION_POLICY.conciseMaxChars);
+    setDetailedKeywords(DEFAULT_CONVERSATION_POLICY.detailedKeywords.join(", "));
+    setConciseKeywords(DEFAULT_CONVERSATION_POLICY.conciseKeywords.join(", "));
+    setAlwaysEndWithQuestion(DEFAULT_CONVERSATION_POLICY.alwaysEndWithQuestion);
+    setClosingKeywords(DEFAULT_CONVERSATION_POLICY.closingKeywords.join(", "));
+    setRequestRatingOnClose(DEFAULT_CONVERSATION_POLICY.requestRatingOnClose);
+    setClosingRatingPrompt(DEFAULT_CONVERSATION_POLICY.closingRatingPrompt);
+    setSuggestMeetingOnFinancial(DEFAULT_CONVERSATION_POLICY.suggestMeetingOnFinancial);
+    setFinancialKeywords(DEFAULT_CONVERSATION_POLICY.financialKeywords.join(", "));
+    setFinancialMeetingSuggestion(DEFAULT_CONVERSATION_POLICY.financialMeetingSuggestion);
+    setHighlightKeywords(DEFAULT_CONVERSATION_POLICY.highlightKeywords.join(", "));
+    showToast("Padrões de conversação restaurados (salve ou publique para aplicar).");
+  }
 
   // Modal de Publicação
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -214,7 +326,13 @@ export function AgentEditor({
         calendar_connection_id: calendarId || null,
         areas,
         papel: isDefaultOrchestrator ? "orquestrador" : papel,
-        guardrails: { ...(agent.guardrails || {}), area: areas[0], areas },
+        guardrails: {
+          ...(agent.guardrails || {}),
+          area: areas[0],
+          areas,
+          handoff_keywords: parseCsvKeywords(handoffKeywords),
+          conversation_policy: buildConversationPolicyPayload(),
+        },
       };
 
       const res = await saveAgentDraftAction(agent.id, draftData);
@@ -252,6 +370,7 @@ export function AgentEditor({
           area: areas[0],
           areas,
           handoff_keywords: keywordsArray,
+          conversation_policy: buildConversationPolicyPayload(),
         },
         changeSummary:
           changeSummary.trim() || `Atualização de instruções e configurações`,
@@ -763,6 +882,252 @@ export function AgentEditor({
                 />
                 <span className="text-[11px] text-zinc-400 mt-1 block">
                   Separe as palavras por vírgula. Quando o usuário digitar qualquer uma delas, a IA pausa e transfere o atendimento.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 5. Política de Conversação, Qualificação e Palavras-chave */}
+          <div className="card p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-brand-600" />
+                <div>
+                  <h2 className="text-sm font-bold text-zinc-900">
+                    5. Política de Conversação, Qualificação &amp; Palavras-chave
+                  </h2>
+                  <p className="text-[11px] text-zinc-500">
+                    Padrões ativos de identificação do lead, tamanho objetivo das mensagens, encerramento com avaliação e sugestão de reunião.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetConversationPolicyDefaults}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
+              >
+                <RotateCcw className="h-3 w-3" /> Restaurar padrões
+              </button>
+            </div>
+
+            {/* Identificação e Qualificação do Lead */}
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              <p className="text-xs font-bold text-zinc-800">Identificação e Qualificação do Lead</p>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requireNameOnFirstTurn}
+                    onChange={(e) => setRequireNameOnFirstTurn(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-brand-600"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Perguntar o nome na 1ª interação</strong>
+                    <span className="text-[11px] text-zinc-500">Cumprimenta cordialmente e solicita o nome do cliente/lead.</span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={alwaysAddressByName}
+                    onChange={(e) => setAlwaysAddressByName(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-brand-600"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Usar o nome do cliente nas respostas</strong>
+                    <span className="text-[11px] text-zinc-500">Exibe o nome sempre em negrito no chat e atualiza o contato no Inbox.</span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={requireCompanySegmentAndEmail}
+                    onChange={(e) => setRequireCompanySegmentAndEmail(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-brand-600"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Exigir empresa/segmento e e-mail antes de detalhar lojas/unidades</strong>
+                    <span className="text-[11px] text-zinc-500">Salva empresa/segmento e e-mail automaticamente no cadastro do lead e no Inbox.</span>
+                  </span>
+                </label>
+              </div>
+
+              <div>
+                <label className="label text-xs">Palavras-chave de tópicos que exigem empresa/segmento + e-mail</label>
+                <textarea
+                  rows={2}
+                  value={gatedTopicKeywords}
+                  onChange={(e) => setGatedTopicKeywords(e.target.value)}
+                  className="input w-full text-xs"
+                  placeholder="loja, lojas, quiosque, locação, disponíveis, espaço comercial..."
+                />
+              </div>
+            </div>
+
+            {/* Tamanho e Ritmo da Resposta */}
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              <p className="text-xs font-bold text-zinc-800">Tamanho das Mensagens &amp; Continuidade</p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="label text-xs">Limite padrão (caracteres)</label>
+                  <input
+                    type="number"
+                    min={200}
+                    max={1500}
+                    value={defaultMaxChars}
+                    onChange={(e) => setDefaultMaxChars(Number(e.target.value))}
+                    className="input w-full text-xs"
+                  />
+                  <span className="text-[10px] text-zinc-500">Padrão: 600 caracteres</span>
+                </div>
+                <div>
+                  <label className="label text-xs">Modo detalhado (caracteres)</label>
+                  <input
+                    type="number"
+                    min={400}
+                    max={2400}
+                    value={detailedMaxChars}
+                    onChange={(e) => setDetailedMaxChars(Number(e.target.value))}
+                    className="input w-full text-xs"
+                  />
+                  <span className="text-[10px] text-zinc-500">Padrão: 1200 caracteres</span>
+                </div>
+                <div>
+                  <label className="label text-xs">Modo sucinto (caracteres)</label>
+                  <input
+                    type="number"
+                    min={150}
+                    max={800}
+                    value={conciseMaxChars}
+                    onChange={(e) => setConciseMaxChars(Number(e.target.value))}
+                    className="input w-full text-xs"
+                  />
+                  <span className="text-[10px] text-zinc-500">Padrão: 400 caracteres</span>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label text-xs">Palavras-chave para resposta detalhada</label>
+                  <textarea
+                    rows={2}
+                    value={detailedKeywords}
+                    onChange={(e) => setDetailedKeywords(e.target.value)}
+                    className="input w-full text-xs"
+                    placeholder="me dê mais detalhes, mais detalhes, me fale mais, detalhada..."
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">Palavras-chave para resposta sucinta</label>
+                  <textarea
+                    rows={2}
+                    value={conciseKeywords}
+                    onChange={(e) => setConciseKeywords(e.target.value)}
+                    className="input w-full text-xs"
+                    placeholder="seja sucinto, sucinto, resumo, curto, direto ao ponto..."
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={alwaysEndWithQuestion}
+                  onChange={(e) => setAlwaysEndWithQuestion(e.target.checked)}
+                  className="mt-0.5 rounded border-zinc-300 text-brand-600"
+                />
+                <span>
+                  <strong className="text-zinc-900">Sempre encerrar a mensagem com uma pergunta</strong> para incentivar o cliente a continuar a conversa (exceto quando ele encerrar).
+                </span>
+              </label>
+            </div>
+
+            {/* Encerramento & Avaliação */}
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-zinc-800">Encerramento Cordial &amp; Avaliação do Atendimento</p>
+                <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requestRatingOnClose}
+                    onChange={(e) => setRequestRatingOnClose(e.target.checked)}
+                    className="rounded border-zinc-300 text-brand-600"
+                  />
+                  Solicitar avaliação ao encerrar
+                </label>
+              </div>
+
+              <div>
+                <label className="label text-xs">Palavras/frases que encerram a conversa (separadas por vírgula)</label>
+                <textarea
+                  rows={2}
+                  value={closingKeywords}
+                  onChange={(e) => setClosingKeywords(e.target.value)}
+                  className="input w-full text-xs"
+                  placeholder="ok, era somente isso, era só isso, obrigado, tudo certo, tchau..."
+                />
+              </div>
+
+              <div>
+                <label className="label text-xs">Mensagem orientadora de pedido de avaliação</label>
+                <input
+                  type="text"
+                  value={closingRatingPrompt}
+                  onChange={(e) => setClosingRatingPrompt(e.target.value)}
+                  className="input w-full text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Financeiro & Negociação -> Sugestão de Reunião */}
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-zinc-800">Preços, Condições &amp; Estratégia Comercial → Reunião</p>
+                <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={suggestMeetingOnFinancial}
+                    onChange={(e) => setSuggestMeetingOnFinancial(e.target.checked)}
+                    className="rounded border-zinc-300 text-brand-600"
+                  />
+                  Sugerir reunião automaticamente
+                </label>
+              </div>
+
+              <div>
+                <label className="label text-xs">Palavras-chave financeiras / condições / negociação</label>
+                <textarea
+                  rows={2}
+                  value={financialKeywords}
+                  onChange={(e) => setFinancialKeywords(e.target.value)}
+                  className="input w-full text-xs"
+                  placeholder="preço, valor, aluguel, condições, financeiro, investimento, negociação, proposta..."
+                />
+              </div>
+
+              <div>
+                <label className="label text-xs">Texto de referência para sugestão de reunião</label>
+                <textarea
+                  rows={2}
+                  value={financialMeetingSuggestion}
+                  onChange={(e) => setFinancialMeetingSuggestion(e.target.value)}
+                  className="input w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="label text-xs">Palavras-chave extras com destaque em azul no chat (opcional)</label>
+                <input
+                  type="text"
+                  value={highlightKeywords}
+                  onChange={(e) => setHighlightKeywords(e.target.value)}
+                  className="input w-full text-xs"
+                  placeholder="Ex.: inauguração, estacionamento, praça de alimentação, comercialização"
+                />
+                <span className="text-[10px] text-zinc-500 mt-0.5 block">
+                  Além dos destaques automáticos da IA, qualquer termo listado aqui será destacado em azul no chat.
                 </span>
               </div>
             </div>

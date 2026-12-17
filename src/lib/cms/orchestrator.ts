@@ -18,6 +18,14 @@ import { classifyCmsIntent, detectEmpreendimentoInText, filterIsolatedKnowledgeB
 import { gerarLinkRastreado, replaceUrlsWithTrackedLinks } from "./links";
 import { resolveTieredModel } from "./models";
 import { searchDirectoryItems } from "./normalize";
+import {
+  buildConversationPolicyPromptSection,
+  enforceCharacterBudget,
+  evaluateTurnPolicy,
+  extractLeadInfoTag,
+  resolveAgentConversationPolicy,
+  type LeadIdentityState,
+} from "../agents/conversation-policy";
 
 export { buildSessionGreeting } from "./greeting";
 
@@ -181,6 +189,8 @@ export interface UnifiedAttendanceResult {
   reply: string;
   selectedEmpreendimentoId: string | null;
   aiUnavailable?: boolean;
+  extractedLeadInfo?: Partial<LeadIdentityState>;
+  appliedMaxChars?: number;
   telemetry?: AttendanceTelemetry;
 }
 
@@ -814,12 +824,39 @@ export async function runCmsUnifiedAttendance(opts: {
     // segue sem bloquear o atendimento
   }
 
+  const conversationPolicy = resolveAgentConversationPolicy(
+    (activeAgent?.guardrails as Record<string, unknown> | undefined) ??
+      (opts.baseAgent?.guardrails as Record<string, unknown> | undefined),
+  );
+  const leadState: LeadIdentityState = {
+    name: opts.contactContext?.contactName ?? null,
+    companyOrSegment: opts.contactContext?.companyName ?? null,
+    email: opts.contactContext?.email ?? null,
+  };
+  const historyUserText = recentHistory
+    .filter((h) => h.role === "user")
+    .map((h) => h.content)
+    .join(" ");
+  const turnPolicyEval = evaluateTurnPolicy({
+    policy: conversationPolicy,
+    userMessage: effectiveQuery,
+    lead: leadState,
+    historyText: historyUserText,
+  });
+  const conversationPolicySection = buildConversationPolicyPromptSection({
+    policy: conversationPolicy,
+    evaluation: turnPolicyEval,
+    lead: leadState,
+    channel: opts.channel,
+    isFirstTurn: !hasPriorAssistantTurn,
+  });
+
   const channelRule =
     opts.channel === "whatsapp"
-      ? "parágrafos curtos e naturais (máx. 1500 caracteres); use apenas asterisco simples (*negrito*) e NUNCA asterisco duplo (**texto**)"
-      : isWa
-        ? "parágrafos curtos e naturais (máx. 1500 caracteres)"
-        : "sem markdown pesado, adequado para Direct do Instagram (máx. 900 caracteres)";
+      ? `parágrafos curtos e naturais (máx. ${turnPolicyEval.maxChars} caracteres); use apenas asterisco simples (*negrito*) e NUNCA asterisco duplo (**texto**)`
+      : opts.channel === "webchat"
+        ? `parágrafos curtos, claros e objetivos (máx. ${turnPolicyEval.maxChars} caracteres); use **termo** para destaques importantes (renderizados em azul) e tópicos com "• " quando houver várias opções`
+        : `sem markdown pesado, adequado para Direct do Instagram (máx. ${Math.min(turnPolicyEval.maxChars, 900)} caracteres)`;
 
   const systemPrompt = `Você é ${activeAgent?.name || "a assistente virtual"} do empreendimento *${unit.nome}* (${unit.tipo_negocio}).
 Data/hora atual em Brasília (America/Sao_Paulo): ${dateParts.formattedFullPtBr} (ISO hoje: ${dateParts.todayIso}).
@@ -831,6 +868,8 @@ ${activeAgent?.instructions ? `Instruções adicionais do perfil:\n${activeAgent
 ${contextSections.join("\n\n")}
 ========================================================
 ${schedulingSection ? `\n${schedulingSection}\n` : ""}
+${conversationPolicySection}
+
 Regras obrigatórias:
 1. ZERO ALUCINAÇÃO: Responda apenas com os dados acima ou com o que está no histórico. Se algo realmente não estiver nos blocos/diretório de *${unit.nome}*, diga com transparência que não consta no momento e ofereça o canal oficial acima.
 2. UNIDADE ATIVA E ISOLAMENTO DE ASSUNTOS: Você está respondendo sobre *${unit.nome}*. Nunca misture informações de outros empreendimentos. NUNCA mencione chamados ou assuntos de atendimentos passados se o cliente não perguntou sobre chamado nesta conversa.
@@ -866,7 +905,14 @@ Regras obrigatórias:
       systemPrompt,
       history: recentHistory.length ? recentHistory : [{ role: "user", content: opts.userMessage }],
       temperature: 0.3,
-      maxTokens: isWa ? 550 : 380,
+      maxTokens:
+        turnPolicyEval.lengthMode === "detailed"
+          ? 520
+          : turnPolicyEval.lengthMode === "concise"
+            ? 240
+            : isWa
+              ? 360
+              : 300,
       timeoutMs: 20_000,
       workspaceId: opts.workspaceId,
       channel: opts.channel,
@@ -928,8 +974,9 @@ Regras obrigatórias:
     return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, aiUnavailable: true, telemetry };
   }
 
+  const leadTagResult = extractLeadInfoTag(llmRes.text.trim());
   const normalizedAiText = sanitizeHallucinatedCalendarUrls(
-    opts.channel === "whatsapp" ? normalizeWhatsAppFormatting(llmRes.text.trim()) : llmRes.text.trim(),
+    opts.channel === "whatsapp" ? normalizeWhatsAppFormatting(leadTagResult.cleanText) : leadTagResult.cleanText,
   );
 
   // Garante que qualquer URL adicional devolvida pela IA também vire link rastreável
@@ -941,7 +988,11 @@ Regras obrigatórias:
     linkHints,
   });
 
-  const finalReply = trackedOut.text.slice(0, isWa ? 1600 : 950) || "Desculpe, não consegui responder agora.";
+  const enforcedText = enforceCharacterBudget(
+    trackedOut.text,
+    opts.channel === "instagram" ? Math.min(turnPolicyEval.maxChars, 900) : turnPolicyEval.maxChars,
+  );
+  const finalReply = enforcedText || "Desculpe, não consegui responder agora.";
   const telemetry: AttendanceTelemetry = {
     empreendimento_id: activeUnit.id,
     empreendimento_nome: unit.nome,
@@ -966,6 +1017,8 @@ Regras obrigatórias:
     handled: true,
     reply: finalReply,
     selectedEmpreendimentoId: activeUnit.id,
+    extractedLeadInfo: leadTagResult.extracted,
+    appliedMaxChars: turnPolicyEval.maxChars,
     telemetry,
   };
 }

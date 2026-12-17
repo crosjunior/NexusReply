@@ -7,7 +7,7 @@ import { isValidAreaFilter } from "@/lib/crm/areas";
 export const dynamic = "force-dynamic";
 
 const INBOX_CONV_SELECT =
-  "id, workspace_id, status, bot_paused_until, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, channel, profile_pic, tags, last_interaction_at, opted_out_at)";
+  "id, workspace_id, status, bot_paused_until, channel, area, queue_id, conv_tags, last_message_at, last_message_preview, unread_count, contacts(id, username, name, phone_number, email, company, channel, profile_pic, tags, last_interaction_at, opted_out_at)";
 
 export default async function InboxPage({
   searchParams,

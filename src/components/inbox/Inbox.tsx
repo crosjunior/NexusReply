@@ -51,6 +51,7 @@ import { AREA_META, SERVICE_AREAS, resolveConversationArea, type ServiceArea } f
 import { useConfirm } from "@/context/ConfirmContext";
 import { useSidebar } from "@/context/SidebarContext";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/ChannelIcons";
+import { FormattedChatText } from "@/components/chat/FormattedChatText";
 
 export { InstagramIcon, WhatsAppIcon };
 
@@ -605,6 +606,9 @@ export function Inbox({
     if (isWaConversation(c)) {
       return c.contacts?.name || c.contacts?.phone_number || "WhatsApp";
     }
+    if (isSiteConversation(c)) {
+      return c.contacts?.name || "Visitante do Site";
+    }
     return c.contacts?.username ? `@${c.contacts.username}` : (c.contacts?.name ?? "Usuário");
   }
 
@@ -1047,8 +1051,14 @@ export function Inbox({
                   )}
                 </div>
                 <div className="truncate text-[11px] text-zinc-500">
-                  {isWa && active.contacts?.phone_number && `${active.contacts.phone_number} · `}
-                  {active.contacts?.tags?.length ? active.contacts.tags.join(" · ") : (active.contacts?.name ?? "")}
+                  {[
+                    isWa && active.contacts?.phone_number ? active.contacts.phone_number : null,
+                    active.contacts?.company ? active.contacts.company : null,
+                    active.contacts?.email ? active.contacts.email : null,
+                    active.contacts?.tags?.length ? active.contacts.tags.join(" · ") : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || (active.contacts?.name ?? "")}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -1103,7 +1113,7 @@ export function Inbox({
                   <div key={m.id} className={`flex ${m.direction === "out" ? "justify-end" : ""}`}>
                     <div className="max-w-[75%]">
                       <div
-                        className={`whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm ${
+                        className={`rounded-2xl px-3 py-2 text-sm ${
                           m.direction === "out"
                             ? m.source === "agent"
                               ? "rounded-br-sm bg-zinc-900 text-white"
@@ -1116,7 +1126,15 @@ export function Inbox({
                         }`}
                       >
                         {m.kind === "comment" && <span className="mb-0.5 block text-[10px] text-zinc-400">comentou no post</span>}
-                        {m.text || `[${m.kind}]`}
+                        {m.text ? (
+                          <FormattedChatText
+                            text={m.text}
+                            contactName={active.contacts?.name}
+                            variant={m.direction === "out" ? "dark" : "light"}
+                          />
+                        ) : (
+                          `[${m.kind}]`
+                        )}
                         {m.payload?.buttons?.map((b, i) => (
                           <span key={i} className="mt-1 block rounded-md bg-white/15 px-2 py-0.5 text-center text-xs">{b.title}</span>
                         ))}

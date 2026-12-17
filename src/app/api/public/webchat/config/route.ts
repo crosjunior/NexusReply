@@ -3,6 +3,10 @@ import { admin } from "@/lib/supabase/admin";
 import { buildPublicCorsHeaders, resolveCorsOrigin } from "@/lib/webchat/public-leads";
 import { buildChatbotOfflineCode } from "@/lib/webchat/fallback-helpers";
 import { reportSystemErrorAsync } from "@/lib/errors/service";
+import { findActiveAgentForChannel } from "@/lib/ai/agent-service";
+import { resolveAgentConversationPolicy } from "@/lib/agents/conversation-policy";
+import { resolveChannelRouting } from "@/lib/crm/areas";
+import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
 import {
   checkWebchatAiAvailability,
   resolveWebchatFallbackContacts,
@@ -47,13 +51,27 @@ export async function GET(req: NextRequest) {
 
   const bridgeConfigured = Boolean(cfg.whatsapp_bridge_enabled && cfg.whatsapp_number);
 
-  const [aiHealth, fallbackContact] = await Promise.all([
+  const [aiHealth, fallbackContact, wsSettings] = await Promise.all([
     checkWebchatAiAvailability(),
     resolveWebchatFallbackContacts(wsId, {
       whatsappNumber: cfg.whatsapp_number,
       whatsappBridgeEnabled: bridgeConfigured,
     }),
+    loadWorkspaceSettingsCached(wsId).catch(() => ({})),
   ]);
+
+  let highlightKeywords: string[] = [];
+  try {
+    const routing = resolveChannelRouting(null, wsSettings, "webchat");
+    const activeAgent = await findActiveAgentForChannel(wsId, "webchat", {
+      preferredAgentId: routing.areas.length > 1 ? null : routing.agent_id,
+      area: routing.area,
+      areas: routing.areas,
+    });
+    highlightKeywords = resolveAgentConversationPolicy(activeAgent?.guardrails).highlightKeywords;
+  } catch {
+    highlightKeywords = [];
+  }
 
   // Só libera o botão do WhatsApp quando o serviço estiver verificado como ativo e conectado
   const whatsappBridgeEnabled = Boolean(
@@ -105,6 +123,7 @@ export async function GET(req: NextRequest) {
       aiAvailable: aiHealth.available,
       aiStatusReason: aiHealth.reason,
       fallbackContact,
+      highlightKeywords,
     },
     { status: 200, headers },
   );

@@ -1,4 +1,5 @@
 import { SERVICE_AREAS, normalizeArea, type ServiceArea } from "@/lib/crm/areas";
+import type { AgentConversationPolicy } from "./conversation-policy";
 
 export type AgentPapel = "atendimento_unidade" | "especialista_intencao" | "orquestrador";
 
@@ -31,6 +32,7 @@ export interface AgentVersion {
 export interface AgentGuardrails {
   handoff_keywords?: string[];
   protect_pricing?: boolean;
+  conversation_policy?: Partial<AgentConversationPolicy>;
   area?: ServiceArea;
   areas?: ServiceArea[];
   versions?: AgentVersion[];

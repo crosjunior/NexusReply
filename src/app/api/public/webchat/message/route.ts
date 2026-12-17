@@ -15,6 +15,7 @@ import {
 } from "@/lib/webchat/fallback-helpers";
 import { resolveWebchatFallbackContacts } from "@/lib/webchat/service-health";
 import { reportSystemErrorAsync } from "@/lib/errors/service";
+import { isGenericLeadName } from "@/lib/agents/conversation-policy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ export async function GET(req: NextRequest) {
 
     const { data: contact } = await db
       .from("contacts")
-      .select("id")
+      .select("id, name")
       .eq("workspace_id", keyRow.workspace_id)
       .eq("channel", "site")
       .eq("username", `site_${visitorId}`)
@@ -89,7 +90,13 @@ export async function GET(req: NextRequest) {
       .order("created_at", { ascending: true })
       .limit(50);
 
-    return NextResponse.json({ conversationId: conv.id, messages: msgs ?? [] }, { status: 200, headers });
+    const knownContactName =
+      contact.name && !isGenericLeadName(contact.name) ? String(contact.name) : null;
+
+    return NextResponse.json(
+      { conversationId: conv.id, contactName: knownContactName, messages: msgs ?? [] },
+      { status: 200, headers },
+    );
   } catch (err) {
     console.error("[webchat/message GET] erro inesperado:", err);
     return NextResponse.json(
@@ -221,6 +228,28 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Falha ao criar conversa." }, { status: 500, headers });
       }
       conv = createdConv;
+
+      // Registra também a saudação inicial do widget na conversa para que o Inbox exiba o diálogo completo
+      try {
+        const { data: wcGreet } = await db
+          .from("webchat_configs")
+          .select("greeting")
+          .eq("workspace_id", wsId)
+          .maybeSingle();
+        const initialGreeting = typeof wcGreet?.greeting === "string" ? wcGreet.greeting.trim() : "";
+        if (initialGreeting) {
+          await db.from("messages").insert({
+            workspace_id: wsId,
+            conversation_id: conv.id,
+            direction: "out",
+            source: "bot",
+            kind: "text",
+            text: initialGreeting,
+          });
+        }
+      } catch {
+        // isolado — não bloqueia o atendimento
+      }
     } else {
       await db
         .from("conversations")
@@ -267,6 +296,8 @@ export async function POST(req: NextRequest) {
     let handoff = false;
     let aiFallback = false;
     let fallbackContact: WebchatFallbackContact | undefined;
+    let resolvedLeadName: string | null =
+      contact.name && !isGenericLeadName(contact.name) ? String(contact.name) : null;
 
     try {
       const aiRes = await handleSiteAgentReply({
@@ -278,6 +309,9 @@ export async function POST(req: NextRequest) {
       });
       reply = aiRes.reply;
       handoff = aiRes.handoff;
+      if (aiRes.contactName && !isGenericLeadName(aiRes.contactName)) {
+        resolvedLeadName = aiRes.contactName;
+      }
       if (aiRes.aiUnavailable) {
         aiFallback = true;
         fallbackContact = aiRes.fallbackContact;
@@ -359,6 +393,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         visitorId,
         conversationId: conv.id,
+        contactName: resolvedLeadName,
         reply,
         handoff,
         ...(aiFallback

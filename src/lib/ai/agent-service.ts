@@ -4,6 +4,11 @@ import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/ser
 import { buildSchedulingPromptSection, getUpcomingAppointmentForContact } from "../calendar/invite";
 import { buildSessionGreeting, getSaoPauloHour } from "../cms/greeting";
 import { normalizeAgentAreas } from "../agents/types";
+import {
+  buildConversationPolicyPromptSection,
+  evaluateTurnPolicy,
+  resolveAgentConversationPolicy,
+} from "../agents/conversation-policy";
 import type { ServiceArea } from "../crm/areas";
 
 export interface AgentBlueprintInput {
@@ -195,6 +200,8 @@ export async function buildAgentPrompt(
     portalUrl?: string;
     queueNames?: string[];
     qualificationSection?: string;
+    channel?: "webchat" | "whatsapp" | "instagram";
+    historyText?: string;
   },
 ): Promise<string> {
   let knowledgeSnippet = "";
@@ -308,6 +315,26 @@ export async function buildAgentPrompt(
     ? context.queueNames.join(", ")
     : "Comercial, Suporte, Financeiro, Relacionamento B2B, Atendimento Geral";
 
+  const conversationPolicy = resolveAgentConversationPolicy(agent.guardrails);
+  const leadState = {
+    name: context?.contactName ?? null,
+    companyOrSegment: context?.companyName ?? null,
+    email: context?.email ?? null,
+  };
+  const turnPolicyEval = evaluateTurnPolicy({
+    policy: conversationPolicy,
+    userMessage,
+    lead: leadState,
+    historyText: context?.historyText,
+  });
+  const conversationPolicySection = buildConversationPolicyPromptSection({
+    policy: conversationPolicy,
+    evaluation: turnPolicyEval,
+    lead: leadState,
+    channel: context?.channel ?? "whatsapp",
+    isFirstTurn: !context?.hasHistory,
+  });
+
   return `Você é ${agent.name}, assistente virtual inteligente, simpática, acolhedora e consultiva.
 Data/hora atual (Brasília): ${nowBr}
 Papel: ${agent.role || "Atendente Consultivo"}
@@ -341,5 +368,7 @@ Regras de Ouro para uma Conversa Fluida e Agradável:
      [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]]
      (Use urgência "high" ou "critical" se for vazamento grave, falta de energia geral, incêndio ou emergência; caso contrário use "medium").
    - NUNCA invente o número do chamado; o sistema gerará o protocolo real (#N), direcionará para a fila técnica adequada (${queuesList}) e adicionará o número na resposta.${context?.portalUrl ? `\n   - Se o cliente preferir acompanhar ou abrir solicitações pelo portal web, envie o link: ${context.portalUrl}` : ""}
-7. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máx. 3 parágrafos curtos).${context?.qualificationSection ? `\n${context.qualificationSection}` : ""}`.trim();
+7. FORMATO: Mantenha respostas humanas, calorosas e objetivas (máximo ${turnPolicyEval.maxChars} caracteres).${context?.qualificationSection ? `\n${context.qualificationSection}` : ""}
+
+${conversationPolicySection}`.trim();
 }

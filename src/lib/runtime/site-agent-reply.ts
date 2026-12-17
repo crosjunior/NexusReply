@@ -13,6 +13,15 @@ import { loadWorkspaceSettingsCached } from "../workspace/features";
 import { extractSiteBridgeCode } from "../webchat/public-leads";
 import { buildFallbackAttendanceReply, type WebchatFallbackContact } from "../webchat/fallback-helpers";
 import { resolveWebchatFallbackContacts } from "../webchat/service-health";
+import {
+  enforceCharacterBudget,
+  evaluateTurnPolicy,
+  extractLeadDetailsFromUserMessage,
+  extractLeadInfoTag,
+  isGenericLeadName,
+  resolveAgentConversationPolicy,
+  type LeadIdentityState,
+} from "../agents/conversation-policy";
 import { generateReply } from "./ai";
 import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory } from "./effects";
@@ -27,6 +36,7 @@ export async function handleSiteAgentReply(opts: {
 }): Promise<{
   reply: string | null;
   handoff: boolean;
+  contactName?: string | null;
   aiUnavailable?: boolean;
   fallbackContact?: WebchatFallbackContact;
 }> {
@@ -35,8 +45,16 @@ export async function handleSiteAgentReply(opts: {
   const wsSettings = await loadWorkspaceSettingsCached(opts.workspaceId);
 
   const [{ data: contact }, { data: conv }] = await Promise.all([
-    db.from("contacts").select("id, name, email, opted_out_at").eq("id", opts.contactId).maybeSingle(),
-    db.from("conversations").select("id, status, bot_paused_until, empreendimento_id").eq("id", opts.conversationId).maybeSingle(),
+    db
+      .from("contacts")
+      .select("id, name, email, company, fields, phone_number, opted_out_at")
+      .eq("id", opts.contactId)
+      .maybeSingle(),
+    db
+      .from("conversations")
+      .select("id, status, bot_paused_until, empreendimento_id")
+      .eq("id", opts.conversationId)
+      .maybeSingle(),
   ]);
 
   if (!conv) return { reply: null, handoff: false };
@@ -96,9 +114,107 @@ export async function handleSiteAgentReply(opts: {
     history.push({ role: "user", content: opts.userMessage });
   }
 
-  const resolvedContactName = opts.contactName || (contact?.name as string | null) || null;
+  const contactFields =
+    contact?.fields && typeof contact.fields === "object"
+      ? (contact.fields as Record<string, unknown>)
+      : {};
+
+  let leadState: LeadIdentityState = {
+    name: !isGenericLeadName(opts.contactName)
+      ? opts.contactName!.trim()
+      : !isGenericLeadName(contact?.name as string | null)
+        ? String(contact?.name).trim()
+        : null,
+    companyOrSegment:
+      (typeof contact?.company === "string" && contact.company.trim()) ||
+      (typeof contactFields.segment === "string" && contactFields.segment.trim()) ||
+      null,
+    email: (typeof contact?.email === "string" && contact.email.trim()) || null,
+  };
+
+  const persistLeadIdentity = async (patch: Partial<LeadIdentityState>) => {
+    const dbPatch: Record<string, unknown> = {};
+    const nextFields: Record<string, unknown> = { ...contactFields };
+    let changed = false;
+
+    if (patch.name && !isGenericLeadName(patch.name) && isGenericLeadName(leadState.name)) {
+      leadState = { ...leadState, name: patch.name };
+      dbPatch.name = patch.name;
+      changed = true;
+    }
+    if (patch.companyOrSegment && !leadState.companyOrSegment) {
+      leadState = { ...leadState, companyOrSegment: patch.companyOrSegment };
+      dbPatch.company = patch.companyOrSegment;
+      nextFields.segment = patch.companyOrSegment;
+      dbPatch.fields = nextFields;
+      changed = true;
+    }
+    if (patch.email && !leadState.email) {
+      leadState = { ...leadState, email: patch.email };
+      dbPatch.email = patch.email;
+      changed = true;
+    }
+
+    if (!changed) return;
+    try {
+      await db.from("contacts").update(dbPatch).eq("id", opts.contactId).eq("workspace_id", opts.workspaceId);
+      // Atualiza também o título do deal automático se ainda estiver genérico ("Visitante do Site")
+      if (dbPatch.name) {
+        await db
+          .from("deals")
+          .update({ title: `Lead ${String(dbPatch.name)} — Site`, updated_at: new Date().toISOString() })
+          .eq("workspace_id", opts.workspaceId)
+          .eq("contact_id", opts.contactId)
+          .ilike("title", "%Visitante do Site%");
+      }
+    } catch (err) {
+      console.warn("[site-agent-reply] falha silenciosa ao persistir dados do lead:", err);
+    }
+  };
+
+  // 1) Extração determinística imediata (ex.: visitante respondeu nome/empresa/email nesta mensagem)
+  const lastAssistantMsg = [...history].reverse().find((h) => h.role === "assistant")?.content ?? null;
+  const userExtracted = extractLeadDetailsFromUserMessage({
+    userMessage: opts.userMessage,
+    lastAssistantMessage: lastAssistantMsg,
+    currentLead: leadState,
+  });
+  await persistLeadIdentity(userExtracted);
+
+  // Registra nota de avaliação (1-5) quando o visitante responde ao pedido de avaliação
+  if (
+    lastAssistantMsg &&
+    /avalia(?:[cç][aã]o| este atendimento)|1 a 5/i.test(lastAssistantMsg) &&
+    /^\s*(?:nota\s*)?([1-5])(?:\s*(?:estrelas?|\/\s*5))?\b/i.test(opts.userMessage)
+  ) {
+    const ratingMatch = opts.userMessage.match(/([1-5])/);
+    if (ratingMatch) {
+      const rating = Number(ratingMatch[1]);
+      void db
+        .from("contacts")
+        .update({
+          fields: { ...contactFields, last_csat_rating: rating, last_csat_at: new Date().toISOString() },
+        })
+        .eq("id", opts.contactId)
+        .eq("workspace_id", opts.workspaceId);
+    }
+  }
+
+  const resolvedContactName = leadState.name;
   const resolvedContactPhone = (contact as { phone_number?: string | null } | null)?.phone_number ?? null;
-  const resolvedContactEmail = (contact as { email?: string | null } | null)?.email ?? null;
+  const resolvedContactEmail = leadState.email;
+  const resolvedCompanyName = leadState.companyOrSegment;
+
+  const conversationPolicy = resolveAgentConversationPolicy(agent?.guardrails);
+  const turnPolicyEval = evaluateTurnPolicy({
+    policy: conversationPolicy,
+    userMessage: opts.userMessage,
+    lead: leadState,
+    historyText: history
+      .filter((h) => h.role === "user")
+      .map((h) => h.content)
+      .join(" "),
+  });
 
   let cmsResult: Awaited<ReturnType<typeof runCmsUnifiedAttendance>> = {
     handled: false,
@@ -118,6 +234,7 @@ export async function handleSiteAgentReply(opts: {
       contactContext: {
         contactId: opts.contactId,
         contactName: resolvedContactName,
+        companyName: resolvedCompanyName,
         email: resolvedContactEmail,
         portalUrl: `${env.appUrl}/portal/${opts.workspaceId}`,
       },
@@ -133,14 +250,23 @@ export async function handleSiteAgentReply(opts: {
   if (cmsResult.handled) {
     rawReply = cmsResult.reply;
     aiUnavailable = Boolean(cmsResult.aiUnavailable);
+    if (cmsResult.extractedLeadInfo) {
+      await persistLeadIdentity(cmsResult.extractedLeadInfo);
+    }
   } else if (agent) {
     try {
       const prompt = await buildAgentPrompt(agent, opts.userMessage, {
         contactId: opts.contactId,
         conversationId: opts.conversationId,
-        contactName: resolvedContactName || "Visitante",
+        contactName: resolvedContactName,
+        companyName: resolvedCompanyName,
         email: resolvedContactEmail,
         hasHistory: history.length > 1,
+        channel: "webchat",
+        historyText: history
+          .filter((h) => h.role === "user")
+          .map((h) => h.content)
+          .join(" "),
       });
 
       rawReply = await generateReply({
@@ -195,7 +321,11 @@ export async function handleSiteAgentReply(opts: {
   });
   rawReply = scheduleProcessed.reply;
 
-  // Sempre remove marcações ocultas antes de devolver ao visitante
+  // Extrai dados silenciosos [[LEAD_INFO:...]] emitidos pelo agente e remove marcações ocultas
+  const leadTagParsed = extractLeadInfoTag(rawReply);
+  rawReply = leadTagParsed.cleanText;
+  await persistLeadIdentity(leadTagParsed.extracted);
+
   rawReply = extractQualifyTags(rawReply).cleanText;
   rawReply = rawReply
     .replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "")
@@ -203,6 +333,11 @@ export async function handleSiteAgentReply(opts: {
     .replace(/\[\[OPEN_TICKET:[^\]]+\]\]/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+  if (!aiUnavailable && rawReply) {
+    const budget = cmsResult.appliedMaxChars ?? turnPolicyEval.maxChars;
+    rawReply = enforceCharacterBudget(rawReply, budget);
+  }
 
   if (rawReply) {
     const nowIso = new Date().toISOString();
@@ -235,6 +370,7 @@ export async function handleSiteAgentReply(opts: {
   return {
     reply: rawReply || null,
     handoff: aiUnavailable,
+    contactName: leadState.name,
     ...(aiUnavailable ? { aiUnavailable: true, fallbackContact } : {}),
   };
 }

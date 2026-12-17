@@ -193,6 +193,8 @@ export async function listWorkspaceConversationsAction(opts: {
       "username",
       "name",
       "phone_number",
+      "email",
+      "company",
       "channel",
       "profile_pic",
       "tags",

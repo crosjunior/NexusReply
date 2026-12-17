@@ -16,6 +16,7 @@ import {
   toTelHref,
   type WebchatFallbackContact,
 } from "@/lib/webchat/fallback-helpers";
+import { FormattedChatText } from "@/components/chat/FormattedChatText";
 
 interface ChatMsg {
   id: string;
@@ -33,6 +34,7 @@ interface WidgetCfg {
   whatsappBridgeEnabled: boolean;
   aiAvailable?: boolean;
   fallbackContact?: WebchatFallbackContact | null;
+  highlightKeywords?: string[];
 }
 
 interface ContactSubmitResult {
@@ -71,6 +73,7 @@ function createVisitorId(publicKey: string): string {
 export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
   const [cfg, setCfg] = useState<WidgetCfg | null>(null);
   const [visitorId, setVisitorId] = useState<string>("");
+  const [contactName, setContactName] = useState<string | null>(null);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -132,8 +135,14 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       });
 
     fetch(`/api/public/webchat/message?key=${encodeURIComponent(publicKey)}&visitorId=${encodeURIComponent(vid)}`)
-      .then((r) => parseJsonSafe<{ messages?: Array<{ id: string; direction: "in" | "out"; text?: string | null }> }>(r))
+      .then((r) =>
+        parseJsonSafe<{
+          contactName?: string | null;
+          messages?: Array<{ id: string; direction: "in" | "out"; text?: string | null }>;
+        }>(r),
+      )
       .then((data) => {
+        if (data?.contactName) setContactName(data.contactName);
         if (Array.isArray(data?.messages)) {
           setMsgs(
             data.messages
@@ -181,6 +190,7 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
         ok?: boolean;
         reply?: string | null;
         visitorId?: string;
+        contactName?: string | null;
         error?: string;
         aiFallback?: boolean;
         aiUnavailable?: boolean;
@@ -194,6 +204,7 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
         openContactFormWithDraft(text);
       } else {
         if (json?.visitorId) setVisitorId(json.visitorId);
+        if (json?.contactName) setContactName(json.contactName);
         if (json?.fallbackContact) {
           setCfg((prev) =>
             prev
@@ -606,21 +617,38 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       ) : (
         <>
           <div className="flex-1 space-y-2.5 overflow-y-auto bg-zinc-50 p-3 text-xs">
-            {cfg?.greeting && (
-              <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-zinc-800 shadow-xs">
-                {cfg.greeting}
-              </div>
-            )}
+            {cfg?.greeting &&
+              !(msgs[0]?.direction === "out" && msgs[0]?.text.trim() === cfg.greeting.trim()) && (
+                <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-zinc-800 shadow-xs">
+                  <FormattedChatText
+                    text={cfg.greeting}
+                    contactName={contactName}
+                    highlightKeywords={cfg.highlightKeywords}
+                    variant="light"
+                  />
+                </div>
+              )}
             {msgs.map((m) => (
               <div key={m.id} className="space-y-2">
                 <div className={`flex ${m.direction === "in" ? "justify-end" : "justify-start"}`}>
                   <div
-                    className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 shadow-xs ${
-                      m.direction === "in" ? "rounded-tr-sm text-white" : "rounded-tl-sm bg-white text-zinc-800"
+                    className={`max-w-[85%] rounded-2xl px-3 py-2 shadow-xs ${
+                      m.direction === "in"
+                        ? "whitespace-pre-wrap rounded-tr-sm text-white"
+                        : "rounded-tl-sm bg-white text-zinc-800"
                     }`}
                     style={m.direction === "in" ? { backgroundColor: color } : undefined}
                   >
-                    {m.text}
+                    {m.direction === "in" ? (
+                      m.text
+                    ) : (
+                      <FormattedChatText
+                        text={m.text}
+                        contactName={contactName}
+                        highlightKeywords={cfg?.highlightKeywords}
+                        variant="light"
+                      />
+                    )}
                   </div>
                 </div>
                 {m.isFallback && (

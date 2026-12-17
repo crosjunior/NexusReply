@@ -12,6 +12,7 @@ import {
   type AgentPapel,
   type AgentVersion,
 } from "@/lib/agents/types";
+import { DEFAULT_CONVERSATION_POLICY } from "@/lib/agents/conversation-policy";
 import {
   computeAgentDashboard,
   type AgentDashboard,
@@ -85,6 +86,7 @@ export async function createAgentFromWizard(data: {
     papel,
     guardrails: {
       handoff_keywords: ["falar com humano", "especialista", "atendente humano"],
+      conversation_policy: DEFAULT_CONVERSATION_POLICY,
       ...(data.guardrails ?? {}),
       area: areas[0],
       areas,
@@ -100,6 +102,7 @@ export async function createAgentFromWizard(data: {
 
   const guardrailsData: AgentGuardrails = {
     handoff_keywords: ["falar com humano", "especialista", "atendente humano"],
+    conversation_policy: DEFAULT_CONVERSATION_POLICY,
     ...(data.guardrails || {}),
     area: areas[0],
     areas,
