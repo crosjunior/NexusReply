@@ -43,6 +43,9 @@ export interface CrmContact {
   notes?: string | null;
   tags: string[];
   fields: Record<string, unknown>;
+  wa_trusted_until?: string | null;
+  wa_revoked_at?: string | null;
+  wa_access_requested_at?: string | null;
   last_interaction_at: string | null;
   created_at: string;
 }
@@ -507,6 +510,28 @@ export async function sendDirectWhatsAppToContactAction(input: {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Erro ao enviar mensagem pelo WhatsApp",
+    };
+  }
+}
+
+export async function revokeWhatsappAccessAction(contactId: string) {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "contacts", "U");
+    const { revokeContactWhatsappAccess } = await import("@/lib/security/otp-service");
+    const res = await revokeContactWhatsappAccess({
+      workspaceId: ctx.workspaceId,
+      contactId,
+      actorUserId: ctx.userId,
+    });
+    if (!res.ok) return { ok: false, error: res.error ?? "Erro ao revogar acesso." };
+    revalidatePath("/app/contacts");
+    revalidatePath(`/app/contacts/${contactId}`);
+    return { ok: true, revokedAt: res.revokedAt ?? new Date().toISOString() };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao revogar acesso WhatsApp.",
     };
   }
 }

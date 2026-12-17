@@ -36,6 +36,7 @@ import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipFiel
 import type { DomainOwnershipOptions } from "@/lib/company/rules";
 import { WhatsAppIcon, InstagramIcon } from "@/components/icons/ChannelIcons";
 import { OriginBadge } from "@/components/crm/OriginBadge";
+import { RevokeWhatsappAccessButton } from "@/components/contacts/RevokeWhatsappAccessButton";
 import {
   type ActiveWaSender,
   type CrmContact,
@@ -645,6 +646,21 @@ export function ContactsManager({
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
+                            <RevokeWhatsappAccessButton
+                              contactId={c.id}
+                              contactName={c.name}
+                              waTrustedUntil={c.wa_trusted_until}
+                              waRevokedAt={c.wa_revoked_at}
+                              compact
+                              onRevoked={(revokedAt) => {
+                                setContacts((prev) =>
+                                  prev.map((item) =>
+                                    item.id === c.id ? { ...item, wa_trusted_until: null, wa_revoked_at: revokedAt } : item,
+                                  ),
+                                );
+                                setFeedback({ type: "success", text: `Acesso WhatsApp de ${c.name || "contato"} revogado.` });
+                              }}
+                            />
                             <button
                               type="button"
                               disabled={isPending}
@@ -775,6 +791,26 @@ export function ContactsManager({
                 <p className="whitespace-pre-wrap text-zinc-600">{viewContact.notes}</p>
               </div>
             )}
+
+            <div className="rounded-xl bg-zinc-50 p-3.5 text-xs border border-zinc-200 space-y-2">
+              <div className="font-semibold text-zinc-700">Segurança WhatsApp (Chamados)</div>
+              <RevokeWhatsappAccessButton
+                contactId={viewContact.id}
+                contactName={viewContact.name}
+                waTrustedUntil={viewContact.wa_trusted_until}
+                waRevokedAt={viewContact.wa_revoked_at}
+                onRevoked={(revokedAt) => {
+                  setContacts((prev) =>
+                    prev.map((item) =>
+                      item.id === viewContact.id ? { ...item, wa_trusted_until: null, wa_revoked_at: revokedAt } : item,
+                    ),
+                  );
+                  setViewContact((prev) =>
+                    prev ? { ...prev, wa_trusted_until: null, wa_revoked_at: revokedAt } : prev,
+                  );
+                }}
+              />
+            </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
               <button

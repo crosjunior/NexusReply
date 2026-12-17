@@ -11,12 +11,16 @@ import {
   Check,
   ChevronDown,
   Filter,
+  Image as ImageIcon,
   Info,
   Lock,
   MessageSquare,
+  Mic,
+  Paperclip,
   Plus,
   Send,
   Star,
+  Video,
   X,
 } from "lucide-react";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
@@ -84,6 +88,19 @@ export interface TicketEvent {
   created_at: string;
 }
 
+export interface TicketAttachment {
+  id: string;
+  media_type: "image" | "video" | "audio" | "document" | string;
+  mime_type: string | null;
+  file_url: string;
+  file_name: string | null;
+  file_size: number | null;
+  transcript: string | null;
+  ai_urgency: string | null;
+  ai_urgency_reason: string | null;
+  created_at: string;
+}
+
 type Opt = { id: string; label: string };
 type TimelineCommFilter = "all" | "comment" | "internal_note" | "workflow" | "sla";
 type TimelineDatePreset = "all" | "today" | "7d" | "30d" | "custom";
@@ -127,6 +144,7 @@ const SOLUTION_CODES = [
 export function TicketDetail({
   ticket,
   events,
+  attachments = [],
   policy,
   queues,
   contacts,
@@ -139,6 +157,7 @@ export function TicketDetail({
 }: {
   ticket: TicketFull;
   events: TicketEvent[];
+  attachments?: TicketAttachment[];
   policy: { name: string; first_response_minutes: number; resolution_minutes: number; business_hours_only: boolean } | null;
   queues: Opt[];
   contacts: Opt[];
@@ -457,6 +476,73 @@ export function TicketDetail({
             <div className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
               <strong>Solução ({ticket.solution_code ?? "—"}):</strong> {ticket.solution}
               {ticket.cause && <div className="mt-1">Causa: {ticket.cause}</div>}
+            </div>
+          )}
+
+          {attachments.length > 0 && (
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-white/10 dark:bg-white/[0.02]">
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-gray-300">
+                  <Paperclip className="h-3.5 w-3.5" />
+                  Anexos de Mídia ({attachments.length})
+                </h3>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="rounded-lg border border-zinc-200 bg-white p-3 text-xs space-y-2 dark:border-white/10 dark:bg-white/[0.04]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-700 dark:text-gray-200">
+                        {att.media_type === "image" && <ImageIcon className="h-3.5 w-3.5 text-brand-500" />}
+                        {att.media_type === "video" && <Video className="h-3.5 w-3.5 text-indigo-500" />}
+                        {att.media_type === "audio" && <Mic className="h-3.5 w-3.5 text-emerald-500" />}
+                        {att.file_name || att.media_type.toUpperCase()}
+                      </span>
+                      {att.ai_urgency && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            att.ai_urgency === "critical"
+                              ? "bg-red-100 text-red-700"
+                              : att.ai_urgency === "high"
+                                ? "bg-amber-100 text-amber-800"
+                                : att.ai_urgency === "medium"
+                                  ? "bg-sky-100 text-sky-700"
+                                  : "bg-zinc-100 text-zinc-600"
+                          }`}
+                        >
+                          Urgência IA: {att.ai_urgency}
+                        </span>
+                      )}
+                    </div>
+
+                    {att.media_type === "image" && (
+                      <a href={att.file_url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-zinc-100">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={att.file_url} alt={att.file_name || "Foto do chamado"} className="max-h-52 w-full object-cover hover:opacity-90 transition" />
+                      </a>
+                    )}
+                    {att.media_type === "video" && (
+                      <video src={att.file_url} controls className="max-h-52 w-full rounded-lg bg-black" />
+                    )}
+                    {att.media_type === "audio" && (
+                      <audio src={att.file_url} controls className="w-full" />
+                    )}
+
+                    {att.ai_urgency_reason && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 rounded px-2 py-1 border border-amber-100">
+                        <strong>Avaliação IA:</strong> {att.ai_urgency_reason}
+                      </p>
+                    )}
+                    {att.transcript && (
+                      <p className="text-[11px] text-zinc-600 bg-zinc-50 rounded px-2 py-1.5 border border-zinc-100 dark:bg-white/5 dark:text-gray-300">
+                        <strong>Transcrição:</strong> {att.transcript}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

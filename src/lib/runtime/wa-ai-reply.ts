@@ -19,6 +19,20 @@ import { recordOutbound } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
 import { transferConversationToHuman } from "./agent-handoff";
 import { extractHandoffTag } from "../agents/handoff";
+import {
+  checkContactWhatsappTicketAccess,
+  issueContactOtp,
+  requestWhatsappAccessLiberation,
+  verifyContactOtp,
+} from "../security/otp-service";
+import { isValidOtpFormat, normalizeOtpInput } from "../security/otp-core";
+import {
+  formatIsolatedTicketsReply,
+  isMyTicketsLookupIntent,
+  listIsolatedTicketsForRequester,
+} from "../security/ticket-isolation";
+import { isUnansweredAgentReply, recordUnansweredDemand } from "../security/demand-radar";
+import { attachRecentConversationMediaToTicket } from "./media-ticket";
 import type { ContactRow, ConversationRow, RunContext, WaAccountRow } from "./types";
 import { waSendImage, waSendText } from "./wa-send";
 
@@ -43,6 +57,90 @@ export async function runWaAiAttendanceReply(opts: {
   const db = admin();
   const hasHistory = history.length > 1;
   const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
+
+  // 0. Fluxos determinísticos de segurança: Solicitar liberação, OTP (anti-enumeração + hash) e consulta isolada de chamados
+  const trimmedMsg = userMessage.trim();
+  const normMsg = trimmedMsg
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  if (/\bsolicitar\s+liberacao\b/.test(normMsg)) {
+    const libMsg = await requestWhatsappAccessLiberation({
+      workspaceId: account.workspace_id,
+      contactId: contact.id,
+      contactLabel: customerIdentity.contactName || contact.name || contact.phone_number || "Contato",
+      email: customerIdentity.email,
+    });
+    const mid = await waSendText(ctx, libMsg);
+    await recordOutbound(ctx, { mid, text: libMsg, kind: "text", source: "bot" });
+    return "handled";
+  }
+
+  const verifyEmailMatch = trimmedMsg.match(/^(?:verificar|codigo|c[óo]digo|validar)\s+([^\s@]+@[^\s@]+\.[^\s@]+)$/i);
+  if (verifyEmailMatch) {
+    const otpRes = await issueContactOtp({
+      workspaceId: account.workspace_id,
+      requesterContactId: contact.id,
+      email: verifyEmailMatch[1],
+    });
+    if (otpRes.ok && otpRes.dispatchedCode && otpRes.authorizedPhone) {
+      const codeMsg = `Seu código de verificação NexusReply é: *${otpRes.dispatchedCode}*\nVálido por 10 minutos (até 3 tentativas). Não compartilhe este código.`;
+      try {
+        const targetDigits = otpRes.authorizedPhone.replace(/\D/g, "");
+        const currentDigits = (contact.phone_number ?? "").replace(/\D/g, "");
+        if (targetDigits && targetDigits === currentDigits) {
+          const codeMid = await waSendText(ctx, codeMsg);
+          await recordOutbound(ctx, { mid: codeMid, text: codeMsg, kind: "text", source: "bot" });
+        } else if (targetDigits) {
+          const targetCtx = {
+            ...ctx,
+            contact: { ...ctx.contact, phone_number: targetDigits, wa_jid: `${targetDigits}@s.whatsapp.net` },
+          };
+          await waSendText(targetCtx, codeMsg);
+        }
+      } catch (err) {
+        console.warn("[wa-ai-reply] falha ao enviar código OTP ao WhatsApp autorizado:", err);
+      }
+    }
+    const mid = await waSendText(ctx, otpRes.publicMessage);
+    await recordOutbound(ctx, { mid, text: otpRes.publicMessage, kind: "text", source: "bot" });
+    return "handled";
+  }
+
+  if (isValidOtpFormat(trimmedMsg)) {
+    const vRes = await verifyContactOtp({
+      workspaceId: account.workspace_id,
+      contactId: contact.id,
+      code: normalizeOtpInput(trimmedMsg),
+    });
+    const mid = await waSendText(ctx, vRes.message);
+    await recordOutbound(ctx, { mid, text: vRes.message, kind: "text", source: "bot" });
+    return "handled";
+  }
+
+  const accessStatus = await checkContactWhatsappTicketAccess(account.workspace_id, contact.id);
+
+  if (isMyTicketsLookupIntent(trimmedMsg)) {
+    if (!accessStatus.allowed) {
+      const blockedMsg =
+        "Seu acesso para consultar ou abrir chamados pelo WhatsApp foi revogado pela administração.\n\n" +
+        "Para revalidar, envie *verificar seuemail@empresa.com* ou responda *SOLICITAR LIBERAÇÃO*.";
+      const mid = await waSendText(ctx, blockedMsg);
+      await recordOutbound(ctx, { mid, text: blockedMsg, kind: "text", source: "bot" });
+      return "handled";
+    }
+
+    const isolatedTickets = await listIsolatedTicketsForRequester({
+      workspaceId: account.workspace_id,
+      solicitanteId: contact.id,
+      empreendimentoId: conversation.empreendimento_id ?? waRouting.empreendimento_id ?? null,
+    });
+    const ticketsReply = formatIsolatedTicketsReply(isolatedTickets);
+    const mid = await waSendText(ctx, ticketsReply);
+    await recordOutbound(ctx, { mid, text: ticketsReply, kind: "text", source: "bot" });
+    return "handled";
+  }
 
   const cmsResult = await runCmsUnifiedAttendance({
     workspaceId: account.workspace_id,
@@ -155,7 +253,11 @@ export async function runWaAiAttendanceReply(opts: {
 
   // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]]
   const openTicketCmd = parseOpenTicketTag(reply);
-  if (openTicketCmd) {
+  if (openTicketCmd && !accessStatus.allowed) {
+    reply =
+      "Seu acesso para abrir chamados pelo WhatsApp foi revogado pela administração.\n\n" +
+      "Para revalidar, envie *verificar seuemail@empresa.com* ou responda *SOLICITAR LIBERAÇÃO*.";
+  } else if (openTicketCmd) {
     const ticketRoute = classifyTicketQueue(
       openTicketCmd.subject,
       openTicketCmd.description,
@@ -196,17 +298,31 @@ export async function runWaAiAttendanceReply(opts: {
         await db.from("conversations").update(convPatch).eq("id", conversation.id);
       }
 
+      const mediaAttach = await attachRecentConversationMediaToTicket({
+        workspaceId: account.workspace_id,
+        ticketId: createdTicket.id,
+        contactId: contact.id,
+        conversationId: conversation.id,
+        currentUrgency: openTicketCmd.urgency,
+        currentImpact: openTicketCmd.impact,
+      });
+
       const queueLabel = ticketRoute.queue?.name || ticketRoute.category;
+      const effectiveUrgency = mediaAttach.upgradedUrgency ?? openTicketCmd.urgency;
       await notify(account.workspace_id, {
         type: "new_ticket_ai",
         title: `Novo chamado #${createdTicket.number} — ${queueLabel}`,
         body: `${customerIdentity.companyName || customerIdentity.contactName || contact.phone_number}: ${openTicketCmd.subject}`,
         link: `/app/tickets/${createdTicket.id}`,
-        severity: openTicketCmd.urgency === "critical" || openTicketCmd.urgency === "high" ? "critical" : "warning",
+        severity: effectiveUrgency === "critical" || effectiveUrgency === "high" ? "critical" : "warning",
         userId: ticketRoute.queue?.responsible_user_id ?? null,
       });
 
-      const ticketNotice = `\n\n✅ *Chamado #${createdTicket.number} aberto com sucesso!*\n📌 Equipe direcionada: *${queueLabel}*`;
+      const attachSuffix =
+        mediaAttach.attachedCount > 0
+          ? `\n📎 ${mediaAttach.attachedCount} anexo(s) de mídia vinculados ao chamado.`
+          : "";
+      const ticketNotice = `\n\n✅ *Chamado #${createdTicket.number} aberto com sucesso!*\n📌 Equipe direcionada: *${queueLabel}*${attachSuffix}`;
       reply = `${openTicketCmd.cleanReply}${ticketNotice}`;
     } catch (err) {
       console.error("[runWaAiAttendanceReply] Falha ao abrir chamado pela IA:", err);
@@ -272,6 +388,21 @@ export async function runWaAiAttendanceReply(opts: {
     handoff: handoffTag.handoff,
     startedAt,
   });
+
+  if (
+    (cmsResult.handled && cmsResult.telemetry?.kb_hits === 0 && cmsResult.telemetry?.intencao !== "fora_escopo") ||
+    isUnansweredAgentReply(cleanReply)
+  ) {
+    await recordUnansweredDemand({
+      workspaceId: account.workspace_id,
+      empreendimentoId: cmsResult.handled ? cmsResult.telemetry?.empreendimento_id : conversation.empreendimento_id ?? null,
+      contactId: contact.id,
+      conversationId: conversation.id,
+      channel: "whatsapp",
+      question: userMessage,
+      intent: cmsResult.handled ? cmsResult.telemetry?.intencao : null,
+    });
+  }
 
   if (handoffTag.handoff) {
     await transferConversationToHuman(ctx, {

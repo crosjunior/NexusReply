@@ -26,6 +26,7 @@ import { generateReply } from "./ai";
 import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
+import { isUnansweredAgentReply, recordUnansweredDemand } from "../security/demand-radar";
 
 export async function handleSiteAgentReply(opts: {
   workspaceId: string;
@@ -395,6 +396,21 @@ export async function handleSiteAgentReply(opts: {
       kbHits: cmsResult.handled ? cmsResult.telemetry?.kb_hits : null,
       startedAt,
     });
+
+    if (
+      (cmsResult.handled && cmsResult.telemetry?.kb_hits === 0 && cmsResult.telemetry?.intencao !== "fora_escopo") ||
+      isUnansweredAgentReply(rawReply)
+    ) {
+      await recordUnansweredDemand({
+        workspaceId: opts.workspaceId,
+        empreendimentoId: cmsResult.handled ? cmsResult.telemetry?.empreendimento_id : null,
+        contactId: opts.contactId,
+        conversationId: opts.conversationId,
+        channel: "site",
+        question: opts.userMessage,
+        intent: cmsResult.handled ? cmsResult.telemetry?.intencao : null,
+      });
+    }
   }
 
   return {

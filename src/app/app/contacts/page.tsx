@@ -10,7 +10,7 @@ import { listMessageTemplates } from "../templates/actions";
 export const dynamic = "force-dynamic";
 
 const CONTACT_LIST_COLUMNS =
-  "id, workspace_id, channel, origin, username, name, email, phone_number, igsid, wa_jid, profile_pic, company, birth_date, address, lead_source, social_links, interest, responsible, owner_user_id, lead_status, deleted_at, notes, tags, fields, last_interaction_at, created_at";
+  "id, workspace_id, channel, origin, username, name, email, phone_number, igsid, wa_jid, profile_pic, company, birth_date, address, lead_source, social_links, interest, responsible, owner_user_id, lead_status, deleted_at, notes, tags, fields, wa_trusted_until, wa_revoked_at, wa_access_requested_at, last_interaction_at, created_at";
 
 export default async function ContactsPage() {
   const [{ user, workspaceId }, ctx] = await Promise.all([requireSession(), getCrmContext()]);

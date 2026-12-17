@@ -25,6 +25,8 @@ import { fmtMoney } from "@/lib/crm/format";
 import { toTenantHref } from "@/lib/company/slug";
 import { Badge, ComponentCard, PageHeader, StatCard } from "@/components/ui/page";
 import { RadialTargetCard, TailAdminBarChart } from "@/components/ui/charts";
+import { listOpenUnansweredDemands } from "@/lib/security/demand-radar";
+import { DemandRadarCard } from "@/components/dashboard/DemandRadarCard";
 
 interface DashboardSummaryRpc {
   contacts_total?: number;
@@ -60,11 +62,14 @@ export default async function Dashboard() {
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
 
   // 1 única chamada RPC no Postgres substitui 15 + 4×N queries HTTP sequenciais/paralelas
-  const rpcRes = await db.rpc("get_dashboard_summary", {
-    p_workspace_ids: scopeIds,
-    p_since: since,
-    p_include_company_stats: isWorkspaceMode,
-  });
+  const [rpcRes, demandRadarItems] = await Promise.all([
+    db.rpc("get_dashboard_summary", {
+      p_workspace_ids: scopeIds,
+      p_since: since,
+      p_include_company_stats: isWorkspaceMode,
+    }),
+    listOpenUnansweredDemands(scopeIds, 8),
+  ]);
 
   let contactsCount = 0;
   let newContactsCount = 0;
@@ -470,6 +475,9 @@ export default async function Dashboard() {
           </div>
         </ComponentCard>
       )}
+
+      {/* Radar de Demandas */}
+      <DemandRadarCard initialItems={demandRadarItems} />
 
       {/* Atalhos Rápidos */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

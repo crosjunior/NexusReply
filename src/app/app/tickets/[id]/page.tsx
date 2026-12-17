@@ -6,7 +6,7 @@ import { admin } from "@/lib/supabase/admin";
 import { loadMembers } from "@/lib/crm/members";
 import { listTicketCategories } from "../category-actions";
 import { PageHeader } from "@/components/ui/page";
-import { TicketDetail, type TicketEvent, type TicketFull } from "@/components/tickets/TicketDetail";
+import { TicketDetail, type TicketAttachment, type TicketEvent, type TicketFull } from "@/components/tickets/TicketDetail";
 
 export const dynamic = "force-dynamic";
 
@@ -23,12 +23,18 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
     .maybeSingle();
   if (!ticket) notFound();
 
-  const [eventsRes, queuesRes, contactsRes, companiesRes, productsRes, policyRes, members, categories] = await Promise.all([
+  const [eventsRes, attachmentsRes, queuesRes, contactsRes, companiesRes, productsRes, policyRes, members, categories] = await Promise.all([
     db
       .from("ticket_events")
       .select("id, type, content, from_value, to_value, is_public, author_name, created_at")
       .eq("ticket_id", id)
       .order("created_at", { ascending: false }),
+    db
+      .from("ticket_attachments")
+      .select("id, media_type, mime_type, file_url, file_name, file_size, transcript, ai_urgency, ai_urgency_reason, created_at")
+      .eq("ticket_id", id)
+      .order("created_at", { ascending: true })
+      .then((r) => (r.error ? { data: [] as TicketAttachment[] } : r)),
     db.from("queues").select("id, name").eq("workspace_id", ctx.workspaceId).order("name"),
     db.from("contacts").select("id, name, username, phone_number").eq("workspace_id", ctx.workspaceId).order("name").limit(500),
     db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
@@ -54,6 +60,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
       <TicketDetail
         ticket={ticket as unknown as TicketFull}
         events={(eventsRes.data ?? []) as TicketEvent[]}
+        attachments={(attachmentsRes.data ?? []) as TicketAttachment[]}
         policy={policyRes.data as { name: string; first_response_minutes: number; resolution_minutes: number; business_hours_only: boolean } | null}
         queues={(queuesRes.data ?? []).map((q) => ({ id: q.id, label: q.name }))}
         contacts={(contactsRes.data ?? []).map((c) => ({ id: c.id, label: c.name || (c.username ? `@${c.username}` : c.phone_number) || "Contato" }))}

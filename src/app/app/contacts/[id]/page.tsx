@@ -6,6 +6,7 @@ import { admin } from "@/lib/supabase/admin";
 import { loadMembers } from "@/lib/crm/members";
 import { PageHeader, Badge, StatCard } from "@/components/ui/page";
 import { ContactCrmPanel } from "@/components/crm/ContactCrmPanel";
+import { RevokeWhatsappAccessButton } from "@/components/contacts/RevokeWhatsappAccessButton";
 import { ActivitiesManager, type ActivityRow } from "@/components/crm/ActivitiesManager";
 import { fmtDateTime, fmtMoney, LIFECYCLE_LABELS, PRIORITY_STYLES } from "@/lib/crm/format";
 import { STATUS_LABELS, type TicketStatus } from "@/lib/crm/sla";
@@ -77,6 +78,16 @@ export default async function Contact360Page({ params }: { params: Promise<{ id:
             <div>Origem: {contact.lead_source ?? contact.channel ?? "—"}</div>
             {contact.interest && <div>Interesse: {contact.interest}</div>}
             {(contact.tags as string[])?.length > 0 && <div className="flex flex-wrap gap-1 pt-1">{(contact.tags as string[]).map((t) => <Badge key={t} className="bg-zinc-100 text-zinc-700">{t}</Badge>)}</div>}
+            {ctx.can("contacts", "U") && (
+              <div className="pt-2 border-t border-zinc-100">
+                <RevokeWhatsappAccessButton
+                  contactId={contact.id}
+                  contactName={contact.name}
+                  waTrustedUntil={contact.wa_trusted_until as string | null | undefined}
+                  waRevokedAt={contact.wa_revoked_at as string | null | undefined}
+                />
+              </div>
+            )}
           </div>
 
           <ContactCrmPanel

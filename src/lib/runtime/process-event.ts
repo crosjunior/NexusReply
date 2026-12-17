@@ -31,6 +31,7 @@ import {
 } from "./bot-control";
 import { scheduleAiReplyBatch } from "./message-batching";
 import { runWaAiAttendanceReply } from "./wa-ai-reply";
+import { evaluateMediaUrgency, storeInboundMediaInStorage } from "./media-ticket";
 import { findPendingSurvey, handleSurveyReply, readSurveyAnswer, recordAgentInteraction } from "./agent-metrics";
 import {
   handleInstagramAiReply,
@@ -1013,18 +1014,23 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
 
     const isPostback = !!ev.isButtonReply;
     const isAudio = !isPostback && (ev.mediaType === "audio" || ev.text === "[áudio]");
+    const isImage = !isPostback && ev.mediaType === "image";
+    const isVideo = !isPostback && ev.mediaType === "video";
+    const inboundKind = isPostback ? "postback" : isAudio ? "audio" : isImage ? "image" : isVideo ? "video" : "text";
     // Resposta da pesquisa de satisfação não reabre a conversa nem segue para o agente
     const waSurvey = !isPostback && !isAudio && ev.text ? await findPendingSurvey(conversation.id) : null;
     const waSurveyAnswer = waSurvey ? readSurveyAnswer(waSurvey, ev.text) !== null : false;
     const inserted = await insertInbound(ctx, {
       mid: ev.mid,
       text: ev.text,
-      kind: isPostback ? "postback" : isAudio ? "audio" : "text",
+      kind: inboundKind,
       payload: isPostback
         ? { payload: ev.buttonPayload, title: ev.buttonTitle }
         : isAudio
           ? { audioMimeType: ev.audioMimeType ?? null }
-          : null,
+          : isImage || isVideo
+            ? { mediaType: ev.mediaType }
+            : null,
       direction: "in",
       source: "user",
       skipReopen: (isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact)) || waSurveyAnswer,
@@ -1050,6 +1056,57 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
     let effectiveText = ev.text;
     const optedOutContact = isFeatureEnabled(wsSettings, "optout_lgpd") && isContactOptedOut(contact);
 
+    if ((isImage || isVideo) && !optedOutContact && isEvo && ev.waMessageKey) {
+      try {
+        const instanceName = account.instance_name || account.phone_number_id.replace(/^evo:/, "");
+        const media = await fetchEvolutionMediaBase64(instanceName, ev.waMessageKey, {
+          baseUrl: account.api_url || undefined,
+          apiKey: token,
+        });
+        if (media?.base64) {
+          const mediaTypeKey = isImage ? "image" : "video";
+          const [stored, urgencyEval] = await Promise.all([
+            storeInboundMediaInStorage({
+              workspaceId: account.workspace_id,
+              mediaType: mediaTypeKey,
+              base64: media.base64,
+              mimeType: media.mimetype,
+            }),
+            evaluateMediaUrgency({
+              workspaceId: account.workspace_id,
+              mediaType: mediaTypeKey,
+              mimeType: media.mimetype || (isImage ? "image/jpeg" : "video/mp4"),
+              base64: media.base64,
+              caption: effectiveText,
+            }),
+          ]);
+          await db
+            .from("messages")
+            .update({
+              payload: {
+                mediaType: mediaTypeKey,
+                mimeType: stored?.mimeType ?? media.mimetype ?? null,
+                fileUrl: stored?.fileUrl ?? null,
+                fileName: stored?.fileName ?? null,
+                fileSize: stored?.fileSize ?? null,
+                aiUrgency: urgencyEval?.urgency ?? null,
+                aiUrgencyReason: urgencyEval?.reason ?? null,
+              },
+            })
+            .eq("mid", ev.mid);
+          if (urgencyEval) {
+            const label = isImage ? "Foto" : "Vídeo";
+            const prefix = `[${label} recebida${stored?.fileUrl ? ` (${stored.fileUrl})` : ""} · Urgência estimada pela IA: ${urgencyEval.urgency} — ${urgencyEval.reason}]`;
+            effectiveText = effectiveText ? `${effectiveText}\n${prefix}` : prefix;
+          } else if (stored?.fileUrl && !effectiveText) {
+            effectiveText = `[${isImage ? "Foto" : "Vídeo"} recebida e salva como anexo (${stored.fileUrl})]`;
+          }
+        }
+      } catch (err) {
+        console.warn("[processWaEvent] falha isolada ao salvar mídia de imagem/vídeo:", err);
+      }
+    }
+
     if (isAudio && !optedOutContact && isFeatureEnabled(wsSettings, "audio_transcription")) {
       const cfg = getFeatureConfig(wsSettings);
       let transcriptText: string | null = null;
@@ -1063,13 +1120,21 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
               })
             : null;
         if (media?.base64) {
-          const tr = await transcribeAudio({
-            base64: media.base64,
-            mimeType: media.mimetype || ev.audioMimeType,
-            preferredProvider: cfg.transcription_provider,
-            workspaceId: account.workspace_id,
-            channel: "whatsapp",
-          });
+          const [tr, storedAudio] = await Promise.all([
+            transcribeAudio({
+              base64: media.base64,
+              mimeType: media.mimetype || ev.audioMimeType,
+              preferredProvider: cfg.transcription_provider,
+              workspaceId: account.workspace_id,
+              channel: "whatsapp",
+            }),
+            storeInboundMediaInStorage({
+              workspaceId: account.workspace_id,
+              mediaType: "audio",
+              base64: media.base64,
+              mimeType: media.mimetype || ev.audioMimeType,
+            }),
+          ]);
           if (tr.ok && tr.text) {
             transcriptText = tr.text;
             await db
@@ -1078,6 +1143,9 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
                 text: tr.text,
                 payload: {
                   audioMimeType: media.mimetype || ev.audioMimeType || null,
+                  fileUrl: storedAudio?.fileUrl ?? null,
+                  fileName: storedAudio?.fileName ?? null,
+                  fileSize: storedAudio?.fileSize ?? null,
                   transcript: tr.text,
                   transcription_provider: tr.provider,
                   transcription_model: tr.model,
