@@ -1,6 +1,7 @@
 import { admin } from "../supabase/admin";
 import { callLlmWithUsage, type ChatTurn } from "../ai/client";
 import { resolveActiveAiProvider, resolveFallbackAiProviders } from "../ai/global-config";
+import { recordAiHealthFailure } from "../ai/health";
 import type { AgentRow } from "../ai/agent-service";
 import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/service";
 import {
@@ -179,6 +180,7 @@ export interface UnifiedAttendanceResult {
   handled: boolean;
   reply: string;
   selectedEmpreendimentoId: string | null;
+  aiUnavailable?: boolean;
   telemetry?: AttendanceTelemetry;
 }
 
@@ -713,7 +715,14 @@ export async function runCmsUnifiedAttendance(opts: {
   // 5. Chamada ao modelo econômico Tier 1 (histórico limitado a 6 mensagens)
   const activeProvider = await resolveActiveAiProvider();
   if (!activeProvider) {
-    const fallbackReply = "Recebi sua mensagem! Em instantes nossa equipe responde por aqui.";
+    recordAiHealthFailure(new Error("Nenhum provedor de IA configurado"), null);
+    const contactParts = [
+      unit.contatos?.telefone ? `Telefone: ${unit.contatos.telefone}` : null,
+      unit.contatos?.email ? `E-mail: ${unit.contatos.email}` : null,
+    ].filter(Boolean);
+    const fallbackReply = contactParts.length
+      ? `No momento nosso assistente virtual está indisponível, mas você pode falar diretamente com ${unit.nome}:\n${contactParts.map((c) => `• ${c}`).join("\n")}`
+      : "Recebi sua mensagem! Em instantes nossa equipe responde por aqui.";
     const telemetry: AttendanceTelemetry = {
       empreendimento_id: activeUnit.id,
       empreendimento_nome: unit.nome,
@@ -732,7 +741,7 @@ export async function runCmsUnifiedAttendance(opts: {
       latencia_ms: Date.now() - started,
     };
     void recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
-    return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, telemetry };
+    return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, aiUnavailable: true, telemetry };
   }
 
   const agentExt = activeAgent as (AgentRow & { modelo_ia?: string | null }) | null;
@@ -890,8 +899,14 @@ Regras obrigatórias:
   }
 
   if (!llmRes) {
-    const fallbackReply =
-      "Recebemos sua mensagem! Nossa assistente virtual está com uma instabilidade temporária, mas sua solicitação já foi registrada e nossa equipe retornará em breve.";
+    recordAiHealthFailure(lastLlmError ?? new Error("Falha ao consultar IA"), activeProvider.provider);
+    const contactParts = [
+      unit.contatos?.telefone ? `Telefone: ${unit.contatos.telefone}` : null,
+      unit.contatos?.email ? `E-mail: ${unit.contatos.email}` : null,
+    ].filter(Boolean);
+    const fallbackReply = contactParts.length
+      ? `Recebemos sua mensagem! No momento nosso assistente virtual está passando por uma instabilidade, mas você pode falar diretamente com a equipe de ${unit.nome}:\n${contactParts.map((c) => `• ${c}`).join("\n")}\n\nSua solicitação já foi registrada e nossa equipe retornará em breve.`
+      : "Recebemos sua mensagem! Nossa assistente virtual está com uma instabilidade temporária, mas sua solicitação já foi registrada e nossa equipe retornará em breve.";
     const telemetry: AttendanceTelemetry = {
       empreendimento_id: activeUnit.id,
       empreendimento_nome: unit.nome,
@@ -910,7 +925,7 @@ Regras obrigatórias:
       latencia_ms: Date.now() - started,
     };
     await recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
-    return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, telemetry };
+    return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, aiUnavailable: true, telemetry };
   }
 
   const normalizedAiText = sanitizeHallucinatedCalendarUrls(

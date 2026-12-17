@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { admin } from "@/lib/supabase/admin";
 import { generateBridgeCode } from "@/lib/webchat/public-leads";
+import { checkWorkspaceWhatsappHealth } from "@/lib/webchat/service-health";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,7 +45,23 @@ export async function POST(req: NextRequest) {
 
   const waDigits = String(cfg?.whatsapp_number ?? "").replace(/\D/g, "");
   if (!cfg?.whatsapp_bridge_enabled || !waDigits) {
-    return NextResponse.json({ error: "Ponte para WhatsApp não configurada." }, { status: 404 });
+    return NextResponse.json(
+      { error: "Ponte para WhatsApp não configurada.", whatsappUnavailable: true },
+      { status: 404 },
+    );
+  }
+
+  // Verifica em tempo real se o serviço do WhatsApp está ativo e conectado antes de redirecionar
+  const waHealth = await checkWorkspaceWhatsappHealth(wsId, waDigits);
+  if (!waHealth.active || !waHealth.phoneNumber) {
+    return NextResponse.json(
+      {
+        error: "O atendimento via WhatsApp está indisponível no momento. Utilize o formulário de contato, telefone ou e-mail.",
+        whatsappUnavailable: true,
+        reason: waHealth.reason,
+      },
+      { status: 503 },
+    );
   }
 
   const { data: contact } = await db
@@ -55,7 +72,12 @@ export async function POST(req: NextRequest) {
     .eq("username", `site_${parsed.data.visitorId}`)
     .maybeSingle();
   if (!contact?.id) {
-    return NextResponse.json({ error: "Envie uma mensagem antes de continuar no WhatsApp." }, { status: 400 });
+    const directText = encodeURIComponent("Olá! Estava no site e gostaria de atendimento por aqui.");
+    return NextResponse.json({
+      ok: true,
+      code: null,
+      whatsappUrl: `https://wa.me/${waHealth.phoneNumber}?text=${directText}`,
+    });
   }
 
   const { data: conv } = await db
@@ -65,7 +87,12 @@ export async function POST(req: NextRequest) {
     .eq("contact_id", contact.id)
     .maybeSingle();
   if (!conv?.id) {
-    return NextResponse.json({ error: "Conversa não encontrada." }, { status: 404 });
+    const directText = encodeURIComponent("Olá! Estava no site e gostaria de atendimento por aqui.");
+    return NextResponse.json({
+      ok: true,
+      code: null,
+      whatsappUrl: `https://wa.me/${waHealth.phoneNumber}?text=${directText}`,
+    });
   }
 
   const code = generateBridgeCode();
@@ -83,6 +110,6 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     code,
-    whatsappUrl: `https://wa.me/${waDigits}?text=${text}`,
+    whatsappUrl: `https://wa.me/${waHealth.phoneNumber}?text=${text}`,
   });
 }

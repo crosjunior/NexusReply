@@ -372,7 +372,10 @@ describe("Inteligência do Agente — 1. Resolução automática de unidade úni
       contactContext: { contactId: "c-1", contactName: "Mariana Silva" },
     });
     expect(graceful.handled).toBe(true);
+    expect(graceful.aiUnavailable).toBe(true);
     expect(graceful.reply).toContain("Recebemos sua mensagem");
+    expect(graceful.reply).toContain("(11) 3000-0000");
+    expect(graceful.reply).toContain("comercial@empresa-exemplo.com");
   });
 });
 

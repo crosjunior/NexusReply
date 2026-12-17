@@ -11,6 +11,8 @@ import { env } from "../env";
 import { isFeatureEnabled } from "../workspace/feature-keys";
 import { loadWorkspaceSettingsCached } from "../workspace/features";
 import { extractSiteBridgeCode } from "../webchat/public-leads";
+import { buildFallbackAttendanceReply, type WebchatFallbackContact } from "../webchat/fallback-helpers";
+import { resolveWebchatFallbackContacts } from "../webchat/service-health";
 import { generateReply } from "./ai";
 import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory } from "./effects";
@@ -22,7 +24,12 @@ export async function handleSiteAgentReply(opts: {
   conversationId: string;
   contactName?: string | null;
   userMessage: string;
-}): Promise<{ reply: string | null; handoff: boolean }> {
+}): Promise<{
+  reply: string | null;
+  handoff: boolean;
+  aiUnavailable?: boolean;
+  fallbackContact?: WebchatFallbackContact;
+}> {
   const db = admin();
   const startedAt = Date.now();
   const wsSettings = await loadWorkspaceSettingsCached(opts.workspaceId);
@@ -120,8 +127,12 @@ export async function handleSiteAgentReply(opts: {
   }
 
   let rawReply = "";
+  let aiUnavailable = false;
+  let fallbackContact: WebchatFallbackContact | undefined;
+
   if (cmsResult.handled) {
     rawReply = cmsResult.reply;
+    aiUnavailable = Boolean(cmsResult.aiUnavailable);
   } else if (agent) {
     try {
       const prompt = await buildAgentPrompt(agent, opts.userMessage, {
@@ -138,17 +149,33 @@ export async function handleSiteAgentReply(opts: {
         channel: "whatsapp",
         workspaceId: opts.workspaceId,
         source: "site_webchat_agent",
+        throwOnUnavailable: true,
       });
     } catch (err) {
       console.error("[site-agent-reply] erro ao gerar resposta do agente:", err instanceof Error ? err.message : err);
-      rawReply =
-        "Recebemos sua mensagem! Nossa assistente virtual está com uma instabilidade temporária, mas sua solicitação já foi registrada e nossa equipe responderá em breve.";
+      aiUnavailable = true;
     }
   } else {
-    return {
-      reply: "Recebemos sua mensagem! Nossa equipe responderá por aqui em instantes.",
-      handoff: false,
-    };
+    aiUnavailable = true;
+  }
+
+  if (aiUnavailable) {
+    const { data: webchatCfg } = await db
+      .from("webchat_configs")
+      .select("whatsapp_bridge_enabled, whatsapp_number")
+      .eq("workspace_id", opts.workspaceId)
+      .maybeSingle();
+
+    fallbackContact = await resolveWebchatFallbackContacts(opts.workspaceId, {
+      whatsappNumber: webchatCfg?.whatsapp_number ?? null,
+      whatsappBridgeEnabled: Boolean(webchatCfg?.whatsapp_bridge_enabled && webchatCfg?.whatsapp_number),
+      empreendimentoId: cmsResult.selectedEmpreendimentoId ?? webchatRouting.empreendimento_id ?? null,
+    });
+
+    rawReply = buildFallbackAttendanceReply({
+      contact: fallbackContact,
+      includeFormHint: true,
+    });
   }
 
   // Processa agendamentos [[SCHEDULE:ISO|Título|email]] com trava anti-repetição, dossiê completo e convite real
@@ -205,7 +232,11 @@ export async function handleSiteAgentReply(opts: {
     });
   }
 
-  return { reply: rawReply || null, handoff: false };
+  return {
+    reply: rawReply || null,
+    handoff: aiUnavailable,
+    ...(aiUnavailable ? { aiUnavailable: true, fallbackContact } : {}),
+  };
 }
 
 /**

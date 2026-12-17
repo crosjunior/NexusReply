@@ -3,6 +3,7 @@ import { admin } from "../supabase/admin";
 import { decrypt } from "../crypto";
 import { env } from "../env";
 import { AI_PROVIDER_MAP, isAiProviderId, type AiProviderId } from "./providers";
+import { resetAiHealthState } from "./health";
 
 export interface ResolvedAiProvider {
   provider: AiProviderId;
@@ -16,6 +17,7 @@ const CACHE_TTL_MS = 30_000;
 
 export function invalidateAiProviderCache() {
   cached = null;
+  resetAiHealthState();
 }
 
 /**

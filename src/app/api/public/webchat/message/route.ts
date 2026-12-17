@@ -8,13 +8,12 @@ import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
 import { handleSiteAgentReply } from "@/lib/runtime/site-agent-reply";
 import { buildPublicCorsHeaders, resolveCorsOrigin } from "@/lib/webchat/public-leads";
+import { buildFallbackAttendanceReply, type WebchatFallbackContact } from "@/lib/webchat/fallback-helpers";
+import { resolveWebchatFallbackContacts } from "@/lib/webchat/service-health";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-const AI_FALLBACK_REPLY =
-  "Recebemos sua mensagem! Nossa assistente virtual está com uma instabilidade temporária, mas sua solicitação já foi registrada e nossa equipe responderá em breve.";
 
 const MessageBodySchema = z.object({
   key: z.string().trim().min(8).max(120),
@@ -262,6 +261,7 @@ export async function POST(req: NextRequest) {
     let reply: string | null = null;
     let handoff = false;
     let aiFallback = false;
+    let fallbackContact: WebchatFallbackContact | undefined;
 
     try {
       const aiRes = await handleSiteAgentReply({
@@ -273,10 +273,31 @@ export async function POST(req: NextRequest) {
       });
       reply = aiRes.reply;
       handoff = aiRes.handoff;
+      if (aiRes.aiUnavailable) {
+        aiFallback = true;
+        fallbackContact = aiRes.fallbackContact;
+      }
     } catch (aiErr) {
       console.error("[webchat/message] falha ao gerar resposta IA:", aiErr);
-      reply = AI_FALLBACK_REPLY;
       aiFallback = true;
+      handoff = true;
+      try {
+        const { data: wc } = await db
+          .from("webchat_configs")
+          .select("whatsapp_bridge_enabled, whatsapp_number")
+          .eq("workspace_id", wsId)
+          .maybeSingle();
+        fallbackContact = await resolveWebchatFallbackContacts(wsId, {
+          whatsappNumber: wc?.whatsapp_number ?? null,
+          whatsappBridgeEnabled: Boolean(wc?.whatsapp_bridge_enabled && wc?.whatsapp_number),
+          empreendimentoId: webchatRouting.empreendimento_id ?? null,
+        });
+        reply = buildFallbackAttendanceReply({ contact: fallbackContact, includeFormHint: true });
+      } catch {
+        reply =
+          "No momento nosso assistente virtual está com instabilidade. Por favor, preencha o formulário de contato abaixo para falar diretamente com nossa equipe.";
+      }
+
       const fallbackNow = new Date().toISOString();
       try {
         await db.from("messages").insert({
@@ -285,13 +306,14 @@ export async function POST(req: NextRequest) {
           direction: "out",
           source: "bot",
           kind: "text",
-          text: AI_FALLBACK_REPLY,
+          text: reply,
         });
         await db
           .from("conversations")
           .update({
             last_message_at: fallbackNow,
-            last_message_preview: AI_FALLBACK_REPLY.slice(0, 140),
+            last_message_preview: reply.slice(0, 140),
+            unread_count: 1,
           })
           .eq("id", conv.id)
           .eq("workspace_id", wsId);
@@ -307,7 +329,14 @@ export async function POST(req: NextRequest) {
         conversationId: conv.id,
         reply,
         handoff,
-        ...(aiFallback ? { aiFallback: true } : {}),
+        ...(aiFallback
+          ? {
+              aiFallback: true,
+              aiUnavailable: true,
+              whatsappBridgeEnabled: Boolean(fallbackContact?.whatsappActive && fallbackContact?.whatsappNumber),
+              fallbackContact,
+            }
+          : {}),
       },
       { status: 200, headers },
     );

@@ -1,4 +1,5 @@
 import { AI_PROVIDER_MAP, type AiModelOption, type AiProviderId } from "./providers";
+import { recordAiHealthSuccess } from "./health";
 import { recordAiTokenUsage } from "./usage";
 
 export interface ChatTurn {
@@ -176,6 +177,7 @@ export async function callLlmWithUsage(opts: LlmCallOptions): Promise<{
       : await callOpenAiCompat(opts);
 
   const latencyMs = Date.now() - started;
+  recordAiHealthSuccess(opts.provider);
 
   void recordAiTokenUsage({
     workspaceId: opts.workspaceId,

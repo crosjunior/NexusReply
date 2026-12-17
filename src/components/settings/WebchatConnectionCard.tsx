@@ -3,13 +3,26 @@
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, ExternalLink, Globe, Layout, Lock, Save } from "lucide-react";
+import { Check, Copy, Crop, ExternalLink, Globe, Image as ImageIcon, Layout, Loader2, Lock, Save, Trash2, Upload } from "lucide-react";
 import {
   loadWebchatAdminAction,
   saveWebchatSettingsAction,
   type WebchatLandingPageOption,
 } from "@/app/app/connections/webchat-actions";
 import { Feedback } from "@/components/ui/Modal";
+import { AvatarCropModal } from "@/components/settings/AvatarCropModal";
+import {
+  AVATAR_ACCEPT_ATTR,
+  AVATAR_MAX_BYTES,
+  formatFileSize,
+  shouldOpenAvatarCropper,
+} from "@/lib/webchat/avatar-processing";
+import {
+  cropAndCompressAnimatedGif,
+  loadImageElement,
+  reduceStaticFileIfNeeded,
+  type ProcessedAvatarResult,
+} from "@/lib/webchat/avatar-client";
 
 export interface ConnectedWhatsappNumberOption {
   label: string;
@@ -44,6 +57,17 @@ export function WebchatConnectionCard({
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarNote, setAvatarNote] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [cropState, setCropState] = useState<{
+    src: string;
+    isObjectUrl: boolean;
+    file: File | null;
+    isGif: boolean;
+    naturalSize: { w: number; h: number };
+    reason: "exceeds_max_dimension" | "not_square" | "manual";
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -149,6 +173,140 @@ export function WebchatConnectionCard({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
+  }
+
+  function closeCropModal() {
+    if (cropState?.isObjectUrl) {
+      URL.revokeObjectURL(cropState.src);
+    }
+    setCropState(null);
+  }
+
+  async function uploadProcessedAvatar(result: ProcessedAvatarResult) {
+    setAvatarUploading(true);
+    setAvatarError(null);
+    setAvatarNote(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", result.file);
+      const res = await fetch("/api/webchat/avatar", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        url?: string;
+        size?: number;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !json?.url) {
+        throw new Error(json?.error || "Falha ao enviar o arquivo de avatar.");
+      }
+
+      setAvatarUrl(json.url);
+      const tags: string[] = [`${result.width}×${result.height}px`, formatFileSize(json.size ?? result.file.size)];
+      if (result.isAnimatedGif) tags.push("GIF animado");
+      if (result.wasReduced) tags.push("otimizado ≤ 5 MB");
+      setAvatarNote(`Avatar enviado (${tags.join(" · ")}). Clique em "Salvar configurações do Chatbot" para aplicar.`);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : "Erro ao enviar o avatar.");
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
+
+  async function handleAvatarFileSelect(file: File | undefined) {
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarNote(null);
+
+    const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
+    const isAllowed =
+      isGif ||
+      ["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+      /\.(png|jpe?g|webp)$/i.test(file.name);
+
+    if (!isAllowed) {
+      setAvatarError("Formato não suportado. Envie PNG, JPG, WebP ou GIF animado.");
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await loadImageElement(objectUrl);
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (!w || !h) {
+        URL.revokeObjectURL(objectUrl);
+        setAvatarError("Não foi possível ler as dimensões desta imagem.");
+        return;
+      }
+
+      const cropDecision = shouldOpenAvatarCropper(w, h);
+      if (cropDecision.required) {
+        setCropState({
+          src: objectUrl,
+          isObjectUrl: true,
+          file,
+          isGif,
+          naturalSize: { w, h },
+          reason: cropDecision.reason === "exceeds_max_dimension" ? "exceeds_max_dimension" : "not_square",
+        });
+        return;
+      }
+
+      // Imagem já está em proporção 1:1 e <= 1080×1080px
+      setAvatarUploading(true);
+      try {
+        let processed: ProcessedAvatarResult;
+        if (isGif) {
+          if (file.size > AVATAR_MAX_BYTES) {
+            processed = await cropAndCompressAnimatedGif(file, {
+              boxSize: 280,
+              zoom: 1,
+              offsetX: 0,
+              offsetY: 0,
+            });
+          } else {
+            processed = {
+              file,
+              width: w,
+              height: h,
+              wasReduced: false,
+              isAnimatedGif: true,
+            };
+          }
+        } else {
+          processed = await reduceStaticFileIfNeeded(file, img);
+        }
+        URL.revokeObjectURL(objectUrl);
+        await uploadProcessedAvatar(processed);
+      } finally {
+        setAvatarUploading(false);
+      }
+    } catch (err) {
+      URL.revokeObjectURL(objectUrl);
+      setAvatarError(err instanceof Error ? err.message : "Não foi possível ler a imagem selecionada.");
+    }
+  }
+
+  async function handleOpenManualCrop() {
+    if (!avatarUrl.trim()) return;
+    setAvatarError(null);
+    try {
+      const img = await loadImageElement(avatarUrl.trim());
+      setCropState({
+        src: avatarUrl.trim(),
+        isObjectUrl: false,
+        file: null,
+        isGif: false,
+        naturalSize: { w: img.naturalWidth || 500, h: img.naturalHeight || 500 },
+        reason: "manual",
+      });
+    } catch {
+      setAvatarError("Não foi possível abrir o corte para esta URL externa (CORS). Envie o arquivo diretamente.");
+    }
   }
 
   if (!loaded) {
@@ -358,13 +516,111 @@ export function WebchatConnectionCard({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-medium text-zinc-700">URL do avatar (opcional)</label>
-              <input className="input mt-1 text-xs" placeholder="https://..." value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} />
+            <div className="space-y-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  {avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={avatarUrl}
+                      alt="Avatar do Chatbot"
+                      className="h-12 w-12 shrink-0 aspect-square rounded-full border border-zinc-200 bg-white object-cover shadow-2xs"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-400"
+                      style={{ borderColor: `${primaryColor}40` }}
+                    >
+                      <ImageIcon className="h-5 w-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-800">Avatar do Chatbot (1:1 · inclui GIF animado)</p>
+                    <p className="text-[11px] text-zinc-500">
+                      PNG, JPG, WebP ou GIF animado · Corte automático &gt; 1080×1080px · Redução automática &gt; 5 MB
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label
+                    className={`btn-secondary cursor-pointer text-xs ${
+                      avatarUploading || pending ? "pointer-events-none opacity-60" : ""
+                    }`}
+                  >
+                    {avatarUploading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    {avatarUploading ? "Enviando..." : "Enviar arquivo"}
+                    <input
+                      type="file"
+                      accept={AVATAR_ACCEPT_ATTR}
+                      className="hidden"
+                      disabled={avatarUploading || pending}
+                      onChange={(e) => {
+                        void handleAvatarFileSelect(e.target.files?.[0]);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                  </label>
+                  {avatarUrl && !/\.gif(?:[?#]|$)/i.test(avatarUrl) && (
+                    <button
+                      type="button"
+                      disabled={avatarUploading || pending}
+                      onClick={() => void handleOpenManualCrop()}
+                      className="btn-secondary text-xs"
+                      title="Ajustar enquadramento 1:1"
+                    >
+                      <Crop className="h-3.5 w-3.5" /> Cortar 1:1
+                    </button>
+                  )}
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      disabled={avatarUploading || pending}
+                      onClick={() => {
+                        setAvatarUrl("");
+                        setAvatarNote(null);
+                        setAvatarError(null);
+                      }}
+                      className="btn-ghost px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                      title="Remover avatar"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-600">Ou informe a URL do avatar (opcional)</label>
+                <input
+                  className="input mt-1 bg-white text-xs"
+                  placeholder="https://..."
+                  value={avatarUrl}
+                  onChange={(e) => {
+                    setAvatarUrl(e.target.value);
+                    setAvatarNote(null);
+                    setAvatarError(null);
+                  }}
+                />
+              </div>
+
+              {avatarNote && (
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-800">
+                  {avatarNote}
+                </p>
+              )}
+              {avatarError && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
+                  {avatarError}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-zinc-700">Domínios autorizados (CORS — 1 por linha)</label>
-              <textarea rows={2} className="input mt-1 text-xs" placeholder="https://seusite.com.br" value={originsText} onChange={(e) => setOriginsText(e.target.value)} />
+              <textarea rows={4} className="input mt-1 text-xs" placeholder="https://seusite.com.br" value={originsText} onChange={(e) => setOriginsText(e.target.value)} />
             </div>
           </div>
 
@@ -396,6 +652,21 @@ export function WebchatConnectionCard({
             </div>
           )}
         </form>
+      )}
+
+      {cropState && (
+        <AvatarCropModal
+          src={cropState.src}
+          file={cropState.file}
+          isGif={cropState.isGif}
+          naturalSize={cropState.naturalSize}
+          reason={cropState.reason}
+          onCancel={closeCropModal}
+          onConfirm={async (result) => {
+            closeCropModal();
+            await uploadProcessedAvatar(result);
+          }}
+        />
       )}
     </div>
   );

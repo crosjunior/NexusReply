@@ -38,7 +38,7 @@ const SaveWebchatSchema = z.object({
   title: z.string().trim().min(2).max(80),
   greeting: z.string().trim().min(2).max(300),
   primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  avatarUrl: z.string().trim().max(300).optional().or(z.literal("")),
+  avatarUrl: z.string().trim().max(500).optional().or(z.literal("")),
   position: z.enum(["left", "right"]),
   whatsappNumber: z.string().trim().max(30).optional().or(z.literal("")),
   whatsappBridgeEnabled: z.boolean(),
