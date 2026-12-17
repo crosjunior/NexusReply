@@ -119,7 +119,7 @@ export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
   ],
   requestRatingOnClose: true,
   closingRatingPrompt:
-    "Como você avalia este atendimento de 1 a 5 estrelas? Sua opinião é muito importante para continuarmos evoluindo.",
+    "Gostaria de lhe pedir sua contribuição para nossa avaliação de atendimento. De 1 a 5 estrelas, como você avalia a nossa conversa de hoje? Sua opinião faz toda a diferença para continuarmos melhorando!",
   suggestMeetingOnFinancial: true,
   financialKeywords: [
     "preço",
@@ -152,7 +152,7 @@ export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
     "contrato comercial",
   ],
   financialMeetingSuggestion:
-    "Para valores, condições comerciais e estratégias de negociação, preparamos uma apresentação personalizada com nossa equipe comercial. Podemos agendar uma breve reunião para conversarmos em detalhes?",
+    "Os valores e condições comerciais variam conforme a metragem, o piso e o posicionamento da loja. Para entendermos o melhor formato para você e verificarmos se faz sentido avançar para uma reunião comercial, me conta um pouco mais sobre o seu projeto?",
   highlightKeywords: [],
 };
 
@@ -472,13 +472,18 @@ export function buildConversationPolicyPromptSection(opts: {
       ? `DETALHADO (o cliente pediu mais detalhes — máximo rigoroso de ${evaluation.maxChars} caracteres)`
       : evaluation.lengthMode === "concise"
         ? `SUCINTO (o cliente pediu brevidade — máximo rigoroso de ${evaluation.maxChars} caracteres)`
-        : `OBJETIVO PADRÃO (máximo rigoroso de ${evaluation.maxChars} caracteres — seja claro, respeitoso e atencioso, sem textos longos)`;
+        : `OBJETIVO PADRÃO (máximo rigoroso de ${evaluation.maxChars} caracteres — seja claro, respeitoso e atencioso, com texto curto e sem detalhamento excessivo)`;
   lines.push(`3. LIMITE DE TAMANHO: Modo ${modeLabel}. Nunca ultrapasse ${evaluation.maxChars} caracteres na resposta visível.`);
 
-  // 4. Financeiro / Negociação -> Sugestão de reunião
+  // 3b. Qualificação obrigatória antes de oferecer reunião
+  lines.push(
+    `3b. QUALIFICAÇÃO ANTES DE OFERECER REUNIÃO (REGRA CRÍTICA): NUNCA ofereça reunião nem liste horários logo nas primeiras mensagens ou quando o lead apenas mencionar o segmento/negócio (ex.: "quero abrir uma cafeteria"). Primeiro cumprimente, apresente brevemente as características das lojas em texto curto (sem texto longo ou detalhado demais) e pergunte de forma natural (1 a 2 perguntas curtas por vez) para entender o real interesse e maturidade do lead: (1) dimensões/metragem desejada e preferência de posicionamento ou piso; (2) se já tem a empresa criada; (3) se já possui outras lojas ou se é a primeira; (4) se possui expectativa de valor/investimento da loja; (5) se já tem plano de negócio/planejamento estruturado e se é algo concreto ou ainda está apenas sondando. SOMENTE após confirmar interesse real e projeto concreto ofereça agendar uma reunião comercial. Se o lead estiver apenas sondando ou por curiosidade, tire as dúvidas com gentileza sem desperdiçar agenda.`,
+  );
+
+  // 4. Financeiro / Negociação -> Qualificação antes de reunião
   if (evaluation.isFinancial) {
     lines.push(
-      `4. ASSUNTO FINANCEIRO / CONDIÇÕES / NEGOCIAÇÃO: O cliente pediu informações sobre preços, valores, condições comerciais ou estratégia de negociação. Responda com respeito sem inventar valores/condições fechadas e SEMPRE envie a sugestão de agendar uma reunião com a equipe comercial. Referência: "${policy.financialMeetingSuggestion}"`,
+      `4. ASSUNTO FINANCEIRO / CONDIÇÕES / NEGOCIAÇÃO: O cliente pediu informações sobre preços, valores, condições comerciais ou estratégia de negociação. Responda com respeito sem inventar valores fechados. Só ofereça agendar reunião se o lead já estiver qualificado com interesse concreto (empresa/experiência, planejamento, metragem/expectativa); caso ainda não tenha qualificado esses pontos, explique brevemente que os valores dependem da loja e faça 1 ou 2 perguntas de qualificação antes de sugerir reunião. Referência: "${policy.financialMeetingSuggestion}"`,
     );
   }
 

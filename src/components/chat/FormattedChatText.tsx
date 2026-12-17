@@ -1,7 +1,49 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
+import { CalendarCheck2, Mail } from "lucide-react";
 import { parseChatMessageBlocks, type InlineToken } from "./format-chat-parser";
+
+function CalendarInviteCta({ label, email }: { label: string; email?: string }) {
+  const [showGuide, setShowGuide] = useState(false);
+
+  return (
+    <div className="pt-1 space-y-2">
+      <button
+        type="button"
+        onClick={() => setShowGuide((prev) => !prev)}
+        className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 cursor-pointer"
+      >
+        <CalendarCheck2 className="h-4 w-4 shrink-0" />
+        <span>{label}</span>
+      </button>
+      {showGuide && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-950 space-y-1.5">
+          <p className="flex items-center gap-1.5 font-semibold text-blue-900">
+            <Mail className="h-3.5 w-3.5 shrink-0" />
+            Confirme o convite enviado no seu e-mail
+          </p>
+          <p className="leading-relaxed text-blue-900/90">
+            {email ? (
+              <>
+                Enviamos o convite oficial da reunião para{" "}
+                <strong className="font-semibold text-blue-950">{email}</strong>. Abra sua caixa de
+                entrada (verifique também a pasta de spam) e clique em <strong>Sim</strong> ou{" "}
+                <strong>Aceitar</strong> no convite para adicionar automaticamente à sua agenda.
+              </>
+            ) : (
+              <>
+                Enviamos o convite oficial da reunião para o seu e-mail. Abra sua caixa de entrada
+                (verifique também a pasta de spam) e clique em <strong>Sim</strong> ou{" "}
+                <strong>Aceitar</strong> no convite para adicionar automaticamente à sua agenda.
+              </>
+            )}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface FormattedChatTextProps {
   text: string;
@@ -97,6 +139,10 @@ export function FormattedChatText({
               ))}
             </ol>
           );
+        }
+
+        if (block.type === "calendar_cta") {
+          return <CalendarInviteCta key={bIdx} label={block.label} email={block.email} />;
         }
 
         return (

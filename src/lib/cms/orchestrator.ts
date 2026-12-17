@@ -884,7 +884,7 @@ Regras obrigatórias:
   }
 5. DATAS E FERIADOS: Utilize sempre a data atual de Brasília (${dateParts.todayIso}) e priorize horários especiais quando aplicáveis. Nunca cite eventos expirados.
 6. LINKS: Preserve exatamente as URLs rastreadas fornecidas no contexto acima; não invente links nem gere URLs de calendário por conta própria.
-7. TRANSPARÊNCIA SOBRE AÇÕES (CHAMADOS / CANCELAMENTOS): Nunca afirme que já cancelou, desmarcou ou alterou um chamado/agendamento existente, pois você não executa cancelamentos automáticos no sistema. Quando o cliente pedir para cancelar/desmarcar um chamado ou agendamento, confirme a solicitação com clareza, avise que está direcionando para a equipe humana concluir a alteração com segurança e inclua [[HANDOFF]] ao final.${
+7. TRANSPARÊNCIA SOBRE AÇÕES (CHAMADOS vs. AGENDAMENTOS): Para chamados técnicos existentes, nunca afirme que já cancelou ou alterou — direcione para a equipe humana com [[HANDOFF]]. Já para REUNIÕES/AGENDAMENTOS comerciais, você PODE cancelar diretamente usando [[CANCEL_SCHEDULE:motivo]] (o sistema cancela na aplicação, na agenda dos executivos e envia e-mail de cancelamento às partes) e PODE corrigir o e-mail de um convite usando [[UPDATE_SCHEDULE_EMAIL:novo_email@dominio.com]] (cancela o convite anterior e envia novo convite ao e-mail correto).${
     intent === "comercial_locacao"
       ? `\n8. ROTEAMENTO COMERCIAL: Inclua a tag oculta [[ROUTE:commercial]] ao final da resposta quando confirmar interesse em locação/comercial.`
       : opts.contactContext?.portalUrl

@@ -51,7 +51,7 @@ export const RESOLUTION_LABELS: Record<SurveyResolution, string> = {
 
 export function surveyRatingPrompt(channel: string): string {
   const b = (s: string) => (channel === "whatsapp" ? `*${s}*` : s);
-  return `Antes de encerrar: como você avalia este atendimento?\nResponda com uma nota de ${b("1")} a ${b("5")} (1 = muito ruim, 5 = excelente).`;
+  return `Gostaria de lhe pedir sua contribuição para nossa avaliação de atendimento. Como você avalia a nossa conversa hoje?\nResponda com uma nota de ${b("1")} a ${b("5")} (1 = muito ruim, 5 = excelente). Sua opinião faz toda a diferença!`;
 }
 
 export const SURVEY_RESOLUTION_PROMPT =

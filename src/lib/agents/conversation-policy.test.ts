@@ -207,4 +207,23 @@ describe("Formatador Rico de Chat (sem asteriscos crus)", () => {
     const allText = JSON.stringify(blocks);
     expect(allText).not.toContain("*");
   });
+
+  it("converte [[CALENDAR_CTA:...]] e links .ics legados em bloco de botão azul sem URL crua", () => {
+    const raw =
+      "Convite enviado!\n\n📅 Data e horário: sexta-feira, 18/12/2026, 10:00 (horário de Brasília)\n[[CALENDAR_CTA:Confirmar convite na agenda|mariana@exemplo.com]]";
+    const blocks = parseChatMessageBlocks(raw, { contactName: "Mariana" });
+    const cta = blocks.find((b) => b.type === "calendar_cta");
+    expect(cta).toEqual({
+      type: "calendar_cta",
+      label: "Confirmar convite na agenda",
+      email: "mariana@exemplo.com",
+    });
+
+    const legacy =
+      "📎 Adicionar à agenda (.ics): https://app.nexusia.work/api/public/appointments/abc/ics?t=xyz";
+    const legacyBlocks = parseChatMessageBlocks(legacy);
+    expect(legacyBlocks).toEqual([
+      { type: "calendar_cta", label: "Confirmar convite na agenda" },
+    ]);
+  });
 });

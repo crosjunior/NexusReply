@@ -41,7 +41,7 @@ const RULE_TYPE_HELP: Record<ProactiveRuleType, string> = {
   reactivation:
     "Retoma conversas antigas ou oportunidades paradas há mais tempo (ex.: 72h, 168h / 7 dias) para recuperar interesse.",
   warmup:
-    "Envia lembrete e confirmação antes de uma reunião/visita agendada no calendário para reduzir faltas (no-show).",
+    "Aquecimento comercial por IA em conversas inativas. Para lembretes de reuniões agendadas (24h/2h), utilize a aba dedicada 'Lembretes de Agendamento' para evitar envios duplicados.",
   post_meeting:
     "Envia agradecimento, resumo ou próximos passos após a conclusão de uma reunião ou visita agendada.",
 };

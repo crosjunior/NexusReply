@@ -149,7 +149,7 @@ export async function handleSiteAgentReply(opts: {
       dbPatch.fields = nextFields;
       changed = true;
     }
-    if (patch.email && !leadState.email) {
+    if (patch.email && (!leadState.email || patch.email !== leadState.email)) {
       leadState = { ...leadState, email: patch.email };
       dbPatch.email = patch.email;
       changed = true;
@@ -331,10 +331,12 @@ export async function handleSiteAgentReply(opts: {
     .replace(/\[\[ROUTE:(?:commercial|relationship|public)\]\]/gi, "")
     .replace(/\[\[SEND_IMAGE:[^\]]+\]\]/gi, "")
     .replace(/\[\[OPEN_TICKET:[^\]]+\]\]/gi, "")
+    .replace(/\[\[CANCEL_SCHEDULE(?::[^\]]*)?\]\]/gi, "")
+    .replace(/\[\[UPDATE_SCHEDULE_EMAIL:[^\]]+\]\]/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  if (!aiUnavailable && rawReply) {
+  if (!aiUnavailable && rawReply && !scheduleProcessed.scheduled) {
     const budget = cmsResult.appliedMaxChars ?? turnPolicyEval.maxChars;
     rawReply = enforceCharacterBudget(rawReply, budget);
   }

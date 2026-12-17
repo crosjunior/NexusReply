@@ -9,7 +9,12 @@ import {
   syncProviderEventUpdate,
   type StoredCalendarConn,
 } from "./providers";
-import { computeAvailableSlots } from "./slots";
+import { computeAvailableSlots, hasSlotConflict, type BusyRange } from "./slots";
+import {
+  normalizeWeeklyHours,
+  type CalendarArea,
+  type CalendarScheduleRow,
+} from "./schedule-config";
 import type { Appointment, AppointmentTypeRow, AvailableSlot, CalendarConnection } from "./types";
 
 function formatGCalDate(d: Date) {
@@ -20,7 +25,7 @@ function isMissingP8SchemaError(err: { code?: string | null; message?: string | 
   if (!err) return false;
   if (err.code === "42703" || err.code === "42P01" || err.code === "PGRST204" || err.code === "PGRST205") return true;
   const msg = err.message ?? "";
-  return /(appointment_types|meeting_type|reminder_24h_sent_at|reminder_1h_sent_at|attendance_status|\buser_id\b)/i.test(
+  return /(appointment_types|meeting_type|reminder_24h_sent_at|reminder_2h_sent_at|reminder_1h_sent_at|attendance_status|calendar_schedules|calendar_blocks|\buser_id\b|\barea\b|\bsource\b)/i.test(
     msg,
   );
 }
@@ -276,16 +281,170 @@ async function maybeMoveDealToMeetingScheduled(
   }
 }
 
+async function loadEffectiveCalendarSchedule(
+  workspaceId: string,
+  opts?: { userId?: string | null; area?: CalendarArea | null },
+): Promise<CalendarScheduleRow | null> {
+  try {
+    const db = admin();
+    const area: CalendarArea = opts?.area ?? "commercial";
+    if (opts?.userId) {
+      const userRes = await db
+        .from("calendar_schedules")
+        .select("*")
+        .eq("workspace_id", workspaceId)
+        .eq("scope_type", "user")
+        .eq("user_id", opts.userId)
+        .eq("is_active", true)
+        .maybeSingle<CalendarScheduleRow>();
+      if (!userRes.error && userRes.data) {
+        return { ...userRes.data, weekly_hours: normalizeWeeklyHours(userRes.data.weekly_hours) };
+      }
+    }
+
+    const sectorRes = await db
+      .from("calendar_schedules")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("scope_type", "sector")
+      .eq("area", area)
+      .eq("is_active", true)
+      .maybeSingle<CalendarScheduleRow>();
+    if (!sectorRes.error && sectorRes.data) {
+      return { ...sectorRes.data, weekly_hours: normalizeWeeklyHours(sectorRes.data.weekly_hours) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadConsolidatedCalendarRanges(
+  workspaceId: string,
+  fromIso: string,
+  toIso: string,
+  opts?: { userId?: string | null; area?: CalendarArea | null; includeExternalOAuth?: boolean },
+): Promise<{ busyRanges: BusyRange[]; extraAvailableRanges: BusyRange[]; hasNativeData: boolean }> {
+  const db = admin();
+  const busyRanges: BusyRange[] = [];
+  const extraAvailableRanges: BusyRange[] = [];
+  let hasNativeData = false;
+  const area: CalendarArea = opts?.area ?? "commercial";
+
+  // 1. Agendamentos já confirmados na Agenda Interna (appointments)
+  try {
+    let apptQuery = db
+      .from("appointments")
+      .select("id, start_time, end_time, user_id")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "scheduled")
+      .lt("start_time", toIso)
+      .gt("end_time", fromIso)
+      .limit(300);
+    if (opts?.userId) {
+      apptQuery = apptQuery.or(`user_id.eq.${opts.userId},user_id.is.null`);
+    }
+    const { data: appts, error } = await apptQuery;
+    if (!error && Array.isArray(appts)) {
+      if (appts.length > 0) hasNativeData = true;
+      for (const a of appts) {
+        if (a.start_time && a.end_time) {
+          busyRanges.push({ start: String(a.start_time), end: String(a.end_time) });
+        }
+      }
+    }
+  } catch {
+    // mocks mínimos sem select em appointments seguem silenciosamente
+  }
+
+  // 2. Bloqueios manuais e eventos importados (.ics, .xlsx, .csv) em calendar_blocks
+  try {
+    let blockQuery = db
+      .from("calendar_blocks")
+      .select("start_time, end_time, kind, scope_type, area, user_id")
+      .eq("workspace_id", workspaceId)
+      .lt("start_time", toIso)
+      .gt("end_time", fromIso)
+      .limit(500);
+    if (opts?.userId) {
+      blockQuery = blockQuery.or(`user_id.eq.${opts.userId},user_id.is.null`);
+    } else {
+      blockQuery = blockQuery.eq("scope_type", "sector").eq("area", area);
+    }
+    const { data: blocks, error } = await blockQuery;
+    if (!error && Array.isArray(blocks)) {
+      if (blocks.length > 0) hasNativeData = true;
+      for (const b of blocks) {
+        if (opts?.userId && b.scope_type === "sector" && b.area && b.area !== area) continue;
+        if (b.start_time && b.end_time) {
+          const range = { start: String(b.start_time), end: String(b.end_time) };
+          if (b.kind === "available") extraAvailableRanges.push(range);
+          else busyRanges.push(range);
+        }
+      }
+    }
+  } catch {
+    // tabela ainda não aplicada ou mock simplificado
+  }
+
+  // 3. Google Calendar / Microsoft Outlook (OAuth em tempo real)
+  if (opts?.includeExternalOAuth !== false) {
+    try {
+      const integrationEnabled = await isWorkspaceFeatureEnabled(workspaceId, "calendar_integration");
+      if (integrationEnabled) {
+        const conn = await resolveCalendarConnection(workspaceId, opts?.userId);
+        if (conn && hasRealOAuthToken(conn)) {
+          const extBusy = await fetchProviderBusyRanges(conn, fromIso, toIso, "America/Sao_Paulo");
+          if (extBusy.length > 0) hasNativeData = true;
+          busyRanges.push(...extBusy);
+        }
+      }
+    } catch (err) {
+      console.warn("[calendar] erro ao consultar freeBusy externo:", err);
+    }
+  }
+
+  return { busyRanges, extraAvailableRanges, hasNativeData };
+}
+
+/** Verifica em tempo real se um horário está livre considerando agenda interna, bloqueios, importações e OAuth. */
+export async function checkSlotAvailability(
+  workspaceId: string,
+  startIso: string,
+  endIso: string,
+  opts?: { userId?: string | null; area?: CalendarArea | null; bufferMinutes?: number },
+): Promise<{ available: boolean; conflictReason?: string }> {
+  try {
+    const startMs = Date.parse(startIso);
+    const endMs = Date.parse(endIso);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+      return { available: false, conflictReason: "Horário inválido." };
+    }
+    const winFrom = new Date(startMs - 4 * 3600_000).toISOString();
+    const winTo = new Date(endMs + 4 * 3600_000).toISOString();
+    const { busyRanges } = await loadConsolidatedCalendarRanges(workspaceId, winFrom, winTo, opts);
+    const conflict = hasSlotConflict(startIso, endIso, busyRanges, opts?.bufferMinutes ?? 0);
+    return conflict
+      ? { available: false, conflictReason: "Este horário já está ocupado na agenda." }
+      : { available: true };
+  } catch {
+    return { available: true };
+  }
+}
+
 /**
  * Cria um agendamento no banco. Quando `calendar_integration` está ligada e há conexão OAuth real,
  * cria evento real com Google Meet ou Microsoft Teams e convida o lead; caso contrário, mantém o
  * FALLBACK atual de link estático de convite.
+ * Inclui trava anti-duplicidade para o mesmo contato/horário (±10 min) e suporte a agenda interna.
  */
 export async function createAppointment(opts: {
   workspaceId: string;
   contactId?: string;
   dealId?: string | null;
   userId?: string | null;
+  area?: CalendarArea | null;
+  source?: "agent" | "manual" | "import" | "external";
   attendeeEmail?: string | null;
   meetingType?: string | null;
   title: string;
@@ -293,24 +452,69 @@ export async function createAppointment(opts: {
   startTime: string; // ISO 8601
   durationMinutes?: number;
   preferIcsInvite?: boolean;
+  enforceAvailability?: boolean;
 }): Promise<Appointment> {
   const db = admin();
   const integrationEnabled = await isWorkspaceFeatureEnabled(opts.workspaceId, "calendar_integration");
-  const conn = await resolveCalendarConnection(opts.workspaceId, integrationEnabled ? opts.userId : null);
-  const apptType = integrationEnabled ? await loadActiveAppointmentType(opts.workspaceId) : null;
+  const [conn, apptType, effectiveSchedule] = await Promise.all([
+    resolveCalendarConnection(opts.workspaceId, integrationEnabled ? opts.userId : null),
+    integrationEnabled ? loadActiveAppointmentType(opts.workspaceId) : Promise.resolve(null),
+    loadEffectiveCalendarSchedule(opts.workspaceId, { userId: opts.userId, area: opts.area }),
+  ]);
 
-  const duration = opts.durationMinutes ?? apptType?.duration_minutes ?? conn?.settings?.duration_minutes ?? 30;
+  const duration =
+    opts.durationMinutes ??
+    effectiveSchedule?.slot_duration_minutes ??
+    apptType?.duration_minutes ??
+    conn?.settings?.duration_minutes ??
+    30;
   const start = new Date(opts.startTime);
   const safeStart = Number.isNaN(start.getTime()) ? new Date(Date.now() + 24 * 3600_000) : start;
   const end = new Date(safeStart.getTime() + duration * 60_000);
 
+  // Deduplicação na origem: evita criar 2 agendamentos idênticos para o mesmo contato no mesmo horário (±10 min)
+  if (opts.contactId) {
+    try {
+      const dupFrom = new Date(safeStart.getTime() - 10 * 60_000).toISOString();
+      const dupTo = new Date(safeStart.getTime() + 10 * 60_000).toISOString();
+      const { data: existing } = await db
+        .from("appointments")
+        .select("*")
+        .eq("workspace_id", opts.workspaceId)
+        .eq("contact_id", opts.contactId)
+        .eq("status", "scheduled")
+        .gte("start_time", dupFrom)
+        .lte("start_time", dupTo)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle<Appointment>();
+      if (existing) {
+        return existing;
+      }
+    } catch {
+      // mocks mínimos sem select seguem normalmente
+    }
+  }
+
+  if (opts.enforceAvailability) {
+    const check = await checkSlotAvailability(opts.workspaceId, safeStart.toISOString(), end.toISOString(), {
+      userId: opts.userId,
+      area: opts.area,
+      bufferMinutes: effectiveSchedule?.buffer_minutes ?? 0,
+    });
+    if (!check.available) {
+      throw new Error(check.conflictReason || "Horário indisponível na agenda.");
+    }
+  }
+
   const settings = (conn?.settings ?? {}) as { default_meeting_url?: string };
+  const resolvedDefaultRoom = settings.default_meeting_url || effectiveSchedule?.default_meeting_url || undefined;
   const provider = conn?.provider ?? "google";
   const description =
     opts.description || `Reunião agendada via NexusReply com ${conn?.account_email || "nossa equipe"}.`;
 
   let meetingUrl: string | null = opts.preferIcsInvite
-    ? settings.default_meeting_url ?? null
+    ? resolvedDefaultRoom ?? null
     : buildInviteUrl({
         provider,
         title: opts.title,
@@ -318,7 +522,7 @@ export async function createAppointment(opts: {
         start: safeStart,
         end,
         hostEmail: conn?.account_email,
-        defaultMeetingUrl: settings.default_meeting_url,
+        defaultMeetingUrl: resolvedDefaultRoom,
       });
   let providerEventId: string | null = conn ? `${provider}_${Date.now()}` : null;
   let createdRealEvent = false;
@@ -332,7 +536,7 @@ export async function createAppointment(opts: {
         endIso: end.toISOString(),
         attendeeEmail: opts.attendeeEmail ?? null,
         isOnline: apptType?.mode !== "presencial",
-        timeZone: "America/Sao_Paulo",
+        timeZone: effectiveSchedule?.timezone || "America/Sao_Paulo",
       });
       if (ext) {
         providerEventId = ext.providerEventId;
@@ -362,6 +566,8 @@ export async function createAppointment(opts: {
     ...(opts.dealId ? { deal_id: opts.dealId } : {}),
     ...(opts.userId || conn?.user_id ? { user_id: opts.userId ?? conn?.user_id ?? null } : {}),
     ...(opts.meetingType || apptType?.mode ? { meeting_type: opts.meetingType ?? apptType?.mode ?? "online" } : {}),
+    ...(opts.area ? { area: opts.area } : {}),
+    ...(opts.source ? { source: opts.source } : {}),
   };
 
   let res = await db.from("appointments").insert(extendedInsert).select("*").single<Appointment>();
@@ -472,41 +678,60 @@ export async function cancelOrRescheduleAppointment(opts: {
 }
 
 /**
- * Retorna os próximos horários disponíveis para agendamento.
- * Com `calendar_integration` ligada e agenda OAuth real conectada, consulta freeBusy/getSchedule
- * e devolve 3 opções livres reais em America/Sao_Paulo; caso contrário, mantém o fallback atual.
+ * Retorna os próximos horários disponíveis para agendamento consolidando TODAS as fontes:
+ * 1) Grade semanal da Agenda Interna (por usuário ou por setor);
+ * 2) Agendamentos já confirmados na Agenda Interna (`appointments`);
+ * 3) Bloqueios manuais e arquivos importados (.ics, .xlsx, .csv) em `calendar_blocks`;
+ * 4) Google Calendar / Microsoft Outlook (OAuth) quando conectados.
  */
 export async function getNextAvailableSlots(
   workspaceId: string,
   daysAhead = 3,
-  opts?: { userId?: string | null; maxSlots?: number },
+  opts?: { userId?: string | null; area?: CalendarArea | null; maxSlots?: number },
 ): Promise<AvailableSlot[]> {
   try {
-    const integrationEnabled = await isWorkspaceFeatureEnabled(workspaceId, "calendar_integration");
-    if (integrationEnabled) {
-      const conn = await resolveCalendarConnection(workspaceId, opts?.userId);
-      if (conn && hasRealOAuthToken(conn)) {
-        const apptType = await loadActiveAppointmentType(workspaceId);
-        const now = new Date();
-        const horizonDays = Math.max(daysAhead, 5);
-        const timeMax = new Date(now.getTime() + horizonDays * 86400_000).toISOString();
-        const busyRanges = await fetchProviderBusyRanges(conn, now.toISOString(), timeMax, "America/Sao_Paulo");
-        const computed = computeAvailableSlots({
-          busyRanges,
-          businessHours: apptType?.business_hours ?? conn.settings?.business_hours,
-          durationMinutes: apptType?.duration_minutes ?? conn.settings?.duration_minutes ?? 30,
-          bufferMinutes: apptType?.buffer_minutes ?? 15,
-          minNoticeHours: apptType?.min_notice_hours ?? 2,
-          now,
-          timezone: "America/Sao_Paulo",
-          maxSlots: opts?.maxSlots ?? 3,
-          daysAhead: horizonDays,
-        });
-        if (computed.length > 0) return computed;
-      }
+    const [integrationEnabled, schedule] = await Promise.all([
+      isWorkspaceFeatureEnabled(workspaceId, "calendar_integration"),
+      loadEffectiveCalendarSchedule(workspaceId, { userId: opts?.userId, area: opts?.area }),
+    ]);
+
+    const conn = integrationEnabled ? await resolveCalendarConnection(workspaceId, opts?.userId) : null;
+    const apptType = integrationEnabled ? await loadActiveAppointmentType(workspaceId) : null;
+
+    const now = new Date();
+    const horizonDays = Math.max(daysAhead, schedule?.max_days_ahead ?? 5);
+    const timeMax = new Date(now.getTime() + horizonDays * 86_400_000).toISOString();
+
+    const { busyRanges, extraAvailableRanges, hasNativeData } = await loadConsolidatedCalendarRanges(
+      workspaceId,
+      now.toISOString(),
+      timeMax,
+      {
+        userId: opts?.userId,
+        area: opts?.area,
+        includeExternalOAuth: Boolean(integrationEnabled && conn && hasRealOAuthToken(conn)),
+      },
+    );
+
+    if (schedule || hasNativeData || (integrationEnabled && conn && hasRealOAuthToken(conn))) {
+      const computed = computeAvailableSlots({
+        busyRanges,
+        extraAvailableRanges,
+        weeklyHours: schedule?.weekly_hours ?? null,
+        businessHours: schedule ? null : (apptType?.business_hours ?? conn?.settings?.business_hours),
+        durationMinutes:
+          schedule?.slot_duration_minutes ?? apptType?.duration_minutes ?? conn?.settings?.duration_minutes ?? 30,
+        bufferMinutes: schedule?.buffer_minutes ?? apptType?.buffer_minutes ?? 15,
+        minNoticeHours: schedule?.min_notice_hours ?? apptType?.min_notice_hours ?? 2,
+        now,
+        timezone: schedule?.timezone || "America/Sao_Paulo",
+        maxSlots: opts?.maxSlots ?? 4,
+        daysAhead: horizonDays,
+      });
+      if (computed.length > 0) return computed;
     }
   } catch (err) {
-    console.warn("[calendar] fallback de slots após erro na agenda real:", err);
+    console.warn("[calendar] fallback de slots após erro na agenda consolidada:", err);
   }
 
   const slots: AvailableSlot[] = [];
@@ -562,6 +787,7 @@ export async function getNextAvailableSlots(
 }
 
 export {
+  buildAppointmentCancelIcs,
   buildAppointmentIcs,
   buildSchedulingPromptSection,
   buildSignedAppointmentIcsUrl,

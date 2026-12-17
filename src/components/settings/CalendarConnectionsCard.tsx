@@ -1,7 +1,8 @@
 "use client";
 
 import { useTransition } from "react";
-import { Calendar, CheckCircle2, Mail, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { BellRing, Calendar, CalendarDays, CheckCircle2, Mail, Trash2 } from "lucide-react";
 import { disconnectCalendar, saveCalendarConnection } from "@/app/app/connections/actions";
 import { useConfirm } from "@/context/ConfirmContext";
 
@@ -49,6 +50,23 @@ export function CalendarConnectionsCard({
         <p className="mt-1 text-xs text-zinc-500">
           Conecte o e-mail (Google Calendar ou Outlook) para o agente gerar e enviar links reais de convite quando o cliente agendar uma reunião pelo WhatsApp.
         </p>
+      </div>
+
+      {/* Atalhos contextuais sem duplicar telas */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200/80 bg-brand-50/50 p-3.5 text-xs">
+        <p className="text-zinc-700">
+          Quer definir <strong>horários de atendimento</strong>, usar a <strong>agenda interna</strong> (por setor ou usuário), importar <strong>.ics / Excel / CSV</strong> ou configurar <strong>lembretes (24h/2h)</strong>?
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/app/calendar" className="btn-secondary py-1.5 text-xs">
+            <CalendarDays className="h-3.5 w-3.5 text-brand-600" />
+            Abrir Agenda &amp; Importação →
+          </Link>
+          <Link href="/app/automations?tab=reminders" className="btn-secondary py-1.5 text-xs">
+            <BellRing className="h-3.5 w-3.5 text-brand-600" />
+            Lembretes em Automações →
+          </Link>
+        </div>
       </div>
 
       {connections.length > 0 && (

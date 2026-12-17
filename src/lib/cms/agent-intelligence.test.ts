@@ -682,8 +682,9 @@ describe("Inteligência do Agente — 4. Agendamento inteligente, anti-repetiç�
     expect(processed.scheduled).toBe(true);
     expect(processed.reply).toContain("📅 Data e horário:");
     expect(processed.reply).toContain("👤 Organizador: Empresa Exemplo (comercial@empresa-exemplo.com)");
-    expect(processed.reply).toContain("✉️ Convite para: carlos@cliente.com");
-    expect(processed.reply).toContain("/api/public/appointments/appt-99/ics?t=");
+    expect(processed.reply).toContain("✉️ Convite enviado para: carlos@cliente.com");
+    expect(processed.reply).toContain("[[CALENDAR_CTA:Confirmar convite na agenda|carlos@cliente.com]]");
+    expect(processed.reply).not.toContain("/api/public/appointments/appt-99/ics?t=");
     expect(processed.reply).not.toContain("action=TEMPLATE");
 
     // Testa gerador .ics puro
@@ -731,5 +732,111 @@ describe("Inteligência do Agente — 4. Agendamento inteligente, anti-repetiç�
       { params: Promise.resolve({ id: "appt-99" }) },
     );
     expect(badRes.status).toBe(401);
+  });
+
+  it("cancela reunião via [[CANCEL_SCHEDULE]] na aplicação/agenda e dispara e-mail às partes", async () => {
+    const mockCancel = vi.fn().mockResolvedValue({ ok: true, syncedExternal: true });
+    const mockSendCancel = vi.fn().mockResolvedValue({ sent: true, provider: "smtp", recipients: ["lead@empresa.com"] });
+
+    const res = await processScheduleTagsInReply({
+      reply: "Entendido! Cancelei nossa reunião conforme solicitado. [[CANCEL_SCHEDULE:Solicitado pelo lead]]",
+      workspaceId: "ws-1",
+      contactId: "c-1",
+      contactName: "Mariana",
+      contactEmail: "lead@empresa.com",
+      userMessage: "Preciso cancelar nossa reunião",
+      cancelAppointmentFn: mockCancel,
+      sendCancelEmailFn: mockSendCancel,
+      getUpcomingAppointmentFn: async () => ({
+        id: "appt-cancel-1",
+        workspace_id: "ws-1",
+        calendar_connection_id: null,
+        contact_id: "c-1",
+        title: "Reunião Comercial com Mariana",
+        description: null,
+        start_time: "2026-12-18T13:00:00.000Z",
+        end_time: "2026-12-18T13:30:00.000Z",
+        meeting_url: null,
+        provider_event_id: null,
+        status: "scheduled",
+        created_at: new Date().toISOString(),
+      }),
+    });
+
+    expect(res.cancelled).toBe(true);
+    expect(res.appointmentId).toBe("appt-cancel-1");
+    expect(res.reply).not.toContain("[[CANCEL_SCHEDULE");
+    expect(mockCancel).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      appointmentId: "appt-cancel-1",
+      action: "cancel",
+    });
+    expect(mockSendCancel).toHaveBeenCalledTimes(1);
+    expect(mockSendCancel.mock.calls[0][0].attendeeEmail).toBe("lead@empresa.com");
+    expect(mockSendCancel.mock.calls[0][0].icsCancelContent).toContain("METHOD:CANCEL");
+  });
+
+  it("corrige e-mail via [[UPDATE_SCHEDULE_EMAIL]] cancelando convite anterior e enviando ao novo e-mail", async () => {
+    const mockCancel = vi.fn().mockResolvedValue({ ok: true, syncedExternal: true });
+    const mockCreate = vi.fn().mockResolvedValue({
+      id: "appt-new-2",
+      workspace_id: "ws-1",
+      calendar_connection_id: null,
+      contact_id: "c-1",
+      title: "Reunião Comercial com Mariana",
+      description: null,
+      start_time: "2026-12-18T13:00:00.000Z",
+      end_time: "2026-12-18T13:30:00.000Z",
+      meeting_url: null,
+      provider_event_id: null,
+      status: "scheduled",
+      created_at: new Date().toISOString(),
+    });
+    const mockSendCancel = vi.fn().mockResolvedValue({ sent: true, provider: "smtp", recipients: ["errado@empresa.com"] });
+    const mockSendInvite = vi.fn().mockResolvedValue({ sent: true, provider: "smtp", recipients: ["correto@empresa.com"] });
+
+    const res = await processScheduleTagsInReply({
+      reply: "Sem problemas! Já cancelei o convite anterior e enviei um novo para correto@empresa.com.\n[[UPDATE_SCHEDULE_EMAIL:correto@empresa.com]]",
+      workspaceId: "ws-1",
+      contactId: "c-1",
+      contactName: "Mariana",
+      contactEmail: "errado@empresa.com",
+      channel: "webchat",
+      userMessage: "O email estava errado, o certo é correto@empresa.com",
+      cancelAppointmentFn: mockCancel,
+      createAppointmentFn: mockCreate,
+      sendCancelEmailFn: mockSendCancel,
+      sendInviteEmailFn: mockSendInvite,
+      getUpcomingAppointmentFn: async () => ({
+        id: "appt-old-1",
+        workspace_id: "ws-1",
+        calendar_connection_id: null,
+        contact_id: "c-1",
+        title: "Reunião Comercial com Mariana",
+        description: null,
+        start_time: "2026-12-18T13:00:00.000Z",
+        end_time: "2026-12-18T13:30:00.000Z",
+        meeting_url: null,
+        provider_event_id: null,
+        status: "scheduled",
+        created_at: new Date().toISOString(),
+      }),
+    });
+
+    expect(res.scheduled).toBe(true);
+    expect(res.emailUpdated).toBe(true);
+    expect(res.appointmentId).toBe("appt-new-2");
+    expect(mockCancel).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      appointmentId: "appt-old-1",
+      action: "cancel",
+    });
+    expect(mockSendCancel).toHaveBeenCalledTimes(1);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(mockCreate.mock.calls[0][0].attendeeEmail).toBe("correto@empresa.com");
+    expect(mockSendInvite).toHaveBeenCalledTimes(1);
+    expect(res.reply).toContain("✉️ Convite enviado para: correto@empresa.com");
+    expect(res.reply).toContain("[[CALENDAR_CTA:Confirmar convite na agenda|correto@empresa.com]]");
+    expect(res.reply).not.toContain("[[UPDATE_SCHEDULE_EMAIL");
   });
 });

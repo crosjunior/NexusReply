@@ -1,8 +1,11 @@
 /**
  * Cálculo puro de horários livres em fuso explícito (padrão America/Sao_Paulo),
  * independente do fuso horário do servidor/container Docker (UTC).
+ * Suporta grade semanal detalhada (com intervalos/almoço), janelas extras disponíveis
+ * e consolidação de múltiplos bloqueios (agenda interna, importações e Google/Outlook).
  */
 import type { AvailableSlot } from "./types";
+import type { WeeklyHoursMap } from "./schedule-config";
 
 export interface BusyRange {
   start: string; // ISO 8601
@@ -17,7 +20,9 @@ export interface SlotBusinessHours {
 
 export interface ComputeAvailableSlotsInput {
   busyRanges: BusyRange[];
+  extraAvailableRanges?: BusyRange[];
   businessHours?: SlotBusinessHours | null;
+  weeklyHours?: WeeklyHoursMap | null;
   durationMinutes?: number;
   bufferMinutes?: number;
   minNoticeHours?: number;
@@ -89,9 +94,41 @@ function getLocalDateParts(date: Date, timeZone: string): { year: number; month:
   };
 }
 
+function formatSlotLabel(slotStart: Date, timezone: string): string {
+  return `${slotStart.toLocaleDateString("pt-BR", {
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: timezone,
+  })} às ${slotStart.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: timezone,
+  })}`;
+}
+
+/** Verifica se um intervalo [startIso, endIso] colide com qualquer bloqueio ocupado. */
+export function hasSlotConflict(
+  startIso: string,
+  endIso: string,
+  busyRanges: BusyRange[],
+  bufferMinutes = 0,
+): boolean {
+  const s = Date.parse(startIso);
+  const e = Date.parse(endIso);
+  if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return true;
+  const bufMs = Math.max(0, bufferMinutes) * 60_000;
+  return (busyRanges ?? []).some((b) => {
+    const bs = Date.parse(b.start);
+    const be = Date.parse(b.end);
+    if (Number.isNaN(bs) || Number.isNaN(be) || be <= bs) return false;
+    return s < be + bufMs && e > bs - bufMs;
+  });
+}
+
 /**
- * Calcula até `maxSlots` horários livres reais respeitando `busyRanges`, `businessHours`,
- * `durationMinutes`, `bufferMinutes`, `minNoticeHours` e fuso explícito (`America/Sao_Paulo`).
+ * Calcula até `maxSlots` horários livres reais respeitando `busyRanges`, `weeklyHours` (com pausas/almoço),
+ * `extraAvailableRanges`, `businessHours`, `durationMinutes`, `bufferMinutes`, `minNoticeHours` e fuso explícito.
  */
 export function computeAvailableSlots(input: ComputeAvailableSlotsInput): AvailableSlot[] {
   const timezone = input.timezone || "America/Sao_Paulo";
@@ -99,16 +136,8 @@ export function computeAvailableSlots(input: ComputeAvailableSlotsInput): Availa
   const durationMin = Math.max(15, Math.min(240, Math.round(input.durationMinutes ?? 30)));
   const bufferMin = Math.max(0, Math.min(120, Math.round(input.bufferMinutes ?? 15)));
   const minNoticeHours = Math.max(0, Math.min(168, Number(input.minNoticeHours ?? 2)));
-  const maxSlots = Math.max(1, Math.min(20, Math.round(input.maxSlots ?? 3)));
-  const daysAhead = Math.max(1, Math.min(21, Math.round(input.daysAhead ?? 7)));
-
-  const allowedDays =
-    Array.isArray(input.businessHours?.days) && input.businessHours.days.length > 0
-      ? input.businessHours.days
-      : [1, 2, 3, 4, 5];
-  const startMin = parseHm(input.businessHours?.start, 9 * 60);
-  const endMin = parseHm(input.businessHours?.end, 18 * 60);
-  if (endMin <= startMin + durationMin - 1) return [];
+  const maxSlots = Math.max(1, Math.min(30, Math.round(input.maxSlots ?? 3)));
+  const daysAhead = Math.max(1, Math.min(60, Math.round(input.daysAhead ?? 7)));
 
   const earliestMs = now.getTime() + minNoticeHours * 3600_000;
   const bufferMs = bufferMin * 60_000;
@@ -119,48 +148,87 @@ export function computeAvailableSlots(input: ComputeAvailableSlotsInput): Availa
     .map((b) => ({ s: Date.parse(b.start), e: Date.parse(b.end) }))
     .filter((b) => !Number.isNaN(b.s) && !Number.isNaN(b.e) && b.e > b.s);
 
-  const slots: AvailableSlot[] = [];
+  const allowedDaysFallback =
+    Array.isArray(input.businessHours?.days) && input.businessHours.days.length > 0
+      ? input.businessHours.days
+      : [1, 2, 3, 4, 5];
+  const startMinFallback = parseHm(input.businessHours?.start, 9 * 60);
+  const endMinFallback = parseHm(input.businessHours?.end, 18 * 60);
+
+  const candidateStarts = new Map<number, AvailableSlot>();
   const baseLocal = getLocalDateParts(now, timezone);
 
-  for (let d = 0; d <= daysAhead && slots.length < maxSlots; d++) {
-    // Avança dia calendário usando UTC meio-dia para evitar qualquer drift
+  const tryAddSlot = (slotStartMs: number) => {
+    const slotEndMs = slotStartMs + durationMs;
+    if (slotStartMs < earliestMs) return;
+    if (candidateStarts.has(slotStartMs)) return;
+
+    const hasConflict = normalizedBusy.some(
+      (b) => slotStartMs < b.e + bufferMs && slotEndMs > b.s - bufferMs,
+    );
+    if (hasConflict) return;
+
+    const slotStart = new Date(slotStartMs);
+    const slotEnd = new Date(slotEndMs);
+    candidateStarts.set(slotStartMs, {
+      start: slotStart.toISOString(),
+      end: slotEnd.toISOString(),
+      label: formatSlotLabel(slotStart, timezone),
+    });
+  };
+
+  // 1. Slots gerados pela grade semanal (weeklyHours ou businessHours legado)
+  for (let d = 0; d <= daysAhead && candidateStarts.size < maxSlots * 3; d++) {
     const dayProbe = new Date(Date.UTC(baseLocal.year, baseLocal.month - 1, baseLocal.day + d, 12, 0, 0));
     const localDay = getLocalDateParts(dayProbe, timezone);
-    if (!allowedDays.includes(localDay.weekday)) continue;
 
-    for (let m = startMin; m + durationMin <= endMin && slots.length < maxSlots; m += stepMin) {
+    let dayEnabled: boolean;
+    let startMin: number;
+    let endMin: number;
+    let dayBreaks: Array<{ s: number; e: number }> = [];
+
+    if (input.weeklyHours) {
+      const cfg = input.weeklyHours[String(localDay.weekday)];
+      dayEnabled = Boolean(cfg?.enabled);
+      startMin = parseHm(cfg?.start, 9 * 60);
+      endMin = parseHm(cfg?.end, 18 * 60);
+      dayBreaks = (cfg?.breaks ?? [])
+        .map((br) => ({ s: parseHm(br.start, -1), e: parseHm(br.end, -1) }))
+        .filter((br) => br.s >= 0 && br.e > br.s);
+    } else {
+      dayEnabled = allowedDaysFallback.includes(localDay.weekday);
+      startMin = startMinFallback;
+      endMin = endMinFallback;
+    }
+
+    if (!dayEnabled || endMin <= startMin + durationMin - 1) continue;
+
+    for (let m = startMin; m + durationMin <= endMin; m += stepMin) {
+      const slotEndLocalMin = m + durationMin;
+      const hitsBreak = dayBreaks.some((br) => m < br.e && slotEndLocalMin > br.s);
+      if (hitsBreak) continue;
+
       const hour = Math.floor(m / 60);
       const minute = m % 60;
       const slotStart = zonedTimeToUtc(localDay.year, localDay.month, localDay.day, hour, minute, timezone);
-      const slotStartMs = slotStart.getTime();
-      const slotEndMs = slotStartMs + durationMs;
-
-      if (slotStartMs < earliestMs) continue;
-
-      const hasConflict = normalizedBusy.some(
-        (b) => slotStartMs < b.e + bufferMs && slotEndMs > b.s - bufferMs,
-      );
-      if (hasConflict) continue;
-
-      const slotEnd = new Date(slotEndMs);
-      const label = `${slotStart.toLocaleDateString("pt-BR", {
-        weekday: "short",
-        day: "2-digit",
-        month: "2-digit",
-        timeZone: timezone,
-      })} às ${slotStart.toLocaleTimeString("pt-BR", {
-        hour: "2-digit",
-        minute: "2-digit",
-        timeZone: timezone,
-      })}`;
-
-      slots.push({
-        start: slotStart.toISOString(),
-        end: slotEnd.toISOString(),
-        label,
-      });
+      tryAddSlot(slotStart.getTime());
     }
   }
 
-  return slots;
+  // 2. Janelas extras liberadas (importadas com tipo="disponivel")
+  const horizonEndMs = now.getTime() + (daysAhead + 1) * 86_400_000;
+  for (const extra of input.extraAvailableRanges ?? []) {
+    const es = Date.parse(extra.start);
+    const ee = Date.parse(extra.end);
+    if (Number.isNaN(es) || Number.isNaN(ee) || ee - es < durationMs) continue;
+    if (es > horizonEndMs || ee < earliestMs) continue;
+    for (let cur = es; cur + durationMs <= ee; cur += stepMin * 60_000) {
+      tryAddSlot(cur);
+    }
+  }
+
+  return Array.from(candidateStarts.entries())
+    .sort((a, b) => a[0] - b[0])
+    .slice(0, maxSlots)
+    .map(([, slot]) => slot);
 }

@@ -17,7 +17,8 @@ export type InlineToken =
 export type ChatBlock =
   | { type: "paragraph"; tokens: InlineToken[] }
   | { type: "bullet_list"; items: InlineToken[][] }
-  | { type: "ordered_list"; items: InlineToken[][] };
+  | { type: "ordered_list"; items: InlineToken[][] }
+  | { type: "calendar_cta"; label: string; email?: string };
 
 function normalizeCompare(s: string): string {
   return s
@@ -155,6 +156,9 @@ export function parseInlineTokens(
 const BULLET_LINE_RE = /^\s*(?:[•▪◦–—-]|\*(?!\*))\s+(.+)$/;
 const ORDERED_LINE_RE = /^\s*\d+[.)]\s+(.+)$/;
 const HEADING_RE = /^\s*#{1,6}\s+(.+)$/;
+const CALENDAR_CTA_RE = /^\[\[CALENDAR_CTA:([^|\]]+)(?:\|([^\]]*))?\]\]$/i;
+const LEGACY_ICS_LINE_RE =
+  /^(?:📎\s*)?(?:Adicionar\s+[àa]\s+agenda(?:\s*\(\.ics\))?\s*:\s*)?https?:\/\/[^\s]+\/api\/public\/appointments\/[^\s]+\/ics[^\s]*$/i;
 
 /**
  * Converte texto bruto de mensagem em blocos estruturados prontos para renderização limpa.
@@ -204,6 +208,30 @@ export function parseChatMessageBlocks(
       flushParagraph();
       flushBullets();
       flushOrdered();
+      continue;
+    }
+
+    const calendarCtaMatch = trimmed.match(CALENDAR_CTA_RE);
+    if (calendarCtaMatch) {
+      flushParagraph();
+      flushBullets();
+      flushOrdered();
+      blocks.push({
+        type: "calendar_cta",
+        label: calendarCtaMatch[1].trim() || "Confirmar convite na agenda",
+        email: calendarCtaMatch[2]?.trim() || undefined,
+      });
+      continue;
+    }
+
+    if (LEGACY_ICS_LINE_RE.test(trimmed)) {
+      flushParagraph();
+      flushBullets();
+      flushOrdered();
+      blocks.push({
+        type: "calendar_cta",
+        label: "Confirmar convite na agenda",
+      });
       continue;
     }
 
