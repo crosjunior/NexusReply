@@ -239,7 +239,11 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       const res = await fetch("/api/public/webchat/bridge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: publicKey, visitorId: activeVisitorId }),
+        body: JSON.stringify({
+          key: publicKey,
+          visitorId: activeVisitorId,
+          chatbotOffline: cfg?.aiAvailable === false || showContactForm,
+        }),
       });
       const json = await parseJsonSafe<{
         whatsappUrl?: string;

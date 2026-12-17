@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { admin } from "@/lib/supabase/admin";
+import { isAiCurrentlyDegraded } from "@/lib/ai/health";
+import { buildWhatsappBridgeMessage } from "@/lib/webchat/fallback-helpers";
 import { generateBridgeCode } from "@/lib/webchat/public-leads";
 import { checkWorkspaceWhatsappHealth } from "@/lib/webchat/service-health";
 
@@ -10,6 +12,7 @@ export const dynamic = "force-dynamic";
 const BridgeSchema = z.object({
   key: z.string().trim().min(8).max(120),
   visitorId: z.string().trim().min(6).max(80),
+  chatbotOffline: z.boolean().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -39,7 +42,7 @@ export async function POST(req: NextRequest) {
   const wsId = String(keyRow.workspace_id);
   const { data: cfg } = await db
     .from("webchat_configs")
-    .select("whatsapp_number, whatsapp_bridge_enabled")
+    .select("title, whatsapp_number, whatsapp_bridge_enabled")
     .eq("workspace_id", wsId)
     .maybeSingle();
 
@@ -64,6 +67,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const chatbotOffline = Boolean(parsed.data.chatbotOffline) || isAiCurrentlyDegraded();
+
   const { data: contact } = await db
     .from("contacts")
     .select("id")
@@ -72,7 +77,13 @@ export async function POST(req: NextRequest) {
     .eq("username", `site_${parsed.data.visitorId}`)
     .maybeSingle();
   if (!contact?.id) {
-    const directText = encodeURIComponent("Olá! Estava no site e gostaria de atendimento por aqui.");
+    const directText = encodeURIComponent(
+      buildWhatsappBridgeMessage({
+        bridgeCode: null,
+        chatbotOffline,
+        widgetTitle: cfg.title,
+      }),
+    );
     return NextResponse.json({
       ok: true,
       code: null,
@@ -87,7 +98,13 @@ export async function POST(req: NextRequest) {
     .eq("contact_id", contact.id)
     .maybeSingle();
   if (!conv?.id) {
-    const directText = encodeURIComponent("Olá! Estava no site e gostaria de atendimento por aqui.");
+    const directText = encodeURIComponent(
+      buildWhatsappBridgeMessage({
+        bridgeCode: null,
+        chatbotOffline,
+        widgetTitle: cfg.title,
+      }),
+    );
     return NextResponse.json({
       ok: true,
       code: null,
@@ -106,7 +123,13 @@ export async function POST(req: NextRequest) {
     expires_at: expiresAt,
   });
 
-  const text = encodeURIComponent(`Olá! Estava conversando no site e gostaria de continuar por aqui. [REF:${code}]`);
+  const text = encodeURIComponent(
+    buildWhatsappBridgeMessage({
+      bridgeCode: code,
+      chatbotOffline,
+      widgetTitle: cfg.title,
+    }),
+  );
   return NextResponse.json({
     ok: true,
     code,

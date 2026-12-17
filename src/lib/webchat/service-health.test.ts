@@ -9,8 +9,10 @@ import {
   resetAiHealthState,
 } from "../ai/health";
 import {
+  buildChatbotOfflineCode,
   buildFallbackAttendanceReply,
   buildMailtoHref,
+  buildWhatsappBridgeMessage,
   formatPhoneDisplay,
   matchPhoneDigits,
   toTelHref,
@@ -113,6 +115,35 @@ describe("Webchat fallback helpers", () => {
     expect(text).toContain("WhatsApp: +55 (34) 95330-9898");
     expect(text).toContain("(13) 3228-7500");
     expect(text).toContain("contato@grupomendes.com.br");
+  });
+
+  it("gera código [MILLA:C3H3A3T] na mensagem do WhatsApp quando o chatbot está fora do ar", () => {
+    expect(buildChatbotOfflineCode("Milla | Villamar Expansão")).toBe("[MILLA:C3H3A3T]");
+    expect(buildChatbotOfflineCode("Atendimento Online")).toBe("[CHATBOT:C3H3A3T]");
+
+    const offlineNoRef = buildWhatsappBridgeMessage({
+      bridgeCode: null,
+      chatbotOffline: true,
+      widgetTitle: "Milla | Villamar Expansão",
+    });
+    expect(offlineNoRef).toContain("[MILLA:C3H3A3T]");
+    expect(offlineNoRef).not.toContain("[REF:");
+
+    const offlineWithRef = buildWhatsappBridgeMessage({
+      bridgeCode: "M2ZEZ4",
+      chatbotOffline: true,
+      widgetTitle: "Milla | Villamar Expansão",
+    });
+    expect(offlineWithRef).toContain("[REF:M2ZEZ4]");
+    expect(offlineWithRef).toContain("[MILLA:C3H3A3T]");
+
+    const onlineWithRef = buildWhatsappBridgeMessage({
+      bridgeCode: "M2ZEZ4",
+      chatbotOffline: false,
+      widgetTitle: "Milla | Villamar Expansão",
+    });
+    expect(onlineWithRef).toContain("[REF:M2ZEZ4]");
+    expect(onlineWithRef).not.toContain("C3H3A3T");
   });
 });
 

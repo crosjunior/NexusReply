@@ -125,3 +125,50 @@ export function buildFallbackAttendanceReply(opts: {
 
   return lines.join("\n");
 }
+
+const GENERIC_TITLE_PREFIXES = new Set(["ATENDIMENTO", "CHAT", "CHATBOT", "SUPORTE", "CENTRAL", "CONTATO"]);
+
+/**
+ * Gera o código identificador de erro quando o cliente vai para o WhatsApp por
+ * indisponibilidade do chatbot no site (ex.: "Milla | Villamar Expansão" -> "[MILLA:C3H3A3T]").
+ */
+export function buildChatbotOfflineCode(widgetTitle?: string | null): string {
+  const firstSegment = String(widgetTitle ?? "")
+    .split(/[|\-—–]/)[0]
+    ?.trim()
+    .split(/\s+/)[0] ?? "";
+  const normalized = firstSegment
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]/g, "")
+    .toUpperCase()
+    .slice(0, 12);
+
+  const prefix = normalized.length >= 2 && !GENERIC_TITLE_PREFIXES.has(normalized) ? normalized : "CHATBOT";
+  return `[${prefix}:C3H3A3T]`;
+}
+
+/**
+ * Monta o texto pré-preenchido enviado ao WhatsApp a partir do widget do site.
+ * - `[REF:XXXXXX]`: código da ponte Site -> WhatsApp para transferir o histórico do chat e vincular o CRM.
+ * - `[NOME:C3H3A3T]`: código de erro adicionado somente quando o chatbot está fora do ar/com erro.
+ */
+export function buildWhatsappBridgeMessage(opts: {
+  bridgeCode?: string | null;
+  chatbotOffline?: boolean;
+  widgetTitle?: string | null;
+}): string {
+  const refTag = opts.bridgeCode ? `[REF:${opts.bridgeCode}]` : null;
+
+  if (opts.chatbotOffline) {
+    const offlineTag = buildChatbotOfflineCode(opts.widgetTitle);
+    const tags = [refTag, offlineTag].filter(Boolean).join(" ");
+    return refTag
+      ? `Olá! Estava conversando no site, mas o chat ficou indisponível e gostaria de continuar por aqui. ${tags}`
+      : `Olá! Tentei atendimento pelo site, mas o chat estava indisponível e gostaria de continuar por aqui. ${tags}`;
+  }
+
+  return refTag
+    ? `Olá! Estava conversando no site e gostaria de continuar por aqui. ${refTag}`
+    : "Olá! Estava no site e gostaria de atendimento por aqui.";
+}
