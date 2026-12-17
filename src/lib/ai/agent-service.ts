@@ -6,6 +6,7 @@ import { buildSessionGreeting, getSaoPauloHour } from "../cms/greeting";
 import { normalizeAgentAreas } from "../agents/types";
 import {
   buildConversationPolicyPromptSection,
+  buildKbEmptyPromptSection,
   evaluateTurnPolicy,
   resolveAgentConversationPolicy,
 } from "../agents/conversation-policy";
@@ -204,6 +205,7 @@ export async function buildAgentPrompt(
     historyText?: string;
   },
 ): Promise<string> {
+  const conversationPolicy = resolveAgentConversationPolicy(agent.guardrails);
   let knowledgeSnippet = "";
   let photosSnippet = "";
 
@@ -226,6 +228,8 @@ export async function buildAgentPrompt(
           })
           .join("\n\n") +
         `\n--------------------------------------------------------------------------------------------------\n`;
+    } else {
+      knowledgeSnippet = `\n${buildKbEmptyPromptSection(conversationPolicy)}\n`;
     }
 
     if (images.length > 0) {
@@ -236,6 +240,8 @@ export async function buildAgentPrompt(
           .join("\n") +
         `\nPara enviar uma foto ao cliente, inclua exatamente a tag [[SEND_IMAGE:URL_EXATA|Legenda curta]] na sua resposta. Nunca invente URLs.\n`;
     }
+  } else {
+    knowledgeSnippet = `\n${buildKbEmptyPromptSection(conversationPolicy)}\n`;
   }
 
   const [slots, calInfo, upcomingAppointment] = await Promise.all([
@@ -315,7 +321,6 @@ export async function buildAgentPrompt(
     ? context.queueNames.join(", ")
     : "Comercial, Suporte, Financeiro, Relacionamento B2B, Atendimento Geral";
 
-  const conversationPolicy = resolveAgentConversationPolicy(agent.guardrails);
   const leadState = {
     name: context?.contactName ?? null,
     companyOrSegment: context?.companyName ?? null,

@@ -15,6 +15,11 @@ import { knowledgeArchiveCutoff, knowledgeLimitMessage, KNOWLEDGE_RESTORE_DAYS }
 import type { DocumentSourceType } from "@/lib/knowledge/types";
 import { findTextMatches, type TextMatch } from "@/lib/knowledge/text-search";
 import {
+  detectKnowledgeDivergences,
+  reconstructDocumentText,
+  type KnowledgeDivergence,
+} from "@/lib/knowledge/divergence";
+import {
   assertKnowledgeBaseCapacity,
   insertKnowledgeChunksOptimized,
   loadExistingChunkHashesForDocument,
@@ -1004,4 +1009,110 @@ export async function updateKnowledgeBaseScopeAction(input: {
   revalidatePath("/app/knowledge");
   revalidatePath(`/app/knowledge/${input.baseId}`);
   return { ok: true };
+}
+
+/**
+ * Avalia divergências factuais entre todos os documentos textuais de uma Base de Conhecimento,
+ * devolvendo arquivo, página/aba e linha exata de cada ocorrência divergente.
+ * Nunca bloqueia o salvamento — serve como alerta estruturado ao administrador.
+ */
+export async function analyzeKnowledgeBaseDivergencesAction(baseId: string): Promise<{
+  ok: boolean;
+  checkedDocsCount: number;
+  divergences: KnowledgeDivergence[];
+  error?: string;
+}> {
+  try {
+    const ctx = await getCrmContext();
+    if (!ctx.can("knowledge", "R")) {
+      return {
+        ok: false,
+        checkedDocsCount: 0,
+        divergences: [],
+        error: "Seu perfil de acesso não permite consultar esta base de conhecimento.",
+      };
+    }
+    const { workspaceId } = await requireSession();
+    const db = admin();
+
+    const { data: docs, error: docsErr } = await db
+      .from("knowledge_documents")
+      .select("id, title, source_type, content_json")
+      .eq("knowledge_base_id", baseId)
+      .eq("workspace_id", workspaceId)
+      .eq("status", "ready")
+      .neq("source_type", "image")
+      .order("updated_at", { ascending: false })
+      .limit(100);
+
+    if (docsErr) {
+      return { ok: false, checkedDocsCount: 0, divergences: [], error: docsErr.message };
+    }
+
+    const docRows = docs ?? [];
+    if (docRows.length === 0) {
+      return { ok: true, checkedDocsCount: 0, divergences: [] };
+    }
+
+    // Identifica documentos sem texto inline no content_json (ex.: arquivos > 150 KB ou legados)
+    const docTexts = new Map<string, string>();
+    const missingTextIds: string[] = [];
+
+    for (const d of docRows) {
+      const cj = (d.content_json ?? null) as Record<string, unknown> | null;
+      const reconstructed = reconstructDocumentText(cj);
+      if (reconstructed.trim()) {
+        docTexts.set(d.id as string, reconstructed);
+      } else {
+        missingTextIds.push(d.id as string);
+      }
+    }
+
+    if (missingTextIds.length > 0) {
+      const { data: chunks } = await db
+        .from("knowledge_chunks")
+        .select("document_id, content, metadata")
+        .in("document_id", missingTextIds)
+        .eq("workspace_id", workspaceId)
+        .order("created_at", { ascending: true });
+
+      const byDoc = new Map<string, Array<{ content: string; metadata?: Record<string, unknown> | null }>>();
+      for (const c of chunks ?? []) {
+        const docId = c.document_id as string;
+        const arr = byDoc.get(docId) ?? [];
+        arr.push({
+          content: (c.content as string) ?? "",
+          metadata: (c.metadata as Record<string, unknown> | null) ?? null,
+        });
+        byDoc.set(docId, arr);
+      }
+
+      for (const docId of missingTextIds) {
+        docTexts.set(docId, reconstructDocumentText(null, byDoc.get(docId) ?? []));
+      }
+    }
+
+    const report = detectKnowledgeDivergences(
+      docRows.map((d) => ({
+        docId: d.id as string,
+        docTitle: (d.title as string) || "Documento sem título",
+        sourceType: (d.source_type as string) || "txt",
+        text: docTexts.get(d.id as string) ?? "",
+      })),
+    );
+
+    return {
+      ok: true,
+      checkedDocsCount: report.checkedDocsCount,
+      divergences: report.divergences,
+    };
+  } catch (err) {
+    console.error("[knowledge/divergence] falha ao avaliar divergências:", err);
+    return {
+      ok: false,
+      checkedDocsCount: 0,
+      divergences: [],
+      error: "Não foi possível concluir a verificação de divergências.",
+    };
+  }
 }

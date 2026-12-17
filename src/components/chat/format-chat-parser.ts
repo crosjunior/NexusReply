@@ -28,6 +28,56 @@ function normalizeCompare(s: string): string {
     .trim();
 }
 
+const ACCENT_FOLD_MAP: Record<string, string> = {
+  a: "[aáàâãä]",
+  e: "[eéèêë]",
+  i: "[iíìîï]",
+  o: "[oóòôõö]",
+  u: "[uúùûü]",
+  c: "[cç]",
+  n: "[nñ]",
+};
+
+/**
+ * Converte um termo em padrão regex case-insensitive e accent-insensitive,
+ * preservando caracteres especiais escapados.
+ */
+function buildAccentInsensitivePattern(term: string): string {
+  const base = term
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  let out = "";
+  for (const ch of base) {
+    if (ACCENT_FOLD_MAP[ch]) {
+      out += ACCENT_FOLD_MAP[ch];
+    } else if (/\s/.test(ch)) {
+      out += "\\s+";
+    } else {
+      out += escapeRegExp(ch);
+    }
+  }
+  return out;
+}
+
+/**
+ * Remove símbolos crus de markdown (`**`, `*`, `#`, inclusive escapados `\*`, `\#`)
+ * e eventuais marcadores proprietários vazados (`[[azul]]`, `[[LEAD_INFO:...]]`, etc.),
+ * preservando apenas `[[CALENDAR_CTA:...]]` que possui renderização própria.
+ */
+export function stripRawMarkdownSymbols(text: string): string {
+  return (text || "")
+    // Remove marcadores proprietários desconhecidos [[...]] (exceto [[CALENDAR_CTA:...]])
+    .replace(/\[\[(?!CALENDAR_CTA:)[^\]]*\]\]/gi, "")
+    // Remove escapes de markdown (\*, \#, \_)
+    .replace(/\\([*#_~`])/g, "$1")
+    // Remove asteriscos residuais (** ou *)
+    .replace(/\*+/g, "")
+    // Remove cabeçalhos/cerquilhas markdown soltos (preserva protocolos como #123)
+    .replace(/(^|\s)#{1,6}(?=\s|$)/gm, "$1")
+    .replace(/^\s*#{1,6}\s+/gm, "");
+}
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -59,18 +109,18 @@ function tokenizePlainSegment(
   leadCandidates: string[],
   highlightKeywords: string[],
 ): InlineToken[] {
-  // Remove asteriscos soltos remanescentes
-  const clean = segment.replace(/\*+/g, "");
+  // Remove asteriscos, cerquilhas e marcadores proprietários residuais
+  const clean = stripRawMarkdownSymbols(segment);
   if (!clean) return [];
 
-  const patterns: Array<{ regex: string; kind: "lead_name" | "keyword" }> = [];
+  const patterns: Array<{ regex: string; rawLen: number; kind: "lead_name" | "keyword" }> = [];
   for (const name of leadCandidates) {
-    patterns.push({ regex: escapeRegExp(name), kind: "lead_name" });
+    patterns.push({ regex: buildAccentInsensitivePattern(name), rawLen: name.length, kind: "lead_name" });
   }
   for (const kw of highlightKeywords) {
     const trimmed = kw.trim();
-    if (trimmed.length >= 3) {
-      patterns.push({ regex: escapeRegExp(trimmed), kind: "keyword" });
+    if (trimmed.length >= 2) {
+      patterns.push({ regex: buildAccentInsensitivePattern(trimmed), rawLen: trimmed.length, kind: "keyword" });
     }
   }
 
@@ -78,8 +128,8 @@ function tokenizePlainSegment(
     return [{ type: "text", value: clean }];
   }
 
-  // Ordena do maior para o menor para preferir nome completo antes do primeiro nome
-  patterns.sort((a, b) => b.regex.length - a.regex.length);
+  // Ordena do maior para o menor para preferir expressões/nomes completos antes de parciais
+  patterns.sort((a, b) => b.rawLen - a.rawLen);
   const combined = new RegExp(
     `(?<![\\p{L}\\p{N}])(${patterns.map((p) => p.regex).join("|")})(?![\\p{L}\\p{N}])`,
     "giu",
@@ -113,6 +163,11 @@ export function parseInlineTokens(
   const leadCandidates = buildLeadNameCandidates(opts?.contactName);
   const highlightKeywords = opts?.highlightKeywords ?? [];
 
+  // Desescapa \* e \# e remove marcadores proprietários desconhecidos antes de detectar **destaque**
+  const preCleaned = (line || "")
+    .replace(/\[\[(?!CALENDAR_CTA:)[^\]]*\]\]/gi, "")
+    .replace(/\\([*#_])/g, "$1");
+
   // Match URLs, **destaque** ou *destaque* (sem espaços logo após/antes do *)
   const tokenRe =
     /(https?:\/\/[^\s<>()]+)|\*\*([^*\n]+?)\*\*|(?<!\*)\*([^*\s][^*\n]*?[^*\s]|[^*\s])\*|__([^_\n]+?)__/g;
@@ -121,10 +176,10 @@ export function parseInlineTokens(
   let lastIdx = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = tokenRe.exec(line)) !== null) {
+  while ((match = tokenRe.exec(preCleaned)) !== null) {
     if (match.index > lastIdx) {
       tokens.push(
-        ...tokenizePlainSegment(line.slice(lastIdx, match.index), leadCandidates, highlightKeywords),
+        ...tokenizePlainSegment(preCleaned.slice(lastIdx, match.index), leadCandidates, highlightKeywords),
       );
     }
 
@@ -134,7 +189,7 @@ export function parseInlineTokens(
       tokens.push({ type: "link", value: rawUrl, href: rawUrl });
       if (trailing) tokens.push({ type: "text", value: trailing });
     } else {
-      const inner = (match[2] ?? match[3] ?? match[4] ?? "").replace(/\*+/g, "").trim();
+      const inner = stripRawMarkdownSymbols(match[2] ?? match[3] ?? match[4] ?? "").trim();
       if (inner) {
         tokens.push({
           type: isLeadNameMatch(inner, leadCandidates) ? "lead_name" : "keyword",
@@ -146,8 +201,8 @@ export function parseInlineTokens(
     lastIdx = match.index + match[0].length;
   }
 
-  if (lastIdx < line.length) {
-    tokens.push(...tokenizePlainSegment(line.slice(lastIdx), leadCandidates, highlightKeywords));
+  if (lastIdx < preCleaned.length) {
+    tokens.push(...tokenizePlainSegment(preCleaned.slice(lastIdx), leadCandidates, highlightKeywords));
   }
 
   return tokens;
@@ -240,10 +295,13 @@ export function parseChatMessageBlocks(
       flushParagraph();
       flushBullets();
       flushOrdered();
-      blocks.push({
-        type: "paragraph",
-        tokens: parseInlineTokens(`**${headingMatch[1].replace(/\*+/g, "").trim()}**`, opts),
-      });
+      const headingContent = headingMatch[1].trim();
+      if (headingContent) {
+        blocks.push({
+          type: "paragraph",
+          tokens: parseInlineTokens(headingContent, opts),
+        });
+      }
       continue;
     }
 

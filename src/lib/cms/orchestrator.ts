@@ -20,6 +20,7 @@ import { resolveTieredModel } from "./models";
 import { searchDirectoryItems } from "./normalize";
 import {
   buildConversationPolicyPromptSection,
+  buildKbEmptyPromptSection,
   enforceCharacterBudget,
   evaluateTurnPolicy,
   extractLeadInfoTag,
@@ -441,16 +442,34 @@ export async function runCmsUnifiedAttendance(opts: {
   const linkHints = new Map<string, { origemTipo: LinkOrigemTipo; origemId?: string | null }>();
   let trackedGeneratedHere = 0;
 
+  const conversationPolicy = resolveAgentConversationPolicy(
+    (activeAgent?.guardrails as Record<string, unknown> | undefined) ??
+      (opts.baseAgent?.guardrails as Record<string, unknown> | undefined),
+  );
+  let kbLookupExecuted = false;
+  let kbLookupFoundChunks = 0;
+
   const fetchIsolatedKnowledgeContext = async (queryText: string) => {
+    kbLookupExecuted = true;
+    // Combina bases vinculadas ao agente delegado + agente base do canal (respeitando isolamento da unidade)
+    const mergedAgentBaseIds = Array.from(
+      new Set([
+        ...(activeAgent?.knowledge_base_ids ?? []),
+        ...(opts.baseAgent?.knowledge_base_ids ?? []),
+      ]),
+    );
     const candidateIds = filterIsolatedKnowledgeBases(
-      bundle.knowledgeBases,
-      activeAgent?.knowledge_base_ids ?? [],
+      bundle.knowledgeBases ?? [],
+      mergedAgentBaseIds,
       activeUnit.id,
       bundle.empreendimento.base_conhecimento_padrao_id,
     );
     const isolatedIds =
       candidateIds.length > 0 ? await activeKnowledgeBaseIds(opts.workspaceId, candidateIds) : [];
-    if (isolatedIds.length === 0) return [] as Array<{ content: string; metadata?: Record<string, unknown> }>;
+    if (isolatedIds.length === 0) {
+      kbHits = kbHits ?? 0;
+      return [] as Array<{ content: string; metadata?: Record<string, unknown> }>;
+    }
 
     basesConsultadas.push(...isolatedIds);
     let ragChunks: Array<{ content: string; metadata?: Record<string, unknown> }> = [];
@@ -486,6 +505,7 @@ export async function runCmsUnifiedAttendance(opts: {
     }
 
     kbHits = (kbHits ?? 0) + ragChunks.length;
+    kbLookupFoundChunks += ragChunks.length;
     return ragChunks;
   };
 
@@ -690,8 +710,15 @@ export async function runCmsUnifiedAttendance(opts: {
       `locacao_${activeUnit.id}`,
     );
     contextSections.push(
-      `[ATENDIMENTO COMERCIAL / LOCAÇÃO EM ${unit.nome}]\nO cliente demonstrou interesse comercial (locação de loja/sala/quiosque). Acolha o interesse, faça no máximo 2 perguntas objetivas (ramo/segmento e metragem ou modelo desejado) e informe que a conversa foi direcionada para a equipe comercial.${locUrl ? ` Link oficial comercial: ${locUrl}` : ""}`,
+      `[ATENDIMENTO COMERCIAL / LOCAÇÃO EM ${unit.nome}]\nO cliente demonstrou interesse comercial (locação de loja/sala/quiosque). Utilize rigorosamente os dados oficiais das Bases de Conhecimento vinculadas abaixo (ABL, pavimentos, minutas, índices contratuais, prazos, mix) sem inventar valores.${locUrl ? ` Link oficial comercial: ${locUrl}` : ""}`,
     );
+    const commercialKbChunks = await fetchIsolatedKnowledgeContext(effectiveQuery);
+    if (commercialKbChunks.length > 0) {
+      contextSections.push(
+        `[BASES DE CONHECIMENTO OFICIAIS DE ${unit.nome}]\n` +
+          commercialKbChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
+      );
+    }
   } else if (intent === "fora_escopo") {
     contextSections.push(
       `[FORA DE ESCOPO]\nO assunto está fora do escopo do empreendimento (ex: clima, programação de código, curiosidades gerais). Recuse com leveza e cordialidade em 1 frase e traga o cliente de volta perguntando como pode ajudar sobre o ${unit.nome} (horários, lojas, eventos, cinema ou serviços).`,
@@ -720,6 +747,22 @@ export async function runCmsUnifiedAttendance(opts: {
           ragChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
       );
     }
+  }
+
+  // Garantia de vínculo da Base de Conhecimento antes da geração (para todas as intenções no escopo)
+  if (intent !== "fora_escopo" && !kbLookupExecuted && conversationPolicy.knowledgeBase.requireReferenceLookup) {
+    const extraKbChunks = await fetchIsolatedKnowledgeContext(effectiveQuery);
+    if (extraKbChunks.length > 0) {
+      contextSections.push(
+        `[BASES DE CONHECIMENTO OFICIAIS DE ${unit.nome}]\n` +
+          extraKbChunks.map((c, idx) => `[Bloco ${idx + 1}]: ${c.content}`).join("\n\n"),
+      );
+    }
+  }
+
+  // Flag explícita KB_EMPTY para impedir alucinações quando nenhuma base/trecho for retornado
+  if (intent !== "fora_escopo" && kbLookupFoundChunks === 0) {
+    contextSections.push(buildKbEmptyPromptSection(conversationPolicy));
   }
 
   // 5. Chamada ao modelo econômico Tier 1 (histórico limitado a 6 mensagens)
@@ -824,10 +867,6 @@ export async function runCmsUnifiedAttendance(opts: {
     // segue sem bloquear o atendimento
   }
 
-  const conversationPolicy = resolveAgentConversationPolicy(
-    (activeAgent?.guardrails as Record<string, unknown> | undefined) ??
-      (opts.baseAgent?.guardrails as Record<string, unknown> | undefined),
-  );
   const leadState: LeadIdentityState = {
     name: opts.contactContext?.contactName ?? null,
     companyOrSegment: opts.contactContext?.companyName ?? null,

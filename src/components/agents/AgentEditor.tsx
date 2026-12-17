@@ -43,6 +43,8 @@ import {
 } from "@/lib/agents/types";
 import {
   DEFAULT_CONVERSATION_POLICY,
+  exportConversationPolicyJson,
+  normalizeConversationPolicyInput,
   resolveAgentConversationPolicy,
   type AgentConversationPolicy,
 } from "@/lib/agents/conversation-policy";
@@ -166,6 +168,7 @@ export function AgentEditor({
     (initialSource.guardrails as Record<string, unknown> | undefined) ??
       (agent.guardrails as Record<string, unknown> | undefined),
   );
+  const [policyEnabled, setPolicyEnabled] = useState(initialPolicy.enabled);
   const [requireNameOnFirstTurn, setRequireNameOnFirstTurn] = useState(
     initialPolicy.requireNameOnFirstTurn,
   );
@@ -196,9 +199,12 @@ export function AgentEditor({
   const [requestRatingOnClose, setRequestRatingOnClose] = useState(
     initialPolicy.requestRatingOnClose,
   );
+  const [greetingPrompt, setGreetingPrompt] = useState(initialPolicy.greetingPrompt);
+  const [qualificationPrompt, setQualificationPrompt] = useState(initialPolicy.qualificationPrompt);
   const [closingRatingPrompt, setClosingRatingPrompt] = useState(
     initialPolicy.closingRatingPrompt,
   );
+  const [ratingThanks, setRatingThanks] = useState(initialPolicy.ratingThanks);
   const [suggestMeetingOnFinancial, setSuggestMeetingOnFinancial] = useState(
     initialPolicy.suggestMeetingOnFinancial,
   );
@@ -211,6 +217,28 @@ export function AgentEditor({
   const [highlightKeywords, setHighlightKeywords] = useState(
     initialPolicy.highlightKeywords.join(", "),
   );
+  const [kbRequireLookup, setKbRequireLookup] = useState(
+    initialPolicy.knowledgeBase.requireReferenceLookup,
+  );
+  const [kbStrictGrounding, setKbStrictGrounding] = useState(
+    initialPolicy.knowledgeBase.strictGrounding,
+  );
+  const [kbFallbackWhenMissing, setKbFallbackWhenMissing] = useState(
+    initialPolicy.knowledgeBase.fallbackWhenMissing,
+  );
+  const [stripRawMarkdown, setStripRawMarkdown] = useState(
+    initialPolicy.formatting.stripRawMarkdownSymbols,
+  );
+  const [boldClientName, setBoldClientName] = useState(initialPolicy.formatting.boldClientName);
+  const [autoBulletOptions, setAutoBulletOptions] = useState(
+    initialPolicy.formatting.autoBulletMultipleOptions,
+  );
+  const [highlightKeywordsColor, setHighlightKeywordsColor] = useState(
+    initialPolicy.formatting.highlightKeywordsColor,
+  );
+  const [showPolicyJsonEditor, setShowPolicyJsonEditor] = useState(false);
+  const [policyJsonDraft, setPolicyJsonDraft] = useState("");
+  const [policyJsonError, setPolicyJsonError] = useState<string | null>(null);
 
   function parseCsvKeywords(raw: string): string[] {
     return Array.from(
@@ -223,8 +251,40 @@ export function AgentEditor({
     );
   }
 
+  function applyPolicyToState(p: AgentConversationPolicy) {
+    setPolicyEnabled(p.enabled);
+    setRequireNameOnFirstTurn(p.requireNameOnFirstTurn);
+    setAlwaysAddressByName(p.alwaysAddressByName);
+    setRequireCompanySegmentAndEmail(p.requireCompanySegmentAndEmail);
+    setGatedTopicKeywords(p.gatedTopicKeywords.join(", "));
+    setDefaultMaxChars(p.defaultMaxChars);
+    setDetailedMaxChars(p.detailedMaxChars);
+    setConciseMaxChars(p.conciseMaxChars);
+    setDetailedKeywords(p.detailedKeywords.join(", "));
+    setConciseKeywords(p.conciseKeywords.join(", "));
+    setAlwaysEndWithQuestion(p.alwaysEndWithQuestion);
+    setClosingKeywords(p.closingKeywords.join(", "));
+    setRequestRatingOnClose(p.requestRatingOnClose);
+    setGreetingPrompt(p.greetingPrompt);
+    setQualificationPrompt(p.qualificationPrompt);
+    setClosingRatingPrompt(p.closingRatingPrompt);
+    setRatingThanks(p.ratingThanks);
+    setSuggestMeetingOnFinancial(p.suggestMeetingOnFinancial);
+    setFinancialKeywords(p.financialKeywords.join(", "));
+    setFinancialMeetingSuggestion(p.financialMeetingSuggestion);
+    setHighlightKeywords(p.highlightKeywords.join(", "));
+    setKbRequireLookup(p.knowledgeBase.requireReferenceLookup);
+    setKbStrictGrounding(p.knowledgeBase.strictGrounding);
+    setKbFallbackWhenMissing(p.knowledgeBase.fallbackWhenMissing);
+    setStripRawMarkdown(p.formatting.stripRawMarkdownSymbols);
+    setBoldClientName(p.formatting.boldClientName);
+    setAutoBulletOptions(p.formatting.autoBulletMultipleOptions);
+    setHighlightKeywordsColor(p.formatting.highlightKeywordsColor);
+  }
+
   function buildConversationPolicyPayload(): AgentConversationPolicy {
     return {
+      enabled: policyEnabled,
       requireNameOnFirstTurn,
       alwaysAddressByName,
       requireCompanySegmentAndEmail,
@@ -237,34 +297,54 @@ export function AgentEditor({
       alwaysEndWithQuestion,
       closingKeywords: parseCsvKeywords(closingKeywords),
       requestRatingOnClose,
+      greetingPrompt: greetingPrompt.trim() || DEFAULT_CONVERSATION_POLICY.greetingPrompt,
+      qualificationPrompt: qualificationPrompt.trim() || DEFAULT_CONVERSATION_POLICY.qualificationPrompt,
       closingRatingPrompt: closingRatingPrompt.trim() || DEFAULT_CONVERSATION_POLICY.closingRatingPrompt,
+      ratingThanks: ratingThanks.trim() || DEFAULT_CONVERSATION_POLICY.ratingThanks,
       suggestMeetingOnFinancial,
       financialKeywords: parseCsvKeywords(financialKeywords),
       financialMeetingSuggestion:
         financialMeetingSuggestion.trim() || DEFAULT_CONVERSATION_POLICY.financialMeetingSuggestion,
       highlightKeywords: parseCsvKeywords(highlightKeywords),
+      knowledgeBase: {
+        requireReferenceLookup: kbRequireLookup,
+        strictGrounding: kbStrictGrounding,
+        fallbackWhenMissing:
+          kbFallbackWhenMissing.trim() || DEFAULT_CONVERSATION_POLICY.knowledgeBase.fallbackWhenMissing,
+      },
+      formatting: {
+        stripRawMarkdownSymbols: stripRawMarkdown,
+        boldClientName,
+        autoBulletMultipleOptions: autoBulletOptions,
+        highlightKeywordsColor: /^#[0-9a-fA-F]{6}$/.test(highlightKeywordsColor)
+          ? highlightKeywordsColor
+          : DEFAULT_CONVERSATION_POLICY.formatting.highlightKeywordsColor,
+      },
     };
   }
 
   function handleResetConversationPolicyDefaults() {
-    setRequireNameOnFirstTurn(DEFAULT_CONVERSATION_POLICY.requireNameOnFirstTurn);
-    setAlwaysAddressByName(DEFAULT_CONVERSATION_POLICY.alwaysAddressByName);
-    setRequireCompanySegmentAndEmail(DEFAULT_CONVERSATION_POLICY.requireCompanySegmentAndEmail);
-    setGatedTopicKeywords(DEFAULT_CONVERSATION_POLICY.gatedTopicKeywords.join(", "));
-    setDefaultMaxChars(DEFAULT_CONVERSATION_POLICY.defaultMaxChars);
-    setDetailedMaxChars(DEFAULT_CONVERSATION_POLICY.detailedMaxChars);
-    setConciseMaxChars(DEFAULT_CONVERSATION_POLICY.conciseMaxChars);
-    setDetailedKeywords(DEFAULT_CONVERSATION_POLICY.detailedKeywords.join(", "));
-    setConciseKeywords(DEFAULT_CONVERSATION_POLICY.conciseKeywords.join(", "));
-    setAlwaysEndWithQuestion(DEFAULT_CONVERSATION_POLICY.alwaysEndWithQuestion);
-    setClosingKeywords(DEFAULT_CONVERSATION_POLICY.closingKeywords.join(", "));
-    setRequestRatingOnClose(DEFAULT_CONVERSATION_POLICY.requestRatingOnClose);
-    setClosingRatingPrompt(DEFAULT_CONVERSATION_POLICY.closingRatingPrompt);
-    setSuggestMeetingOnFinancial(DEFAULT_CONVERSATION_POLICY.suggestMeetingOnFinancial);
-    setFinancialKeywords(DEFAULT_CONVERSATION_POLICY.financialKeywords.join(", "));
-    setFinancialMeetingSuggestion(DEFAULT_CONVERSATION_POLICY.financialMeetingSuggestion);
-    setHighlightKeywords(DEFAULT_CONVERSATION_POLICY.highlightKeywords.join(", "));
+    applyPolicyToState(DEFAULT_CONVERSATION_POLICY);
     showToast("Padrões de conversação restaurados (salve ou publique para aplicar).");
+  }
+
+  function handleOpenPolicyJsonEditor() {
+    setPolicyJsonError(null);
+    setPolicyJsonDraft(JSON.stringify(exportConversationPolicyJson(buildConversationPolicyPayload()), null, 2));
+    setShowPolicyJsonEditor((prev) => !prev);
+  }
+
+  function handleApplyPolicyJson() {
+    try {
+      const parsed = JSON.parse(policyJsonDraft) as unknown;
+      const normalized = normalizeConversationPolicyInput(parsed);
+      applyPolicyToState(normalized);
+      setPolicyJsonError(null);
+      setShowPolicyJsonEditor(false);
+      showToast("Configuração JSON aplicada aos campos (salve ou publique para gravar no agente).");
+    } catch {
+      setPolicyJsonError("JSON inválido. Verifique aspas, vírgulas e chaves antes de aplicar.");
+    }
   }
 
   // Modal de Publicação
@@ -901,13 +981,105 @@ export function AgentEditor({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleResetConversationPolicyDefaults}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
-              >
-                <RotateCcw className="h-3 w-3" /> Restaurar padrões
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenPolicyJsonEditor}
+                  className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50/70 px-2.5 py-1.5 text-[11px] font-medium text-brand-700 hover:bg-brand-100"
+                >
+                  <FileText className="h-3 w-3" /> {showPolicyJsonEditor ? "Fechar JSON" : "Importar / Exportar JSON"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetConversationPolicyDefaults}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
+                >
+                  <RotateCcw className="h-3 w-3" /> Restaurar padrões
+                </button>
+              </div>
+            </div>
+
+            {showPolicyJsonEditor && (
+              <div className="space-y-2.5 rounded-xl border border-brand-200 bg-brand-50/30 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-brand-900">
+                    Configuração em JSON (knowledgeBase + conversationPolicy)
+                  </p>
+                  <span className="text-[11px] text-zinc-500">
+                    Cole um JSON de configuração para aplicar nos campos abaixo ou copie o JSON atual.
+                  </span>
+                </div>
+                <textarea
+                  rows={10}
+                  value={policyJsonDraft}
+                  onChange={(e) => setPolicyJsonDraft(e.target.value)}
+                  className="input w-full font-mono text-[11px] leading-relaxed bg-white"
+                  spellCheck={false}
+                />
+                {policyJsonError && (
+                  <p className="text-xs font-medium text-red-600">{policyJsonError}</p>
+                )}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(policyJsonDraft);
+                      showToast("JSON copiado para a área de transferência.");
+                    }}
+                    className="btn-secondary text-xs"
+                  >
+                    Copiar JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyPolicyJson}
+                    className="btn-primary text-xs"
+                  >
+                    Aplicar JSON no editor
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Base de Conhecimento & Anti-Alucinação */}
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              <p className="text-xs font-bold text-zinc-800">Base de Conhecimento &amp; Anti-Alucinação (Grounding)</p>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={kbRequireLookup}
+                    onChange={(e) => setKbRequireLookup(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-brand-600"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Consultar Base de Conhecimento antes de responder</strong>
+                    <span className="text-[11px] text-zinc-500">Garante busca ativa nas bases vinculadas em todas as intenções no escopo.</span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={kbStrictGrounding}
+                    onChange={(e) => setKbStrictGrounding(e.target.checked)}
+                    className="mt-0.5 rounded border-zinc-300 text-brand-600"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Modo anti-alucinação rigoroso (KB_EMPTY)</strong>
+                    <span className="text-[11px] text-zinc-500">Quando a base retornar vazia, bloqueia respostas inventadas e usa o fallback oficial.</span>
+                  </span>
+                </label>
+              </div>
+              <div>
+                <label className="label text-xs">Mensagem padrão quando a informação não constar na base</label>
+                <input
+                  type="text"
+                  value={kbFallbackWhenMissing}
+                  onChange={(e) => setKbFallbackWhenMissing(e.target.value)}
+                  className="input w-full text-xs"
+                />
+              </div>
             </div>
 
             {/* Identificação e Qualificação do Lead */}
@@ -961,8 +1133,29 @@ export function AgentEditor({
                   value={gatedTopicKeywords}
                   onChange={(e) => setGatedTopicKeywords(e.target.value)}
                   className="input w-full text-xs"
-                  placeholder="loja, lojas, quiosque, locação, disponíveis, espaço comercial..."
+                  placeholder="loja, lojas, unidade, suc, quiosque, locação, disponíveis, espaço comercial..."
                 />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label text-xs">Mensagem de referência — Saudação &amp; pedido de nome (1ª interação)</label>
+                  <textarea
+                    rows={2}
+                    value={greetingPrompt}
+                    onChange={(e) => setGreetingPrompt(e.target.value)}
+                    className="input w-full text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">Mensagem de referência — Qualificação antes de lojas</label>
+                  <textarea
+                    rows={2}
+                    value={qualificationPrompt}
+                    onChange={(e) => setQualificationPrompt(e.target.value)}
+                    className="input w-full text-xs"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1070,14 +1263,25 @@ export function AgentEditor({
                 />
               </div>
 
-              <div>
-                <label className="label text-xs">Mensagem orientadora de pedido de avaliação</label>
-                <input
-                  type="text"
-                  value={closingRatingPrompt}
-                  onChange={(e) => setClosingRatingPrompt(e.target.value)}
-                  className="input w-full text-xs"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label text-xs">Mensagem orientadora de pedido de avaliação</label>
+                  <textarea
+                    rows={2}
+                    value={closingRatingPrompt}
+                    onChange={(e) => setClosingRatingPrompt(e.target.value)}
+                    className="input w-full text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">Mensagem de agradecimento após receber a avaliação</label>
+                  <textarea
+                    rows={2}
+                    value={ratingThanks}
+                    onChange={(e) => setRatingThanks(e.target.value)}
+                    className="input w-full text-xs"
+                  />
+                </div>
               </div>
             </div>
 

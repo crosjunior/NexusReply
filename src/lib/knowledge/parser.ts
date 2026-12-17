@@ -128,10 +128,10 @@ export function parseAndChunkContent(
     total_characters: clean.length,
     total_sections: sections.length,
     metadata: extraMeta,
+    ...(storeInlineContent ? { fullText: clean } : {}),
     sections: sections.map((s, idx) => ({
       index: idx + 1,
       heading: s.heading,
-      ...(storeInlineContent ? { content: s.text } : {}),
       word_count: s.text.split(/\s+/).length,
     })),
   };

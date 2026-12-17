@@ -5,7 +5,29 @@
  * Módulo puro (sem "server-only") para reuso no cliente (AgentEditor), runtime e testes.
  */
 
+export interface AgentKnowledgeBasePolicy {
+  /** Exigir consulta explícita às bases de conhecimento vinculadas antes de gerar a resposta. */
+  requireReferenceLookup: boolean;
+  /** Impedir respostas inventadas quando a informação não constar na base (injeta flag KB_EMPTY). */
+  strictGrounding: boolean;
+  /** Mensagem padrão quando a base de conhecimento não contiver a informação solicitada. */
+  fallbackWhenMissing: string;
+}
+
+export interface AgentFormattingPolicy {
+  /** Remover símbolos crus de markdown (**, *, #) antes de exibir. */
+  stripRawMarkdownSymbols: boolean;
+  /** Exibir o nome do cliente/lead sempre em negrito. */
+  boldClientName: boolean;
+  /** Converter múltiplas opções automaticamente em tópicos. */
+  autoBulletMultipleOptions: boolean;
+  /** Cor hexadecimal de destaque para palavras-chave no chat web. */
+  highlightKeywordsColor: string;
+}
+
 export interface AgentConversationPolicy {
+  /** Ativa/desativa a política estruturada de conversação. */
+  enabled: boolean;
   /** Cumprimentar e perguntar o nome na primeira interação, usando o nome dali em diante. */
   requireNameOnFirstTurn: boolean;
   /** Sempre chamar o cliente/lead pelo nome após identificado. */
@@ -30,8 +52,14 @@ export interface AgentConversationPolicy {
   closingKeywords: string[];
   /** Ao encerrar, finalizar com respeito e solicitar avaliação do atendimento. */
   requestRatingOnClose: boolean;
+  /** Texto orientador de saudação e pedido de nome na 1ª interação. */
+  greetingPrompt: string;
+  /** Texto orientador para qualificação (empresa/segmento + e-mail) antes de detalhar lojas. */
+  qualificationPrompt: string;
   /** Texto orientador para o pedido de avaliação no encerramento. */
   closingRatingPrompt: string;
+  /** Mensagem de agradecimento após o lead enviar a nota de avaliação (1 a 5). */
+  ratingThanks: string;
   /** Sugerir reunião automaticamente para dúvidas financeiras / preços / negociação. */
   suggestMeetingOnFinancial: boolean;
   /** Palavras/frases financeiras, de preço, condições ou estratégia de negociação. */
@@ -40,29 +68,54 @@ export interface AgentConversationPolicy {
   financialMeetingSuggestion: string;
   /** Palavras-chave extras destacadas em azul nas mensagens do chat web. */
   highlightKeywords: string[];
+  /** Política de consulta obrigatória e anti-alucinação na Base de Conhecimento. */
+  knowledgeBase: AgentKnowledgeBasePolicy;
+  /** Preferências de formatação visual no chat web e Inbox. */
+  formatting: AgentFormattingPolicy;
 }
 
+export const DEFAULT_KNOWLEDGE_BASE_POLICY: AgentKnowledgeBasePolicy = {
+  requireReferenceLookup: true,
+  strictGrounding: true,
+  fallbackWhenMissing:
+    "Não tenho essa confirmação na nossa base oficial no momento, mas posso alinhar esse detalhe com o time comercial em uma reunião.",
+};
+
+export const DEFAULT_FORMATTING_POLICY: AgentFormattingPolicy = {
+  stripRawMarkdownSymbols: true,
+  boldClientName: true,
+  autoBulletMultipleOptions: true,
+  highlightKeywordsColor: "#2563EB",
+};
+
 export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
+  enabled: true,
   requireNameOnFirstTurn: true,
   alwaysAddressByName: true,
   requireCompanySegmentAndEmail: true,
   gatedTopicKeywords: [
     "loja",
     "lojas",
-    "quiosque",
-    "quiosques",
-    "espaço comercial",
-    "espaco comercial",
-    "disponíveis",
-    "disponiveis",
-    "locação",
-    "locacao",
-    "alugar",
-    "abrir loja",
-    "ponto comercial",
     "unidade",
     "unidades",
+    "suc",
+    "ponto comercial",
+    "espaço",
+    "espaço comercial",
     "metragem",
+    "pavimento",
+    "piso",
+    "planta",
+    "disponível",
+    "disponibilidade",
+    "âncora",
+    "satélite",
+    "megaloja",
+    "quiosque",
+    "quiosques",
+    "locação",
+    "alugar",
+    "abrir loja",
     "mix",
   ],
   defaultMaxChars: 600,
@@ -70,27 +123,22 @@ export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
   conciseMaxChars: 400,
   detailedKeywords: [
     "me dê mais detalhes",
-    "me de mais detalhes",
-    "mais detalhes",
-    "detalhada",
-    "detalhado",
     "me fale mais",
     "fale mais sobre",
-    "explique melhor",
-    "aprofunde",
+    "detalhada",
+    "detalhado",
     "mais informações",
-    "mais informacoes",
+    "aprofundar",
+    "explique melhor",
   ],
   conciseKeywords: [
     "seja sucinto",
     "sucinto",
-    "sucinta",
     "resumo",
     "resumido",
-    "resumida",
-    "mais curto",
     "curto",
-    "breve",
+    "bem breve",
+    "objetivo",
     "direto ao ponto",
   ],
   alwaysEndWithQuestion: true,
@@ -98,62 +146,71 @@ export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
     "ok",
     "era somente isso",
     "era só isso",
-    "era so isso",
-    "somente isso",
-    "só isso",
-    "so isso",
-    "nada mais",
     "obrigado",
     "obrigada",
-    "muito obrigado",
-    "muito obrigada",
     "valeu",
     "tudo certo",
-    "já me ajudou",
-    "ja me ajudou",
-    "encerrar",
-    "finalizar",
     "tchau",
     "até mais",
-    "ate mais",
+    "encerrar",
+    "por enquanto é só",
+    "somente isso",
+    "só isso",
+    "nada mais",
+    "finalizar",
   ],
   requestRatingOnClose: true,
+  greetingPrompt:
+    "Olá! Seja muito bem-vindo ao nosso atendimento. Será um prazer ajudar você hoje. Para começarmos de forma personalizada, como posso chamar você?",
+  qualificationPrompt:
+    "Antes de eu detalhar as opções de lojas e espaços disponíveis, para preparar um atendimento sob medida para o seu perfil, você poderia me informar o nome da sua empresa ou segmento de atuação e o seu melhor e-mail?",
   closingRatingPrompt:
-    "Gostaria de lhe pedir sua contribuição para nossa avaliação de atendimento. De 1 a 5 estrelas, como você avalia a nossa conversa de hoje? Sua opinião faz toda a diferença para continuarmos melhorando!",
+    "Fico à disposição sempre que precisar! Antes de encerrarmos, você poderia avaliar o nosso atendimento de 1 a 5 estrelas? Obrigado e excelente dia!",
+  ratingThanks:
+    "Muito obrigado pela sua avaliação! Sempre que precisar de apoio, será um prazer atender você.",
   suggestMeetingOnFinancial: true,
   financialKeywords: [
     "preço",
-    "preco",
-    "preços",
-    "precos",
     "valor",
     "valores",
     "quanto custa",
     "aluguel",
+    "cdu",
+    "custo de ocupação",
     "condições",
-    "condicoes",
-    "condição",
-    "condicao",
     "financeiro",
-    "financeira",
-    "investimento",
-    "tabela",
-    "luvas",
-    "condomínio",
-    "condominio",
+    "pagamento",
     "desconto",
+    "carência",
     "negociação",
-    "negociacao",
-    "estratégia",
-    "estrategia",
     "proposta",
+    "estratégia comercial",
+    "condição comercial",
+    "investimento",
+    "condomínio",
     "orçamento",
-    "orcamento",
-    "contrato comercial",
   ],
   financialMeetingSuggestion:
-    "Os valores e condições comerciais variam conforme a metragem, o piso e o posicionamento da loja. Para entendermos o melhor formato para você e verificarmos se faz sentido avançar para uma reunião comercial, me conta um pouco mais sobre o seu projeto?",
-  highlightKeywords: [],
+    "Como valores de CDU, Custo de Ocupação e condições comerciais variam conforme a metragem, o pavimento e a estratégia da unidade, nossa equipe comercial apresenta esses detalhes sob medida em reunião. Você prefere videochamada ou visita presencial?",
+  highlightKeywords: [
+    "Expansão",
+    "ABL",
+    "SUC",
+    "CDU",
+    "Custo de Ocupação",
+    "FPP",
+    "IGP-DI",
+    "IGP-M",
+    "IPC/FGV",
+    "Caderno Técnico",
+    "em osso",
+    "reunião",
+    "videochamada",
+    "estande",
+    "1 a 5 estrelas",
+  ],
+  knowledgeBase: { ...DEFAULT_KNOWLEDGE_BASE_POLICY },
+  formatting: { ...DEFAULT_FORMATTING_POLICY },
 };
 
 function sanitizeKeywordList(raw: unknown, fallback: string[]): string[] {
@@ -181,6 +238,231 @@ function clampNumber(raw: unknown, fallback: number, min: number, max: number): 
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
+function cloneDefaultPolicy(): AgentConversationPolicy {
+  return {
+    ...DEFAULT_CONVERSATION_POLICY,
+    gatedTopicKeywords: [...DEFAULT_CONVERSATION_POLICY.gatedTopicKeywords],
+    detailedKeywords: [...DEFAULT_CONVERSATION_POLICY.detailedKeywords],
+    conciseKeywords: [...DEFAULT_CONVERSATION_POLICY.conciseKeywords],
+    closingKeywords: [...DEFAULT_CONVERSATION_POLICY.closingKeywords],
+    financialKeywords: [...DEFAULT_CONVERSATION_POLICY.financialKeywords],
+    highlightKeywords: [...DEFAULT_CONVERSATION_POLICY.highlightKeywords],
+    knowledgeBase: { ...DEFAULT_KNOWLEDGE_BASE_POLICY },
+    formatting: { ...DEFAULT_FORMATTING_POLICY },
+  };
+}
+
+/**
+ * Converte tanto o formato interno plano (`AgentConversationPolicy`) quanto o JSON estruturado
+ * (`{ knowledgeBase, conversationPolicy: { charLimits, keywords, highlightBlueKeywords, formatting, messages } }`)
+ * em um objeto `AgentConversationPolicy` completo com defaults garantidos.
+ */
+export function normalizeConversationPolicyInput(
+  input: unknown,
+  rootKnowledgeBase?: unknown,
+): AgentConversationPolicy {
+  const defaults = cloneDefaultPolicy();
+  if (!input || typeof input !== "object") {
+    if (!rootKnowledgeBase || typeof rootKnowledgeBase !== "object") return defaults;
+  }
+
+  const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  // Se o chamador passou o envelope raiz `{ knowledgeBase, conversationPolicy }`
+  const nestedPolicy =
+    obj.conversationPolicy && typeof obj.conversationPolicy === "object"
+      ? (obj.conversationPolicy as Record<string, unknown>)
+      : obj;
+  const rawKb =
+    (obj.knowledgeBase && typeof obj.knowledgeBase === "object"
+      ? (obj.knowledgeBase as Record<string, unknown>)
+      : nestedPolicy.knowledgeBase && typeof nestedPolicy.knowledgeBase === "object"
+        ? (nestedPolicy.knowledgeBase as Record<string, unknown>)
+        : rootKnowledgeBase && typeof rootKnowledgeBase === "object"
+          ? (rootKnowledgeBase as Record<string, unknown>)
+          : null);
+
+  const charLimits =
+    nestedPolicy.charLimits && typeof nestedPolicy.charLimits === "object"
+      ? (nestedPolicy.charLimits as Record<string, unknown>)
+      : {};
+  const keywords =
+    nestedPolicy.keywords && typeof nestedPolicy.keywords === "object"
+      ? (nestedPolicy.keywords as Record<string, unknown>)
+      : {};
+  const messages =
+    nestedPolicy.messages && typeof nestedPolicy.messages === "object"
+      ? (nestedPolicy.messages as Record<string, unknown>)
+      : {};
+  const formatting =
+    nestedPolicy.formatting && typeof nestedPolicy.formatting === "object"
+      ? (nestedPolicy.formatting as Record<string, unknown>)
+      : {};
+
+  const pickBool = (val: unknown, fallback: boolean) => (typeof val === "boolean" ? val : fallback);
+  const pickStr = (val: unknown, fallback: string) =>
+    typeof val === "string" && val.trim() ? val.trim() : fallback;
+
+  const rawHighlights =
+    nestedPolicy.highlightKeywords !== undefined
+      ? nestedPolicy.highlightKeywords
+      : nestedPolicy.highlightBlueKeywords;
+
+  const hexColor = pickStr(formatting.highlightKeywordsColor, DEFAULT_FORMATTING_POLICY.highlightKeywordsColor);
+  const safeHexColor = /^#[0-9a-fA-F]{6}$/.test(hexColor)
+    ? hexColor
+    : DEFAULT_FORMATTING_POLICY.highlightKeywordsColor;
+
+  return {
+    enabled: pickBool(nestedPolicy.enabled, defaults.enabled),
+    requireNameOnFirstTurn: pickBool(
+      nestedPolicy.requireNameOnFirstTurn ?? nestedPolicy.askNameFirst,
+      defaults.requireNameOnFirstTurn,
+    ),
+    alwaysAddressByName: pickBool(
+      nestedPolicy.alwaysAddressByName ?? nestedPolicy.alwaysUseClientName,
+      defaults.alwaysAddressByName,
+    ),
+    requireCompanySegmentAndEmail: pickBool(
+      nestedPolicy.requireCompanySegmentAndEmail ?? nestedPolicy.requireQualificationBeforeStoreInfo,
+      defaults.requireCompanySegmentAndEmail,
+    ),
+    gatedTopicKeywords: sanitizeKeywordList(
+      nestedPolicy.gatedTopicKeywords ?? keywords.storeInfoGate,
+      defaults.gatedTopicKeywords,
+    ),
+    defaultMaxChars: clampNumber(
+      nestedPolicy.defaultMaxChars ?? charLimits.defaultMax,
+      defaults.defaultMaxChars,
+      200,
+      1500,
+    ),
+    detailedMaxChars: clampNumber(
+      nestedPolicy.detailedMaxChars ?? charLimits.detailedMax,
+      defaults.detailedMaxChars,
+      400,
+      2400,
+    ),
+    conciseMaxChars: clampNumber(
+      nestedPolicy.conciseMaxChars ?? charLimits.conciseMax,
+      defaults.conciseMaxChars,
+      150,
+      800,
+    ),
+    detailedKeywords: sanitizeKeywordList(
+      nestedPolicy.detailedKeywords ?? keywords.detailed,
+      defaults.detailedKeywords,
+    ),
+    conciseKeywords: sanitizeKeywordList(
+      nestedPolicy.conciseKeywords ?? keywords.concise,
+      defaults.conciseKeywords,
+    ),
+    alwaysEndWithQuestion: pickBool(nestedPolicy.alwaysEndWithQuestion, defaults.alwaysEndWithQuestion),
+    closingKeywords: sanitizeKeywordList(
+      nestedPolicy.closingKeywords ?? keywords.closing,
+      defaults.closingKeywords,
+    ),
+    requestRatingOnClose: pickBool(nestedPolicy.requestRatingOnClose, defaults.requestRatingOnClose),
+    greetingPrompt: pickStr(nestedPolicy.greetingPrompt ?? messages.greetingPrompt, defaults.greetingPrompt),
+    qualificationPrompt: pickStr(
+      nestedPolicy.qualificationPrompt ?? messages.qualificationPrompt,
+      defaults.qualificationPrompt,
+    ),
+    closingRatingPrompt: pickStr(
+      nestedPolicy.closingRatingPrompt ?? messages.closingRatingPrompt,
+      defaults.closingRatingPrompt,
+    ),
+    ratingThanks: pickStr(nestedPolicy.ratingThanks ?? messages.ratingThanks, defaults.ratingThanks),
+    suggestMeetingOnFinancial: pickBool(
+      nestedPolicy.suggestMeetingOnFinancial,
+      defaults.suggestMeetingOnFinancial,
+    ),
+    financialKeywords: sanitizeKeywordList(
+      nestedPolicy.financialKeywords ?? keywords.pricingAndNegotiation,
+      defaults.financialKeywords,
+    ),
+    financialMeetingSuggestion: pickStr(
+      nestedPolicy.financialMeetingSuggestion ?? messages.meetingSuggestion,
+      defaults.financialMeetingSuggestion,
+    ),
+    highlightKeywords:
+      rawHighlights !== undefined
+        ? sanitizeOptionalKeywordList(rawHighlights)
+        : [...defaults.highlightKeywords],
+    knowledgeBase: {
+      requireReferenceLookup: pickBool(
+        rawKb?.requireReferenceLookup,
+        DEFAULT_KNOWLEDGE_BASE_POLICY.requireReferenceLookup,
+      ),
+      strictGrounding: pickBool(rawKb?.strictGrounding, DEFAULT_KNOWLEDGE_BASE_POLICY.strictGrounding),
+      fallbackWhenMissing: pickStr(
+        rawKb?.fallbackWhenMissing,
+        DEFAULT_KNOWLEDGE_BASE_POLICY.fallbackWhenMissing,
+      ),
+    },
+    formatting: {
+      stripRawMarkdownSymbols: pickBool(
+        formatting.stripRawMarkdownSymbols,
+        DEFAULT_FORMATTING_POLICY.stripRawMarkdownSymbols,
+      ),
+      boldClientName: pickBool(formatting.boldClientName, DEFAULT_FORMATTING_POLICY.boldClientName),
+      autoBulletMultipleOptions: pickBool(
+        formatting.autoBulletMultipleOptions,
+        DEFAULT_FORMATTING_POLICY.autoBulletMultipleOptions,
+      ),
+      highlightKeywordsColor: safeHexColor,
+    },
+  };
+}
+
+/**
+ * Serializa a política de conversação no formato JSON estruturado padrão (para exportar/editar no AgentEditor).
+ */
+export function exportConversationPolicyJson(policy: AgentConversationPolicy): Record<string, unknown> {
+  return {
+    knowledgeBase: {
+      requireReferenceLookup: policy.knowledgeBase.requireReferenceLookup,
+      strictGrounding: policy.knowledgeBase.strictGrounding,
+      fallbackWhenMissing: policy.knowledgeBase.fallbackWhenMissing,
+    },
+    conversationPolicy: {
+      enabled: policy.enabled,
+      askNameFirst: policy.requireNameOnFirstTurn,
+      alwaysUseClientName: policy.alwaysAddressByName,
+      requireQualificationBeforeStoreInfo: policy.requireCompanySegmentAndEmail,
+      requiredQualificationFields: ["company_or_segment", "email"],
+      alwaysEndWithQuestion: policy.alwaysEndWithQuestion,
+      persistAllMessagesToInbox: true,
+      persistInitialGreetingToInbox: true,
+      charLimits: {
+        defaultMax: policy.defaultMaxChars,
+        detailedMax: policy.detailedMaxChars,
+        conciseMax: policy.conciseMaxChars,
+      },
+      keywords: {
+        detailed: policy.detailedKeywords,
+        concise: policy.conciseKeywords,
+        closing: policy.closingKeywords,
+        pricingAndNegotiation: policy.financialKeywords,
+        storeInfoGate: policy.gatedTopicKeywords,
+      },
+      highlightBlueKeywords: policy.highlightKeywords,
+      formatting: {
+        stripRawMarkdownSymbols: policy.formatting.stripRawMarkdownSymbols,
+        boldClientName: policy.formatting.boldClientName,
+        autoBulletMultipleOptions: policy.formatting.autoBulletMultipleOptions,
+        highlightKeywordsColor: policy.formatting.highlightKeywordsColor,
+      },
+      messages: {
+        greetingPrompt: policy.greetingPrompt,
+        qualificationPrompt: policy.qualificationPrompt,
+        meetingSuggestion: policy.financialMeetingSuggestion,
+        closingRatingPrompt: policy.closingRatingPrompt,
+        ratingThanks: policy.ratingThanks,
+      },
+    },
+  };
+}
+
 /**
  * Resolve a política de conversação a partir do `guardrails` do agente,
  * garantindo que todos os agentes herdem os padrões recomendados mesmo sem configuração prévia.
@@ -188,68 +470,27 @@ function clampNumber(raw: unknown, fallback: number, min: number, max: number): 
 export function resolveAgentConversationPolicy(
   guardrails?: Record<string, unknown> | null,
 ): AgentConversationPolicy {
-  const raw = (guardrails?.conversation_policy ??
+  const raw =
+    guardrails?.conversation_policy ??
     guardrails?.conversationPolicy ??
-    null) as Partial<AgentConversationPolicy> | null;
+    null;
+  return normalizeConversationPolicyInput(raw, guardrails?.knowledgeBase ?? guardrails?.knowledge_base);
+}
 
-  if (!raw || typeof raw !== "object") {
-    return {
-      ...DEFAULT_CONVERSATION_POLICY,
-      gatedTopicKeywords: [...DEFAULT_CONVERSATION_POLICY.gatedTopicKeywords],
-      detailedKeywords: [...DEFAULT_CONVERSATION_POLICY.detailedKeywords],
-      conciseKeywords: [...DEFAULT_CONVERSATION_POLICY.conciseKeywords],
-      closingKeywords: [...DEFAULT_CONVERSATION_POLICY.closingKeywords],
-      financialKeywords: [...DEFAULT_CONVERSATION_POLICY.financialKeywords],
-      highlightKeywords: [...DEFAULT_CONVERSATION_POLICY.highlightKeywords],
-    };
-  }
-
-  return {
-    requireNameOnFirstTurn:
-      typeof raw.requireNameOnFirstTurn === "boolean"
-        ? raw.requireNameOnFirstTurn
-        : DEFAULT_CONVERSATION_POLICY.requireNameOnFirstTurn,
-    alwaysAddressByName:
-      typeof raw.alwaysAddressByName === "boolean"
-        ? raw.alwaysAddressByName
-        : DEFAULT_CONVERSATION_POLICY.alwaysAddressByName,
-    requireCompanySegmentAndEmail:
-      typeof raw.requireCompanySegmentAndEmail === "boolean"
-        ? raw.requireCompanySegmentAndEmail
-        : DEFAULT_CONVERSATION_POLICY.requireCompanySegmentAndEmail,
-    gatedTopicKeywords: sanitizeKeywordList(
-      raw.gatedTopicKeywords,
-      DEFAULT_CONVERSATION_POLICY.gatedTopicKeywords,
-    ),
-    defaultMaxChars: clampNumber(raw.defaultMaxChars, DEFAULT_CONVERSATION_POLICY.defaultMaxChars, 200, 1500),
-    detailedMaxChars: clampNumber(raw.detailedMaxChars, DEFAULT_CONVERSATION_POLICY.detailedMaxChars, 400, 2400),
-    conciseMaxChars: clampNumber(raw.conciseMaxChars, DEFAULT_CONVERSATION_POLICY.conciseMaxChars, 150, 800),
-    detailedKeywords: sanitizeKeywordList(raw.detailedKeywords, DEFAULT_CONVERSATION_POLICY.detailedKeywords),
-    conciseKeywords: sanitizeKeywordList(raw.conciseKeywords, DEFAULT_CONVERSATION_POLICY.conciseKeywords),
-    alwaysEndWithQuestion:
-      typeof raw.alwaysEndWithQuestion === "boolean"
-        ? raw.alwaysEndWithQuestion
-        : DEFAULT_CONVERSATION_POLICY.alwaysEndWithQuestion,
-    closingKeywords: sanitizeKeywordList(raw.closingKeywords, DEFAULT_CONVERSATION_POLICY.closingKeywords),
-    requestRatingOnClose:
-      typeof raw.requestRatingOnClose === "boolean"
-        ? raw.requestRatingOnClose
-        : DEFAULT_CONVERSATION_POLICY.requestRatingOnClose,
-    closingRatingPrompt:
-      typeof raw.closingRatingPrompt === "string" && raw.closingRatingPrompt.trim()
-        ? raw.closingRatingPrompt.trim()
-        : DEFAULT_CONVERSATION_POLICY.closingRatingPrompt,
-    suggestMeetingOnFinancial:
-      typeof raw.suggestMeetingOnFinancial === "boolean"
-        ? raw.suggestMeetingOnFinancial
-        : DEFAULT_CONVERSATION_POLICY.suggestMeetingOnFinancial,
-    financialKeywords: sanitizeKeywordList(raw.financialKeywords, DEFAULT_CONVERSATION_POLICY.financialKeywords),
-    financialMeetingSuggestion:
-      typeof raw.financialMeetingSuggestion === "string" && raw.financialMeetingSuggestion.trim()
-        ? raw.financialMeetingSuggestion.trim()
-        : DEFAULT_CONVERSATION_POLICY.financialMeetingSuggestion,
-    highlightKeywords: sanitizeOptionalKeywordList(raw.highlightKeywords),
-  };
+/**
+ * Constrói o bloco explícito `KB_EMPTY` para o prompt de sistema quando a consulta à Base
+ * de Conhecimento retorna vazia ou o agente não possui bases vinculadas.
+ */
+export function buildKbEmptyPromptSection(policy: AgentConversationPolicy): string {
+  const fallbackMsg = policy.knowledgeBase.fallbackWhenMissing;
+  return [
+    "=== STATUS DA BASE DE CONHECIMENTO: [KB_EMPTY] ===",
+    "FLAG DE SISTEMA: KB_EMPTY = TRUE (nenhum documento ou trecho correspondente foi retornado na Base de Conhecimento vinculada a este agente).",
+    policy.knowledgeBase.strictGrounding
+      ? `REGRA CRÍTICA ANTI-ALUCINAÇÃO (STRICT GROUNDING): NUNCA invente datas de inauguração, preços, valores de CDU/aluguel, índices contratuais (IGP-DI/IGP-M/IPCA), metragens, lojas, telefones ou regras que não constem explicitamente no contexto acima. Se a resposta depender de dados da base oficial, responda com transparência usando como referência: "${fallbackMsg}"`
+      : `Atenção: não houve retorno da Base de Conhecimento para esta consulta. Evite afirmar detalhes específicos não confirmados no contexto acima.`,
+    "==================================================",
+  ].join("\n");
 }
 
 function normalizeMatchText(text: string): string {
@@ -434,7 +675,9 @@ export function buildConversationPolicyPromptSection(opts: {
   if (evaluation.needsName) {
     lines.push(
       `1. IDENTIFICAÇÃO OBRIGATÓRIA DO NOME: O cliente ainda NÃO informou o nome. ${
-        isFirstTurn ? "Esta é a primeira interação: cumprimente com cordialidade e " : "Antes de prosseguir, "
+        isFirstTurn
+          ? `Esta é a primeira interação: cumprimente com cordialidade (referência: "${policy.greetingPrompt}") e `
+          : "Antes de prosseguir, "
       }pergunte o nome dele com gentileza e atenção.${
         evaluation.touchesGatedTopic
           ? " Como ele perguntou sobre lojas/unidades, NÃO forneça ainda detalhes sobre lojas — primeiro acolha o interesse e peça o nome dele (e informe que, para enviar os detalhes das lojas, também precisará da empresa ou segmento e e-mail)."
@@ -452,7 +695,7 @@ export function buildConversationPolicyPromptSection(opts: {
       .filter((f) => f !== "nome")
       .join(" e ");
     lines.push(
-      `2. QUALIFICAÇÃO ANTES DE DETALHAR LOJAS/UNIDADES: O cliente perguntou sobre lojas/espaços, mas ainda falta informar: **${missingStr}**. NÃO forneça detalhes ou lista de lojas ainda — chame ${firstName ? `**${firstName}**` : "o cliente"} pelo nome, demonstre atenção ao interesse e solicite gentilmente ${missingStr} para continuar com as informações personalizadas.`,
+      `2. QUALIFICAÇÃO ANTES DE DETALHAR LOJAS/UNIDADES: O cliente perguntou sobre lojas/espaços, mas ainda falta informar: **${missingStr}**. NÃO forneça detalhes ou lista de lojas ainda — chame ${firstName ? `**${firstName}**` : "o cliente"} pelo nome, demonstre atenção ao interesse e solicite gentilmente ${missingStr} para continuar com as informações personalizadas. Referência: "${policy.qualificationPrompt}"`,
     );
   } else if (hasName && (lead.companyOrSegment || lead.email)) {
     lines.push(
@@ -500,14 +743,14 @@ export function buildConversationPolicyPromptSection(opts: {
     );
   }
 
-  // 6. Formatação limpa (sem asteriscos feios no chat web)
+  // 6. Formatação limpa (sem asteriscos feios nem marcadores proprietários inventados no chat web)
   if (channel === "webchat") {
     lines.push(
-      `6. FORMATAÇÃO DO CHAT WEB: Escreva em parágrafos curtos e agradáveis. Use **palavra-chave** apenas nos termos mais importantes (o chat renderiza esses destaques em azul sem mostrar asteriscos) e no nome do cliente (renderizado em negrito). Quando listar 2 ou mais opções, use tópicos iniciados por "• " (um por linha). NUNCA use títulos markdown (###) nem asteriscos soltos.`,
+      `6. FORMATAÇÃO DO CHAT WEB: Escreva em parágrafos curtos e agradáveis. Use **palavra-chave** apenas nos termos mais importantes (o chat renderiza esses destaques em azul sem mostrar asteriscos) e no nome do cliente (renderizado em negrito). Quando listar 2 ou mais opções, use tópicos iniciados por "• " (um por linha). NUNCA use títulos markdown (###), asteriscos soltos nem marcadores inventados como [[azul]], [[negrito]] ou tags HTML.`,
     );
   } else if (channel === "whatsapp") {
     lines.push(
-      `6. FORMATAÇÃO WHATSAPP: Use parágrafos curtos, tópicos com "• " quando houver várias opções e apenas asterisco simples (*termo*) para destaques (nunca asterisco duplo **).`,
+      `6. FORMATAÇÃO WHATSAPP: Use parágrafos curtos, tópicos com "• " quando houver várias opções e apenas asterisco simples (*termo*) para destaques (nunca asterisco duplo ** nem marcadores inventados).`,
     );
   }
 
@@ -632,27 +875,68 @@ export function extractLeadDetailsFromUserMessage(opts: {
 }
 
 /**
- * Garante o teto de caracteres sem quebrar palavras ou deixar marcações `**` abertas.
+ * Extrai a última pergunta final de uma resposta (seja último parágrafo ou última frase terminada em `?`).
+ */
+function splitTrailingQuestion(clean: string, maxChars: number): { body: string; question: string } | null {
+  const maxQuestionLen = Math.floor(maxChars * 0.4);
+
+  // Caso 1: último parágrafo inteiro termina com "?"
+  const paragraphs = clean.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  if (paragraphs.length > 1) {
+    const lastParagraph = paragraphs[paragraphs.length - 1];
+    if (lastParagraph.endsWith("?") && lastParagraph.length <= maxQuestionLen) {
+      return {
+        body: paragraphs.slice(0, -1).join("\n\n"),
+        question: lastParagraph,
+      };
+    }
+  }
+
+  // Caso 2: última frase (mesmo colada no mesmo parágrafo) termina com "?"
+  if (clean.endsWith("?")) {
+    const lastBreak = Math.max(
+      clean.lastIndexOf(". ", clean.length - 2),
+      clean.lastIndexOf("! ", clean.length - 2),
+      clean.lastIndexOf("\n", clean.length - 2),
+    );
+    if (lastBreak > 0) {
+      const candidateQuestion = clean.slice(lastBreak + 1).trim();
+      const candidateBody = clean.slice(0, lastBreak + 1).trim();
+      if (
+        candidateQuestion.endsWith("?") &&
+        candidateQuestion.length >= 8 &&
+        candidateQuestion.length <= maxQuestionLen &&
+        candidateBody.length >= 40
+      ) {
+        return { body: candidateBody, question: candidateQuestion };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Garante o teto de caracteres de forma determinística no servidor, sem quebrar palavras,
+ * sem deixar marcações `**` abertas e preservando a pergunta final sempre que houver.
  */
 export function enforceCharacterBudget(text: string, maxChars: number): string {
   const clean = (text || "").trim();
   if (clean.length <= maxChars) return clean;
 
-  // Tenta preservar a pergunta final se ela couber junto com o início resumido
-  const paragraphs = clean.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-  const lastParagraph = paragraphs.length > 1 ? paragraphs[paragraphs.length - 1] : "";
-  const hasClosingQuestion = lastParagraph.endsWith("?") && lastParagraph.length <= Math.floor(maxChars * 0.35);
-
-  if (hasClosingQuestion) {
-    const bodyBudget = maxChars - lastParagraph.length - 2;
-    if (bodyBudget >= 120) {
-      const bodyJoined = paragraphs.slice(0, -1).join("\n\n");
-      const trimmedBody = trimAtNaturalBoundary(bodyJoined, bodyBudget);
-      return balanceBoldMarkers(`${trimmedBody}\n\n${lastParagraph}`);
+  const trailing = splitTrailingQuestion(clean, maxChars);
+  if (trailing) {
+    const separator = "\n\n";
+    const bodyBudget = maxChars - trailing.question.length - separator.length;
+    if (bodyBudget >= 100) {
+      const trimmedBody = trimAtNaturalBoundary(trailing.body, bodyBudget);
+      const combined = balanceBoldMarkers(`${trimmedBody}${separator}${trailing.question}`);
+      if (combined.length <= maxChars) return combined;
     }
   }
 
-  return balanceBoldMarkers(trimAtNaturalBoundary(clean, maxChars));
+  const trimmed = balanceBoldMarkers(trimAtNaturalBoundary(clean, maxChars));
+  return trimmed.length <= maxChars ? trimmed : trimmed.slice(0, maxChars).trim();
 }
 
 function trimAtNaturalBoundary(text: string, maxChars: number): string {

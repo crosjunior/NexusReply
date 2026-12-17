@@ -13,6 +13,7 @@ import { KnowledgeImageUploader } from "@/components/knowledge/KnowledgeImageUpl
 import { KnowledgeDocumentList } from "@/components/knowledge/KnowledgeDocumentList";
 import { KnowledgeRefreshButton } from "@/components/knowledge/KnowledgeRefreshButton";
 import { KnowledgeSearchPanel } from "@/components/knowledge/KnowledgeSearchPanel";
+import { KnowledgeDivergenceCheckButton } from "@/components/knowledge/KnowledgeDivergenceModal";
 
 export default async function KnowledgeBaseDetailPage({
   params,
@@ -93,7 +94,10 @@ export default async function KnowledgeBaseDetailPage({
               Clique em Visualizar ou Editar para atualizar informações
             </span>
           </div>
-          {hasOnlineSources && <KnowledgeRefreshButton baseId={base.id} />}
+          <div className="flex flex-wrap items-center gap-2">
+            {documents.length > 0 && <KnowledgeDivergenceCheckButton baseId={base.id} />}
+            {hasOnlineSources && <KnowledgeRefreshButton baseId={base.id} />}
+          </div>
         </div>
 
         {documents.length === 0 ? (

@@ -182,6 +182,8 @@ export async function handleSiteAgentReply(opts: {
   await persistLeadIdentity(userExtracted);
 
   // Registra nota de avaliação (1-5) quando o visitante responde ao pedido de avaliação
+  const conversationPolicy = resolveAgentConversationPolicy(agent?.guardrails);
+  let pureRatingResponse: number | null = null;
   if (
     lastAssistantMsg &&
     /avalia(?:[cç][aã]o| este atendimento)|1 a 5/i.test(lastAssistantMsg) &&
@@ -197,6 +199,9 @@ export async function handleSiteAgentReply(opts: {
         })
         .eq("id", opts.contactId)
         .eq("workspace_id", opts.workspaceId);
+      if (/^\s*(?:nota\s*)?[1-5](?:\s*(?:estrelas?|\/\s*5))?\s*[!.]*\s*$/i.test(opts.userMessage)) {
+        pureRatingResponse = rating;
+      }
     }
   }
 
@@ -205,7 +210,6 @@ export async function handleSiteAgentReply(opts: {
   const resolvedContactEmail = leadState.email;
   const resolvedCompanyName = leadState.companyOrSegment;
 
-  const conversationPolicy = resolveAgentConversationPolicy(agent?.guardrails);
   const turnPolicyEval = evaluateTurnPolicy({
     policy: conversationPolicy,
     userMessage: opts.userMessage,
@@ -215,6 +219,30 @@ export async function handleSiteAgentReply(opts: {
       .map((h) => h.content)
       .join(" "),
   });
+
+  if (pureRatingResponse !== null && conversationPolicy.ratingThanks) {
+    const thanksReply = enforceCharacterBudget(
+      resolvedContactName
+        ? `${resolvedContactName.split(/\s+/)[0]}, ${conversationPolicy.ratingThanks.charAt(0).toLowerCase()}${conversationPolicy.ratingThanks.slice(1)}`
+        : conversationPolicy.ratingThanks,
+      conversationPolicy.defaultMaxChars,
+    );
+    const nowIso = new Date().toISOString();
+    await db.from("messages").insert({
+      workspace_id: opts.workspaceId,
+      conversation_id: opts.conversationId,
+      direction: "out",
+      source: "bot",
+      kind: "text",
+      text: thanksReply,
+    });
+    await db
+      .from("conversations")
+      .update({ last_message_at: nowIso, last_message_preview: thanksReply.slice(0, 140) })
+      .eq("id", opts.conversationId)
+      .eq("workspace_id", opts.workspaceId);
+    return { reply: thanksReply, handoff: false, contactName: leadState.name };
+  }
 
   let cmsResult: Awaited<ReturnType<typeof runCmsUnifiedAttendance>> = {
     handled: false,

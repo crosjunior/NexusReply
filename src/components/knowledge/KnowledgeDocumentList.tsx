@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Clock,
@@ -14,11 +14,17 @@ import {
   X,
 } from "lucide-react";
 import {
+  analyzeKnowledgeBaseDivergencesAction,
   deleteKnowledgeDocument,
   getKnowledgeDocumentContent,
   updateKnowledgeDocument,
 } from "@/app/app/knowledge/actions";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  EDIT_KNOWLEDGE_DOC_EVENT,
+  KnowledgeDivergenceModal,
+} from "@/components/knowledge/KnowledgeDivergenceModal";
+import type { KnowledgeDivergence } from "@/lib/knowledge/divergence";
 
 export interface KnowledgeDocSummary {
   id: string;
@@ -53,14 +59,19 @@ export function KnowledgeDocumentList({
   } | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editContent, setEditContent] = useState("");
+  const [focusLine, setFocusLine] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [docToDelete, setDocToDelete] = useState<KnowledgeDocSummary | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [divergenceModalOpen, setDivergenceModalOpen] = useState(false);
+  const [checkedDocsCount, setCheckedDocsCount] = useState(0);
+  const [divergences, setDivergences] = useState<KnowledgeDivergence[]>([]);
 
-  async function openDocument(docId: string, mode: "view" | "edit") {
+  async function openDocument(docId: string, mode: "view" | "edit", targetLine?: number | null) {
     setModalMode(mode);
     setLoadingDoc(true);
     setFeedback(null);
+    setFocusLine(targetLine ?? null);
     const data = await getKnowledgeDocumentContent(docId);
     setLoadingDoc(false);
     if (data) {
@@ -71,6 +82,17 @@ export function KnowledgeDocumentList({
       setModalMode(null);
     }
   }
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const custom = ev as CustomEvent<{ docId?: string; line?: number }>;
+      if (custom.detail?.docId) {
+        void openDocument(custom.detail.docId, "edit", custom.detail.line ?? null);
+      }
+    };
+    window.addEventListener(EDIT_KNOWLEDGE_DOC_EVENT, handler);
+    return () => window.removeEventListener(EDIT_KNOWLEDGE_DOC_EVENT, handler);
+  }, []);
 
   function handleSave() {
     if (!activeDoc) return;
@@ -85,7 +107,14 @@ export function KnowledgeDocumentList({
       if (res.ok) {
         setModalMode(null);
         setActiveDoc(null);
+        setFocusLine(null);
         router.refresh();
+        const divRes = await analyzeKnowledgeBaseDivergencesAction(baseId).catch(() => null);
+        if (divRes?.ok && divRes.divergences.length > 0) {
+          setCheckedDocsCount(divRes.checkedDocsCount);
+          setDivergences(divRes.divergences);
+          setDivergenceModalOpen(true);
+        }
       } else {
         setFeedback(res.error || "Erro ao salvar alterações.");
       }
@@ -267,11 +296,18 @@ export function KnowledgeDocumentList({
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-zinc-700">
-                          {activeDoc.source_type === "image"
-                            ? "Descrição / Palavras-chave da foto (usada pela IA para encontrar e enviar a foto)"
-                            : "Conteúdo indexado pela IA"}
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-medium text-zinc-700">
+                            {activeDoc.source_type === "image"
+                              ? "Descrição / Palavras-chave da foto (usada pela IA para encontrar e enviar a foto)"
+                              : "Conteúdo indexado pela IA"}
+                          </label>
+                          {focusLine && (
+                            <span className="rounded bg-amber-100 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                              Divergência apontada na linha {focusLine}
+                            </span>
+                          )}
+                        </div>
                         <textarea
                           rows={12}
                           value={editContent}
@@ -330,6 +366,15 @@ export function KnowledgeDocumentList({
           </div>
         </div>
       )}
+      <KnowledgeDivergenceModal
+        open={divergenceModalOpen}
+        checkedDocsCount={checkedDocsCount}
+        divergences={divergences}
+        onClose={() => setDivergenceModalOpen(false)}
+        onEditDocument={(docId, line) => {
+          void openDocument(docId, "edit", line);
+        }}
+      />
     </>
   );
 }

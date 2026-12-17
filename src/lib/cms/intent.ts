@@ -155,11 +155,15 @@ export function classifyCmsIntent(message: string): IntentClassification {
  * bloqueando qualquer base vinculada a outro empreendimento (teto de 5 bases).
  */
 export function filterIsolatedKnowledgeBases(
-  allWorkspaceBases: Array<{ id: string; escopo?: string | null; empreendimento_id?: string | null }>,
+  allWorkspaceBases:
+    | Array<{ id: string; escopo?: string | null; empreendimento_id?: string | null }>
+    | undefined
+    | null,
   agentLinkedBaseIds: string[] | undefined | null,
   activeEmpreendimentoId: string,
   unitDefaultBaseId?: string | null,
 ): string[] {
+  const workspaceBases = Array.isArray(allWorkspaceBases) ? allWorkspaceBases : [];
   const linked = new Set((agentLinkedBaseIds ?? []).filter(Boolean));
   const allowed: string[] = [];
   const pushUnique = (id: string | null | undefined) => {
@@ -169,14 +173,14 @@ export function filterIsolatedKnowledgeBases(
 
   // 1. Base padrão configurada diretamente no empreendimento ativo
   if (unitDefaultBaseId) {
-    const meta = allWorkspaceBases.find((b) => b.id === unitDefaultBaseId);
+    const meta = workspaceBases.find((b) => b.id === unitDefaultBaseId);
     if (!meta || !meta.empreendimento_id || meta.empreendimento_id === activeEmpreendimentoId) {
       pushUnique(unitDefaultBaseId);
     }
   }
 
   // 2. Bases vinculadas ao agente compatíveis com a unidade ativa (globais + desta unidade + sazonais desta unidade)
-  for (const base of allWorkspaceBases) {
+  for (const base of workspaceBases) {
     const scope = base.escopo || "global";
     const empId = base.empreendimento_id || null;
 

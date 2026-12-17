@@ -16,10 +16,13 @@ import {
   File,
 } from "lucide-react";
 import {
+  analyzeKnowledgeBaseDivergencesAction,
   importKnowledgeItemAction,
   uploadKnowledgeDocumentPartAction,
 } from "@/app/app/knowledge/actions";
 import { importKnowledgeFileAction } from "@/app/app/knowledge/file-import-action";
+import { KnowledgeDivergenceModal } from "@/components/knowledge/KnowledgeDivergenceModal";
+import type { KnowledgeDivergence } from "@/lib/knowledge/divergence";
 import {
   detectDocumentSourceType,
   splitTextIntoUploadParts,
@@ -55,6 +58,9 @@ export function UniversalKnowledgeUploader({
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [divergenceModalOpen, setDivergenceModalOpen] = useState(false);
+  const [checkedDocsCount, setCheckedDocsCount] = useState(0);
+  const [divergences, setDivergences] = useState<KnowledgeDivergence[]>([]);
 
   // Manipula seleção de múltiplos arquivos
   function handleFilesSelected(selectedFiles: FileList | null) {
@@ -271,8 +277,27 @@ export function UniversalKnowledgeUploader({
         }
       }
 
-      setStatusMessage(count > 0 ? `${count} fonte(s) de conhecimento indexada(s).` : null);
       setErrorMessage(failures.length > 0 ? failures.join("\n") : null);
+
+      if (count > 0) {
+        setStatusMessage(
+          `${count} fonte(s) de conhecimento indexada(s). Avaliando divergências entre os documentos...`,
+        );
+        const divRes = await analyzeKnowledgeBaseDivergencesAction(baseId).catch(() => null);
+        if (divRes?.ok && divRes.divergences.length > 0) {
+          setCheckedDocsCount(divRes.checkedDocsCount);
+          setDivergences(divRes.divergences);
+          setDivergenceModalOpen(true);
+          setStatusMessage(
+            `${count} fonte(s) salva(s) com sucesso. Atenção: ${divRes.divergences.length} divergência(s) encontrada(s) na base.`,
+          );
+        } else {
+          setStatusMessage(`${count} fonte(s) de conhecimento indexada(s).`);
+        }
+      } else {
+        setStatusMessage(null);
+      }
+
       router.refresh();
     } catch (err) {
       console.error("Erro ao importar fontes:", err);
@@ -463,6 +488,13 @@ export function UniversalKnowledgeUploader({
           )}
         </button>
       </div>
+
+      <KnowledgeDivergenceModal
+        open={divergenceModalOpen}
+        checkedDocsCount={checkedDocsCount}
+        divergences={divergences}
+        onClose={() => setDivergenceModalOpen(false)}
+      />
     </div>
   );
 }

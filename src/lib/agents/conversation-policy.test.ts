@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   buildConversationPolicyPromptSection,
+  buildKbEmptyPromptSection,
   DEFAULT_CONVERSATION_POLICY,
   detectClosingIntent,
   enforceCharacterBudget,
   evaluateTurnPolicy,
+  exportConversationPolicyJson,
   extractLeadDetailsFromUserMessage,
   extractLeadInfoTag,
   isGenericLeadName,
+  normalizeConversationPolicyInput,
   resolveAgentConversationPolicy,
 } from "./conversation-policy";
-import { parseChatMessageBlocks } from "@/components/chat/format-chat-parser";
+import { parseChatMessageBlocks, stripRawMarkdownSymbols } from "@/components/chat/format-chat-parser";
 
 describe("Política de Conversação do Agente", () => {
   it("carrega padrões recomendados quando guardrails não tem conversation_policy", () => {
@@ -225,5 +228,86 @@ describe("Formatador Rico de Chat (sem asteriscos crus)", () => {
     expect(legacyBlocks).toEqual([
       { type: "calendar_cta", label: "Confirmar convite na agenda" },
     ]);
+  });
+
+  it("remove markdown escapado (\\*, \\#), cerquilhas e tags proprietárias vazadas, mantendo word boundaries Unicode", () => {
+    const dirty = "### \\*Aviso\\* [[azul]]Olá Jose, confira o Custo de Ocupacao e o sucesso do SUC em #123.[[/azul]]";
+    const cleaned = stripRawMarkdownSymbols(dirty);
+    expect(cleaned).not.toContain("*");
+    expect(cleaned).not.toContain("###");
+    expect(cleaned).not.toContain("[[azul]]");
+    expect(cleaned).toContain("#123");
+
+    const blocks = parseChatMessageBlocks(dirty, {
+      contactName: "José",
+      highlightKeywords: ["Custo de Ocupação", "SUC"],
+    });
+    expect(blocks).toHaveLength(1);
+    const para = blocks[0];
+    expect(para.type).toBe("paragraph");
+    if (para.type === "paragraph") {
+      expect(para.tokens.some((t) => t.type === "lead_name" && t.value === "Jose")).toBe(true);
+      expect(para.tokens.some((t) => t.type === "keyword" && t.value === "Custo de Ocupacao")).toBe(true);
+      expect(para.tokens.some((t) => t.type === "keyword" && t.value === "SUC")).toBe(true);
+      expect(para.tokens.some((t) => t.type === "text" && t.value.includes("sucesso"))).toBe(true);
+    }
+  });
+
+  it("importa e exporta o JSON estruturado (knowledgeBase + conversationPolicy) e gera flag KB_EMPTY", () => {
+    const customJson = {
+      knowledgeBase: {
+        requireReferenceLookup: true,
+        strictGrounding: true,
+        fallbackWhenMissing: "Não encontrei na base oficial agora.",
+      },
+      conversationPolicy: {
+        enabled: true,
+        askNameFirst: true,
+        alwaysUseClientName: true,
+        requireQualificationBeforeStoreInfo: true,
+        charLimits: { defaultMax: 550, detailedMax: 1100, conciseMax: 350 },
+        keywords: {
+          detailed: ["explique melhor"],
+          concise: ["bem breve"],
+          closing: ["por enquanto é só"],
+          pricingAndNegotiation: ["cdu", "custo de ocupação"],
+          storeInfoGate: ["suc", "pavimento"],
+        },
+        highlightBlueKeywords: ["IGP-DI", "IGP-M"],
+        messages: {
+          greetingPrompt: "Olá! Como posso chamar você?",
+          qualificationPrompt: "Qual sua empresa e e-mail?",
+          meetingSuggestion: "Vamos agendar uma reunião?",
+          closingRatingPrompt: "Avalie de 1 a 5 estrelas.",
+          ratingThanks: "Obrigado pela avaliação!",
+        },
+      },
+    };
+
+    const normalized = normalizeConversationPolicyInput(customJson);
+    expect(normalized.defaultMaxChars).toBe(550);
+    expect(normalized.detailedMaxChars).toBe(1100);
+    expect(normalized.conciseMaxChars).toBe(350);
+    expect(normalized.knowledgeBase.strictGrounding).toBe(true);
+    expect(normalized.knowledgeBase.fallbackWhenMissing).toBe("Não encontrei na base oficial agora.");
+    expect(normalized.highlightKeywords).toEqual(["IGP-DI", "IGP-M"]);
+    expect(normalized.ratingThanks).toBe("Obrigado pela avaliação!");
+
+    const exported = exportConversationPolicyJson(normalized);
+    expect(exported).toHaveProperty("knowledgeBase.strictGrounding", true);
+    expect(exported).toHaveProperty("conversationPolicy.charLimits.defaultMax", 550);
+
+    const kbEmptyPrompt = buildKbEmptyPromptSection(normalized);
+    expect(kbEmptyPrompt).toContain("KB_EMPTY");
+    expect(kbEmptyPrompt).toContain("Não encontrei na base oficial agora.");
+  });
+
+  it("preserva a pergunta final mesmo quando ela está no mesmo parágrafo ao cortar no teto de caracteres", () => {
+    const singlePara =
+      "O empreendimento possui excelente fluxo e localização estratégica em três pavimentos modernos. ".repeat(5) +
+      "Qual segmento você deseja operar?";
+    const trimmed = enforceCharacterBudget(singlePara, 260);
+    expect(trimmed.length).toBeLessThanOrEqual(260);
+    expect(trimmed.endsWith("Qual segmento você deseja operar?")).toBe(true);
   });
 });
