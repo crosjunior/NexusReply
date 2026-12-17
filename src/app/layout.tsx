@@ -11,7 +11,7 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
-  title: "NexusReply — Plataforma de Atendimento e Automação com IA",
+  title: "NexusCRM — Plataforma de Atendimento e Automação com IA",
   description: "Plataforma corporativa multiempresa de atendimento omnichannel, CRM e automação com IA.",
 };
 

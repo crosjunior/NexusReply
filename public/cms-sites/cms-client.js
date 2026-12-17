@@ -95,7 +95,7 @@
 
   function mountWebchat(nexus) {
     if (!wantWebchat || !nexus || !nexus.webchatEnabled || !nexus.publicKey) return;
-    if (document.querySelector('script[src="/widget.js"]')) return;
+    if (document.querySelector('script[src*="/widget.js"]')) return;
     var sc = document.createElement("script");
     sc.src = "/widget.js";
     sc.setAttribute("data-workspace", nexus.publicKey);

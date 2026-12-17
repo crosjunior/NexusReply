@@ -1,6 +1,6 @@
 import { admin } from "../supabase/admin";
 import { callLlmWithUsage, type ChatTurn } from "../ai/client";
-import { resolveActiveAiProvider } from "../ai/global-config";
+import { resolveActiveAiProvider, resolveFallbackAiProviders } from "../ai/global-config";
 import type { AgentRow } from "../ai/agent-service";
 import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/service";
 import {
@@ -845,20 +845,73 @@ Regras obrigatórias:
   }
 9. FORMATO: ${channelRule}.`;
 
-  const llmRes = await callLlmWithUsage({
-    provider: activeProvider.provider,
-    apiKey: activeProvider.apiKey,
-    model: chosenModel,
-    baseUrl: activeProvider.baseUrl,
-    systemPrompt,
-    history: recentHistory.length ? recentHistory : [{ role: "user", content: opts.userMessage }],
-    temperature: 0.3,
-    maxTokens: isWa ? 550 : 380,
-    timeoutMs: 20_000,
-    workspaceId: opts.workspaceId,
-    channel: opts.channel,
-    source: opts.simulacao ? "cms_simulator" : "cms_unified_agent",
-  });
+  let llmRes: Awaited<ReturnType<typeof callLlmWithUsage>> | null = null;
+  let lastLlmError: unknown = null;
+
+  const invokeAttempt = async (provider: typeof activeProvider, model: string) =>
+    callLlmWithUsage({
+      provider: provider.provider,
+      apiKey: provider.apiKey,
+      model,
+      baseUrl: provider.baseUrl,
+      systemPrompt,
+      history: recentHistory.length ? recentHistory : [{ role: "user", content: opts.userMessage }],
+      temperature: 0.3,
+      maxTokens: isWa ? 550 : 380,
+      timeoutMs: 20_000,
+      workspaceId: opts.workspaceId,
+      channel: opts.channel,
+      source: opts.simulacao ? "cms_simulator" : "cms_unified_agent",
+    });
+
+  try {
+    llmRes = await invokeAttempt(activeProvider, chosenModel);
+  } catch (primaryErr) {
+    lastLlmError = primaryErr;
+    console.error(
+      `[cms/orchestrator] falha no provedor ${activeProvider.provider} (${chosenModel}):`,
+      primaryErr instanceof Error ? primaryErr.message : primaryErr,
+    );
+
+    const fallbacks = await resolveFallbackAiProviders(activeProvider.provider);
+    for (const fallbackProvider of fallbacks) {
+      const fallbackModel = resolveTieredModel(fallbackProvider, 1, null);
+      try {
+        llmRes = await invokeAttempt(fallbackProvider, fallbackModel);
+        break;
+      } catch (fallbackErr) {
+        lastLlmError = fallbackErr;
+        console.error(
+          `[cms/orchestrator] falha no provedor fallback ${fallbackProvider.provider} (${fallbackModel}):`,
+          fallbackErr instanceof Error ? fallbackErr.message : fallbackErr,
+        );
+      }
+    }
+  }
+
+  if (!llmRes) {
+    const fallbackReply =
+      "Recebemos sua mensagem! Nossa assistente virtual está com uma instabilidade temporária, mas sua solicitação já foi registrada e nossa equipe retornará em breve.";
+    const telemetry: AttendanceTelemetry = {
+      empreendimento_id: activeUnit.id,
+      empreendimento_nome: unit.nome,
+      agente_executado: agentLabel,
+      agente_id: activeAgent?.id ?? null,
+      kb_hits: kbHits,
+      houve_delegacao: delegated,
+      intencao: intent,
+      colecoes_consultadas: Array.from(colecoesConsultadas),
+      bases_consultadas: basesConsultadas,
+      links_rastreados_gerados: trackedGeneratedHere,
+      cache_hit: cacheHit,
+      modelo_utilizado: lastLlmError ? `error:${chosenModel}` : null,
+      tokens_entrada: 0,
+      tokens_saida: 0,
+      latencia_ms: Date.now() - started,
+    };
+    await recordAttendanceLog(opts.workspaceId, opts.channel, opts.conversationId, Boolean(opts.simulacao), telemetry);
+    return { handled: true, reply: fallbackReply, selectedEmpreendimentoId: activeUnit.id, telemetry };
+  }
 
   const normalizedAiText = sanitizeHallucinatedCalendarUrls(
     opts.channel === "whatsapp" ? normalizeWhatsAppFormatting(llmRes.text.trim()) : llmRes.text.trim(),

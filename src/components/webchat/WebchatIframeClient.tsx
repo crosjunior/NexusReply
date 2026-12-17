@@ -18,6 +18,29 @@ interface WidgetCfg {
   whatsappBridgeEnabled: boolean;
 }
 
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  try {
+    const raw = await res.text();
+    if (!raw.trim()) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function createVisitorId(publicKey: string): string {
+  const storageKey = `nx_webchat_vid_${publicKey}`;
+  try {
+    const existing = window.localStorage.getItem(storageKey);
+    if (existing && existing.length >= 6) return existing;
+    const generated = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    window.localStorage.setItem(storageKey, generated);
+    return generated;
+  } catch {
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+}
+
 export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
   const [cfg, setCfg] = useState<WidgetCfg | null>(null);
   const [visitorId, setVisitorId] = useState<string>("");
@@ -29,28 +52,21 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
 
   useEffect(() => {
     if (!publicKey) return;
-    const storageKey = `nx_webchat_vid_${publicKey}`;
-    let vid = "";
-    try {
-      vid = window.localStorage.getItem(storageKey) || "";
-      if (!vid) {
-        vid = Math.random().toString(36).slice(2) + Date.now().toString(36);
-        window.localStorage.setItem(storageKey, vid);
-      }
-    } catch {
-      vid = Math.random().toString(36).slice(2);
-    }
+    const vid = createVisitorId(publicKey);
     setVisitorId(vid);
 
     fetch(`/api/public/webchat/config?key=${encodeURIComponent(publicKey)}`)
-      .then((r) => r.json())
-      .then((data: WidgetCfg) => setCfg(data))
+      .then((r) => parseJsonSafe<WidgetCfg>(r))
+      .then((data) => {
+        if (data) setCfg(data);
+        else setCfg({ enabled: false, title: "Chat", greeting: "", primaryColor: "#4f46e5", avatarUrl: null, whatsappBridgeEnabled: false });
+      })
       .catch(() => setCfg({ enabled: false, title: "Chat", greeting: "", primaryColor: "#4f46e5", avatarUrl: null, whatsappBridgeEnabled: false }));
 
     fetch(`/api/public/webchat/message?key=${encodeURIComponent(publicKey)}&visitorId=${encodeURIComponent(vid)}`)
-      .then((r) => r.json())
-      .then((data: { messages?: Array<{ id: string; direction: "in" | "out"; text?: string | null }> }) => {
-        if (Array.isArray(data.messages)) {
+      .then((r) => parseJsonSafe<{ messages?: Array<{ id: string; direction: "in" | "out"; text?: string | null }> }>(r))
+      .then((data) => {
+        if (Array.isArray(data?.messages)) {
           setMsgs(
             data.messages
               .filter((m) => m.text)
@@ -63,12 +79,15 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [msgs]);
+  }, [msgs, sending]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     const text = draft.trim();
     if (!text || sending || !publicKey) return;
+    const activeVisitorId = visitorId || createVisitorId(publicKey);
+    if (!visitorId) setVisitorId(activeVisitorId);
+
     setDraft("");
     setError(null);
     setSending(true);
@@ -78,19 +97,19 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       const res = await fetch("/api/public/webchat/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: publicKey, visitorId, text }),
+        body: JSON.stringify({ key: publicKey, visitorId: activeVisitorId, text }),
       });
-      const json = (await res.json()) as { ok?: boolean; reply?: string | null; visitorId?: string; error?: string };
+      const json = await parseJsonSafe<{ ok?: boolean; reply?: string | null; visitorId?: string; error?: string }>(res);
       if (!res.ok) {
-        setError(json.error || "Não foi possível enviar sua mensagem.");
+        setError(json?.error || "O servidor não conseguiu responder agora. Tente novamente em instantes.");
       } else {
-        if (json.visitorId) setVisitorId(json.visitorId);
-        if (json.reply) {
+        if (json?.visitorId) setVisitorId(json.visitorId);
+        if (json?.reply) {
           setMsgs((prev) => [...prev, { id: `bot-${Date.now()}`, direction: "out", text: json.reply! }]);
         }
       }
     } catch {
-      setError("Erro de conexão. Tente novamente.");
+      setError("Sem conexão com o servidor. Verifique sua internet e tente novamente.");
     } finally {
       setSending(false);
     }
@@ -105,9 +124,9 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: publicKey, visitorId }),
       });
-      const json = (await res.json()) as { whatsappUrl?: string; error?: string };
-      if (!res.ok || !json.whatsappUrl) {
-        setError(json.error || "Envie uma mensagem primeiro para continuar no WhatsApp.");
+      const json = await parseJsonSafe<{ whatsappUrl?: string; error?: string }>(res);
+      if (!res.ok || !json?.whatsappUrl) {
+        setError(json?.error || "Envie uma mensagem primeiro para continuar no WhatsApp.");
         return;
       }
       window.open(json.whatsappUrl, "_blank", "noopener,noreferrer");
@@ -172,13 +191,20 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
             </div>
           </div>
         ))}
+        {sending && (
+          <div className="flex justify-start">
+            <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-zinc-400 shadow-xs">
+              Digitando...
+            </div>
+          </div>
+        )}
         {error && <p className="text-center text-[11px] text-red-600">{error}</p>}
         <div ref={endRef} />
       </div>
 
       <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-zinc-200 bg-white p-2.5">
         <input
-          className="flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-zinc-400"
+          className="flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-400"
           placeholder="Digite sua mensagem..."
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

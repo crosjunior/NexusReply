@@ -78,6 +78,65 @@ export async function resolveActiveAiProvider(): Promise<ResolvedAiProvider | nu
 }
 
 /**
+ * Retorna provedores alternativos habilitados para failover automático quando o provedor
+ * principal falhar (ex.: créditos esgotados HTTP 402, rate limit 429 ou indisponibilidade 5xx).
+ */
+export async function resolveFallbackAiProviders(excludeProvider?: AiProviderId): Promise<ResolvedAiProvider[]> {
+  const out: ResolvedAiProvider[] = [];
+  const seen = new Set<string>(excludeProvider ? [excludeProvider] : []);
+
+  try {
+    const { data, error } = await admin()
+      .from("ai_provider_configs")
+      .select("provider, api_key_enc, base_url, model, is_enabled, is_default")
+      .eq("is_enabled", true)
+      .not("api_key_enc", "is", null);
+
+    if (!error && data) {
+      for (const row of data) {
+        if (!row.api_key_enc || !isAiProviderId(row.provider) || seen.has(row.provider)) continue;
+        try {
+          out.push({
+            provider: row.provider,
+            apiKey: decrypt(row.api_key_enc),
+            model: row.model || AI_PROVIDER_MAP[row.provider].defaultModel,
+            baseUrl: row.base_url,
+          });
+          seen.add(row.provider);
+        } catch {
+          // ignora chave corrompida
+        }
+      }
+    }
+  } catch {
+    // segue para fallback de variáveis de ambiente
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && !seen.has("gemini")) {
+    out.push({
+      provider: "gemini",
+      apiKey: geminiKey,
+      model: process.env.GEMINI_MODEL?.trim() || AI_PROVIDER_MAP.gemini.defaultModel,
+      baseUrl: null,
+    });
+    seen.add("gemini");
+  }
+
+  if (env.openaiKey?.trim() && !seen.has("openai")) {
+    out.push({
+      provider: "openai",
+      apiKey: env.openaiKey.trim(),
+      model: env.openaiModel,
+      baseUrl: env.openaiBaseUrl,
+    });
+    seen.add("openai");
+  }
+
+  return out;
+}
+
+/**
  * Resolve um provedor específico (ex.: `gemini` ou `openai` para transcrição de áudio)
  * consultando primeiro `ai_provider_configs` habilitados e depois variáveis de ambiente.
  */

@@ -7,6 +7,7 @@ const mockFrom = vi.fn();
 const mockGetCachedWorkspaceUnits = vi.fn();
 const mockGetCachedEmpreendimentoBundle = vi.fn();
 const mockResolveActiveAiProvider = vi.fn();
+const mockResolveFallbackAiProviders = vi.fn();
 const mockCallLlmWithUsage = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -30,6 +31,7 @@ vi.mock("./cache", () => ({
 
 vi.mock("../ai/global-config", () => ({
   resolveActiveAiProvider: (...args: unknown[]) => mockResolveActiveAiProvider(...args),
+  resolveFallbackAiProviders: (...args: unknown[]) => mockResolveFallbackAiProviders(...args),
 }));
 
 vi.mock("../ai/client", () => ({
@@ -101,6 +103,7 @@ describe("Inteligência do Agente — 1. Resolução automática de unidade úni
       model: "gpt-4o-mini",
       baseUrl: undefined,
     });
+    mockResolveFallbackAiProviders.mockResolvedValue([]);
     mockCallLlmWithUsage.mockResolvedValue({
       text: "Boa tarde, Carlos! Claro, posso te ajudar com as informações da Unidade Norte.",
       model: "gpt-4o-mini",
@@ -176,6 +179,7 @@ describe("Inteligência do Agente — 1. Resolução automática de unidade úni
                   maybeSingle: async () => ({ data: null, error: null }),
                 }),
               }),
+              limit: async () => ({ data: [], error: null }),
             }),
             maybeSingle: async () => ({ data: null, error: null }),
           }),
@@ -240,6 +244,7 @@ describe("Inteligência do Agente — 1. Resolução automática de unidade úni
                   maybeSingle: async () => ({ data: null, error: null }),
                 }),
               }),
+              limit: async () => ({ data: [], error: null }),
             }),
             maybeSingle: async () => ({ data: null, error: null }),
           }),
@@ -258,6 +263,116 @@ describe("Inteligência do Agente — 1. Resolução automática de unidade úni
 
     expect(result.selectedEmpreendimentoId).toBe("u-sul");
     expect(result.reply).not.toContain("sobre qual das nossas unidades");
+  });
+
+  it("faz failover automático quando o provedor primário falha (ex.: Gemini HTTP 402) e usa fallback amigável se todos falharem", async () => {
+    mockGetCachedEmpreendimentoBundle.mockResolvedValue({
+      bundle: {
+        empreendimento: units[0],
+        eventos: [],
+        campanhas: [],
+        espacos: [],
+        lojas: [],
+        cinema: [],
+        faq: [],
+        cardapios: [],
+        guias: [],
+        linksRastreados: [],
+        agentes: [
+          {
+            id: "ag-norte",
+            workspace_id: "ws-1",
+            empreendimento_id: "u-norte",
+            nome: "Especialista Norte",
+            papel: "atendimento_unidade",
+            status: "active",
+            provider: "gemini",
+            model: "gemini-flash-lite-latest",
+            system_prompt: "Atenda com cordialidade.",
+            temperature: 0.3,
+            max_tokens: 400,
+          },
+        ],
+        cachedAt: Date.now(),
+      },
+      cacheHit: true,
+    });
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "atendimento_logs") return { insert: async () => ({ error: null }) };
+      if (table === "conversations") return { update: () => ({ eq: async () => ({ error: null }) }) };
+      return {
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              eq: () => ({
+                gte: () => ({
+                  order: () => ({
+                    limit: () => ({
+                      maybeSingle: async () => ({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+              order: () => ({
+                limit: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+              limit: async () => ({ data: [], error: null }),
+            }),
+            maybeSingle: async () => ({ data: null, error: null }),
+          }),
+        }),
+      };
+    });
+
+    // Cenário 1: Primário falha (402), fallback responde normalmente
+    mockResolveActiveAiProvider.mockResolvedValue({
+      provider: "gemini",
+      apiKey: "gem-key",
+      model: "gemini-flash-lite-latest",
+      baseUrl: undefined,
+    });
+    mockResolveFallbackAiProviders.mockResolvedValue([
+      { provider: "openai", apiKey: "oa-key", model: "gpt-4o-mini", baseUrl: undefined },
+    ]);
+    mockCallLlmWithUsage
+      .mockRejectedValueOnce(new Error("Gemini HTTP 402: Your prepayment credits are depleted."))
+      .mockResolvedValueOnce({
+        text: "Olá, Mariana! Temos lojas disponíveis para cafeteria.",
+        model: "gpt-4o-mini",
+        inputTokens: 100,
+        outputTokens: 25,
+      });
+
+    const recovered = await runCmsUnifiedAttendance({
+      workspaceId: "ws-1",
+      channel: "webchat",
+      userMessage: "Quero alugar uma loja para cafeteria",
+      history: [{ role: "user", content: "Quero alugar uma loja para cafeteria" }],
+      forceEmpreendimentoId: "u-norte",
+      contactContext: { contactId: "c-1", contactName: "Mariana Silva" },
+    });
+    expect(recovered.handled).toBe(true);
+    expect(recovered.reply).toContain("cafeteria");
+    expect(mockCallLlmWithUsage).toHaveBeenCalledTimes(2);
+
+    // Cenário 2: Nenhum provedor responde -> retorna fallback amigável sem lançar exceção
+    mockCallLlmWithUsage.mockReset();
+    mockResolveFallbackAiProviders.mockResolvedValue([]);
+    mockCallLlmWithUsage.mockRejectedValueOnce(new Error("Gemini HTTP 402: Your prepayment credits are depleted."));
+
+    const graceful = await runCmsUnifiedAttendance({
+      workspaceId: "ws-1",
+      channel: "webchat",
+      userMessage: "Quero alugar uma loja para cafeteria",
+      history: [{ role: "user", content: "Quero alugar uma loja para cafeteria" }],
+      forceEmpreendimentoId: "u-norte",
+      contactContext: { contactId: "c-1", contactName: "Mariana Silva" },
+    });
+    expect(graceful.handled).toBe(true);
+    expect(graceful.reply).toContain("Recebemos sua mensagem");
   });
 });
 

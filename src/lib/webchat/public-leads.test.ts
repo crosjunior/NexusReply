@@ -7,6 +7,7 @@ import {
   generateBridgeCode,
   PublicLeadPayloadSchema,
   resolveCorsOrigin,
+  resolveWidgetPublicOrigin,
   verifyRecaptchaV3,
 } from "./public-leads";
 
@@ -117,6 +118,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { NextRequest } from "next/server";
 import { sendAgentMessage } from "@/app/app/actions";
 import { POST as postPublicLead } from "@/app/api/public/leads/route";
+import { GET as getWidgetScript } from "@/app/widget.js/route";
 
 describe("P12 — API pública de leads, CORS, reCAPTCHA, ponte WA e canal 'site'", () => {
   it("valida payload Zod exigindo consentimento LGPD = true", () => {
@@ -204,5 +206,43 @@ describe("P12 — API pública de leads, CORS, reCAPTCHA, ponte WA e canal 'site
     });
     const res = await postPublicLead(req);
     expect(res.status).toBe(429);
+  });
+
+  it("resolveWidgetPublicOrigin ignora host interno Docker (0.0.0.0:3000) e prioriza x-forwarded-host ou appUrl", () => {
+    const withProxy = new Headers({
+      "x-forwarded-host": "app.nexusia.work",
+      "x-forwarded-proto": "https",
+      host: "0.0.0.0:3000",
+    });
+    expect(resolveWidgetPublicOrigin(withProxy, "http://0.0.0.0:3000", "https://fallback.example.com")).toBe(
+      "https://app.nexusia.work",
+    );
+
+    const dockerInternalOnly = new Headers({ host: "0.0.0.0:3000" });
+    expect(resolveWidgetPublicOrigin(dockerInternalOnly, "https://0.0.0.0:3000", "https://app.nexusia.work/")).toBe(
+      "https://app.nexusia.work",
+    );
+
+    const directPublicHost = new Headers({ host: "chat.cliente.com.br" });
+    expect(resolveWidgetPublicOrigin(directPublicHost, "https://chat.cliente.com.br", "https://app.nexusia.work")).toBe(
+      "https://chat.cliente.com.br",
+    );
+  });
+
+  it("GET /widget.js nunca vaza 0.0.0.0:3000 e inclui guarda contra duplicação", async () => {
+    const req = new NextRequest("http://0.0.0.0:3000/widget.js", {
+      headers: {
+        host: "0.0.0.0:3000",
+        "x-forwarded-host": "app.nexusia.work",
+        "x-forwarded-proto": "https",
+      },
+    });
+    const res = await getWidgetScript(req);
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('var base = "https://app.nexusia.work"');
+    expect(body).not.toContain('var base = "https://0.0.0.0:3000"');
+    expect(body).not.toContain('var base = "http://0.0.0.0:3000"');
+    expect(body).toContain("nexus-webchat-launcher");
   });
 });

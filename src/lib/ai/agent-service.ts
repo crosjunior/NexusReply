@@ -64,7 +64,7 @@ export function getAgentServiceAreas(agent: Pick<AgentRow, "areas" | "area" | "g
  */
 export function selectActiveAgentFromList(
   rows: AgentRow[],
-  channel: "whatsapp" | "instagram",
+  channel: "whatsapp" | "instagram" | "webchat",
   opts?: { preferredAgentId?: string | null; area?: string | null; areas?: string[] | null },
 ): AgentRow | null {
   const activeRows = rows.filter((a) => a.status === "active");
@@ -127,10 +127,10 @@ export function filterAgentsCoveringAreas(
   });
 }
 
-/** Busca o agente ativo configurado para o canal ("whatsapp" ou "instagram"), aplicando regra multi-área. */
+/** Busca o agente ativo configurado para o canal ("whatsapp", "instagram" ou "webchat"), aplicando regra multi-área. */
 export async function findActiveAgentForChannel(
   workspaceId: string,
-  channel: "whatsapp" | "instagram",
+  channel: "whatsapp" | "instagram" | "webchat",
   opts?: { preferredAgentId?: string | null; area?: string | null; areas?: string[] | null },
 ): Promise<AgentRow | null> {
   const { data } = await admin()

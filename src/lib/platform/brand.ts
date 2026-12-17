@@ -8,7 +8,7 @@ export interface PlatformBrandConfig {
 }
 
 const DEFAULT_PLATFORM_BRAND: PlatformBrandConfig = {
-  appName: "NexusReply",
+  appName: "NexusCRM",
   logoUrl: null,
 };
 

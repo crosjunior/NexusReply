@@ -45,7 +45,7 @@ export async function handleSiteAgentReply(opts: {
 
   const webchatRouting = resolveChannelRouting(null, wsSettings, "webchat");
   const isMultiArea = webchatRouting.areas.length > 1;
-  const agent = await findActiveAgentForChannel(opts.workspaceId, "whatsapp", {
+  const agent = await findActiveAgentForChannel(opts.workspaceId, "webchat", {
     preferredAgentId: isMultiArea ? null : webchatRouting.agent_id,
     area: webchatRouting.area,
     areas: webchatRouting.areas,
@@ -93,42 +93,57 @@ export async function handleSiteAgentReply(opts: {
   const resolvedContactPhone = (contact as { phone_number?: string | null } | null)?.phone_number ?? null;
   const resolvedContactEmail = (contact as { email?: string | null } | null)?.email ?? null;
 
-  const cmsResult = await runCmsUnifiedAttendance({
-    workspaceId: opts.workspaceId,
-    channel: "webchat",
-    userMessage: opts.userMessage,
-    history,
-    conversationId: opts.conversationId,
-    sessionEmpreendimentoId: (conv as { empreendimento_id?: string | null }).empreendimento_id ?? null,
-    forceEmpreendimentoId: webchatRouting.empreendimento_id ?? null,
-    baseAgent: agent,
-    contactContext: {
-      contactId: opts.contactId,
-      contactName: resolvedContactName,
-      email: resolvedContactEmail,
-      portalUrl: `${env.appUrl}/portal/${opts.workspaceId}`,
-    },
-  });
+  let cmsResult: Awaited<ReturnType<typeof runCmsUnifiedAttendance>> = {
+    handled: false,
+    reply: "",
+    selectedEmpreendimentoId: null,
+  };
+  try {
+    cmsResult = await runCmsUnifiedAttendance({
+      workspaceId: opts.workspaceId,
+      channel: "webchat",
+      userMessage: opts.userMessage,
+      history,
+      conversationId: opts.conversationId,
+      sessionEmpreendimentoId: (conv as { empreendimento_id?: string | null }).empreendimento_id ?? null,
+      forceEmpreendimentoId: webchatRouting.empreendimento_id ?? null,
+      baseAgent: agent,
+      contactContext: {
+        contactId: opts.contactId,
+        contactName: resolvedContactName,
+        email: resolvedContactEmail,
+        portalUrl: `${env.appUrl}/portal/${opts.workspaceId}`,
+      },
+    });
+  } catch (err) {
+    console.error("[site-agent-reply] erro no orquestrador CMS:", err instanceof Error ? err.message : err);
+  }
 
   let rawReply = "";
   if (cmsResult.handled) {
     rawReply = cmsResult.reply;
   } else if (agent) {
-    const prompt = await buildAgentPrompt(agent, opts.userMessage, {
-      contactId: opts.contactId,
-      conversationId: opts.conversationId,
-      contactName: resolvedContactName || "Visitante",
-      email: resolvedContactEmail,
-      hasHistory: history.length > 1,
-    });
+    try {
+      const prompt = await buildAgentPrompt(agent, opts.userMessage, {
+        contactId: opts.contactId,
+        conversationId: opts.conversationId,
+        contactName: resolvedContactName || "Visitante",
+        email: resolvedContactEmail,
+        hasHistory: history.length > 1,
+      });
 
-    rawReply = await generateReply({
-      systemPrompt: prompt,
-      history,
-      channel: "whatsapp",
-      workspaceId: opts.workspaceId,
-      source: "site_webchat_agent",
-    });
+      rawReply = await generateReply({
+        systemPrompt: prompt,
+        history,
+        channel: "whatsapp",
+        workspaceId: opts.workspaceId,
+        source: "site_webchat_agent",
+      });
+    } catch (err) {
+      console.error("[site-agent-reply] erro ao gerar resposta do agente:", err instanceof Error ? err.message : err);
+      rawReply =
+        "Recebemos sua mensagem! Nossa assistente virtual está com uma instabilidade temporária, mas sua solicitação já foi registrada e nossa equipe responderá em breve.";
+    }
   } else {
     return {
       reply: "Recebemos sua mensagem! Nossa equipe responderá por aqui em instantes.",

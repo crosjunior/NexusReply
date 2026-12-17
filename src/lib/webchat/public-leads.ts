@@ -96,3 +96,44 @@ export function generateBridgeCode(): string {
   }
   return out;
 }
+
+const INTERNAL_HOST_RE = /^(?:0\.0\.0\.0|127\.0\.0\.1|\[::1\]|::1|localhost)(?::\d+)?$/i;
+
+/**
+ * Resolve a origem pública do widget mesmo atrás de proxy reverso / Docker standalone
+ * (evitando vazar `https://0.0.0.0:3000` em `req.nextUrl.origin`).
+ */
+export function resolveWidgetPublicOrigin(
+  headers: Pick<Headers, "get">,
+  requestOrigin: string,
+  configuredAppUrl: string,
+): string {
+  const configured = configuredAppUrl.replace(/\/+$/, "");
+  const fwdHost = headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = fwdHost || headers.get("host")?.split(",")[0]?.trim() || "";
+  const fwdProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+
+  if (host && !INTERNAL_HOST_RE.test(host)) {
+    let fallbackProto = "https";
+    try {
+      const parsedReq = new URL(requestOrigin);
+      fallbackProto = parsedReq.protocol.replace(/:$/, "") || "https";
+    } catch {
+      fallbackProto = "https";
+    }
+    const proto = fwdProto || fallbackProto;
+    return `${proto}://${host}`.replace(/\/+$/, "");
+  }
+
+  const reqOrigin = requestOrigin.replace(/\/+$/, "");
+  try {
+    const parsed = new URL(reqOrigin);
+    if (!INTERNAL_HOST_RE.test(parsed.host)) {
+      return reqOrigin;
+    }
+  } catch {
+    // segue para fallback configurado
+  }
+
+  return configured;
+}

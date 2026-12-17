@@ -12,7 +12,7 @@ import { useSidebar } from "@/context/SidebarContext";
 export function Sidebar({
   allowed,
   workspaceName,
-  platformAppName = "NexusReply",
+  platformAppName = "NexusCRM",
   platformLogoUrl,
   activeSlug,
   isSuperAdmin,

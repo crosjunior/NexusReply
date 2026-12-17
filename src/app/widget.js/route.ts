@@ -1,28 +1,44 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { env } from "@/lib/env";
+import { resolveWidgetPublicOrigin } from "@/lib/webchat/public-leads";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const origin = req.nextUrl.origin.replace(/\/+$/, "");
+  const origin = resolveWidgetPublicOrigin(req.headers, req.nextUrl.origin, env.appUrl);
 
   const script = `(function(){
   try {
-    var s = document.currentScript;
+    if (document.getElementById("nexus-webchat-launcher")) return;
+    var s = document.currentScript || document.querySelector('script[data-workspace][src*="widget.js"]');
     var key = s && s.getAttribute("data-workspace");
     if (!key) return;
-    var base = "${origin}";
+    var base = ${JSON.stringify(origin)};
+    try {
+      if (s && s.src) {
+        var resolved = new URL(s.src, window.location.href);
+        if (/^https?:$/i.test(resolved.protocol) && !/^0\\.0\\.0\\.0$/i.test(resolved.hostname)) {
+          base = resolved.origin;
+        }
+      }
+    } catch (e) {}
+    base = base.replace(/\\/+$/, "");
     fetch(base + "/api/public/webchat/config?key=" + encodeURIComponent(key))
-      .then(function(r){ return r.json(); })
+      .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(cfg){
         if (!cfg || !cfg.enabled) return;
+        if (document.getElementById("nexus-webchat-launcher")) return;
         var side = cfg.position === "left" ? "left:20px;" : "right:20px;";
         var color = cfg.primaryColor || "#4f46e5";
         var btn = document.createElement("button");
+        btn.id = "nexus-webchat-launcher";
+        btn.type = "button";
         btn.setAttribute("aria-label", cfg.title || "Abrir chat");
-        btn.style.cssText = "position:fixed;bottom:20px;" + side + "z-index:2147483000;width:56px;height:56px;border-radius:9999px;border:none;cursor:pointer;color:#fff;font-size:22px;box-shadow:0 8px 24px rgba(0,0,0,.22);background:" + color + ";";
+        btn.style.cssText = "position:fixed;bottom:20px;" + side + "z-index:2147483000;width:56px;height:56px;border-radius:9999px;border:none;cursor:pointer;color:#fff;font-size:22px;display:flex;align-items:center;justify-content:center;padding:0;line-height:1;box-shadow:0 8px 24px rgba(0,0,0,.22);background:" + color + ";";
         btn.textContent = "💬";
         var box = document.createElement("div");
+        box.id = "nexus-webchat-panel";
         box.style.cssText = "position:fixed;bottom:86px;" + side + "z-index:2147483000;width:360px;max-width:calc(100vw - 32px);height:520px;max-height:calc(100vh - 110px);border-radius:16px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.25);display:none;background:#fff;";
         var iframe = document.createElement("iframe");
         iframe.src = base + "/widget/chat?key=" + encodeURIComponent(key);
@@ -35,8 +51,13 @@ export async function GET(req: NextRequest) {
           box.style.display = open ? "block" : "none";
           btn.textContent = open ? "✕" : "💬";
         });
-        document.body.appendChild(box);
-        document.body.appendChild(btn);
+        function mount(){
+          if (!document.body || document.getElementById("nexus-webchat-launcher")) return;
+          document.body.appendChild(box);
+          document.body.appendChild(btn);
+        }
+        if (document.body) mount();
+        else document.addEventListener("DOMContentLoaded", mount, { once: true });
       })
       .catch(function(){});
   } catch (e) {}
@@ -46,7 +67,7 @@ export async function GET(req: NextRequest) {
     status: 200,
     headers: {
       "Content-Type": "application/javascript; charset=utf-8",
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": "public, max-age=60, must-revalidate",
     },
   });
 }
