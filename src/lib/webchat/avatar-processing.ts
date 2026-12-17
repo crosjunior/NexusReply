@@ -1,4 +1,5 @@
 export const AVATAR_MAX_DIMENSION = 1080;
+export const PRODUCT_IMAGE_MAX_DIMENSION = 2000;
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 export const AVATAR_ALLOWED_MIME_TYPES = [
   "image/png",
@@ -85,11 +86,15 @@ export interface AvatarCropDecision {
 
 /**
  * Decide se a ferramenta de corte 1:1 deve abrir automaticamente:
- * - Sempre abre quando a imagem excede 1080×1080px;
+ * - Sempre abre quando a imagem excede maxDimension×maxDimension px;
  * - Também abre quando a proporção não é 1:1 (tolerância de 2px).
  */
-export function shouldOpenAvatarCropper(width: number, height: number): AvatarCropDecision {
-  if (width > AVATAR_MAX_DIMENSION || height > AVATAR_MAX_DIMENSION) {
+export function shouldOpenAvatarCropper(
+  width: number,
+  height: number,
+  maxDimension = AVATAR_MAX_DIMENSION,
+): AvatarCropDecision {
+  if (width > maxDimension || height > maxDimension) {
     return { required: true, reason: "exceeds_max_dimension" };
   }
   if (Math.abs(width - height) > 2) {

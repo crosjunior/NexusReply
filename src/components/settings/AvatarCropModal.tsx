@@ -21,6 +21,10 @@ export function AvatarCropModal({
   isGif,
   naturalSize,
   reason,
+  maxDimension = AVATAR_MAX_DIMENSION,
+  maxBytes = AVATAR_MAX_BYTES,
+  defaultRoundPreview = true,
+  title = "Recortar Avatar do Chatbot (1:1)",
   onCancel,
   onConfirm,
 }: {
@@ -29,12 +33,16 @@ export function AvatarCropModal({
   isGif: boolean;
   naturalSize: { w: number; h: number };
   reason: "exceeds_max_dimension" | "not_square" | "manual";
+  maxDimension?: number;
+  maxBytes?: number;
+  defaultRoundPreview?: boolean;
+  title?: string;
   onCancel: () => void;
   onConfirm: (result: ProcessedAvatarResult) => Promise<void> | void;
 }) {
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const [roundPreview, setRoundPreview] = useState(true);
+  const [roundPreview, setRoundPreview] = useState(defaultRoundPreview);
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,23 +95,34 @@ export function AvatarCropModal({
     try {
       let result: ProcessedAvatarResult;
       if (isGif && file) {
-        result = await cropAndCompressAnimatedGif(file, {
-          boxSize: CROP_BOX_SIZE,
-          zoom,
-          offsetX: offset.x,
-          offsetY: offset.y,
-        });
+        result = await cropAndCompressAnimatedGif(
+          file,
+          {
+            boxSize: CROP_BOX_SIZE,
+            zoom,
+            offsetX: offset.x,
+            offsetY: offset.y,
+          },
+          maxDimension,
+          maxBytes,
+        );
       } else {
         const img = imgRef.current;
         if (!img || !img.naturalWidth || !img.naturalHeight) {
           throw new Error("A imagem ainda não terminou de carregar.");
         }
-        result = await cropAndCompressStaticImage(img, file?.name || "avatar-chatbot.png", {
-          boxSize: CROP_BOX_SIZE,
-          zoom,
-          offsetX: offset.x,
-          offsetY: offset.y,
-        });
+        result = await cropAndCompressStaticImage(
+          img,
+          file?.name || "imagem-1x1.png",
+          {
+            boxSize: CROP_BOX_SIZE,
+            zoom,
+            offsetX: offset.x,
+            offsetY: offset.y,
+          },
+          maxDimension,
+          maxBytes,
+        );
       }
       await onConfirm(result);
     } catch (err) {
@@ -118,15 +137,15 @@ export function AvatarCropModal({
     }
   }
 
-  const exceedsDim = naturalSize.w > AVATAR_MAX_DIMENSION || naturalSize.h > AVATAR_MAX_DIMENSION;
-  const exceedsSize = Boolean(file && file.size > AVATAR_MAX_BYTES);
+  const exceedsDim = naturalSize.w > maxDimension || naturalSize.h > maxDimension;
+  const exceedsSize = Boolean(file && file.size > maxBytes);
 
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Recortar avatar do chatbot (1:1)"
+      aria-label={title}
     >
       <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
@@ -135,7 +154,7 @@ export function AvatarCropModal({
               <Crop className="h-4 w-4" />
             </span>
             <div>
-              <h3 className="text-sm font-bold text-zinc-900">Recortar Avatar do Chatbot (1:1)</h3>
+              <h3 className="text-sm font-bold text-zinc-900">{title}</h3>
               <p className="text-[11px] text-zinc-500">
                 Original: {naturalSize.w}×{naturalSize.h}px
                 {file ? ` · ${formatFileSize(file.size)}` : ""}
@@ -160,15 +179,15 @@ export function AvatarCropModal({
               <span>
                 {exceedsDim && (
                   <>
-                    Imagem maior que <strong>1080×1080px</strong>: selecione o enquadramento 1:1 abaixo (a saída será ajustada para até 1080×1080px).{" "}
+                    Imagem maior que <strong>{maxDimension}×{maxDimension}px</strong>: selecione o enquadramento 1:1 abaixo (a saída será ajustada para até {maxDimension}×{maxDimension}px).{" "}
                   </>
                 )}
                 {!exceedsDim && reason === "not_square" && (
-                  <>Ajuste o enquadramento quadrado <strong>1:1</strong> para exibição perfeita no balão e no cabeçalho do chat. </>
+                  <>Ajuste o enquadramento quadrado <strong>1:1</strong> para exibição perfeita no catálogo. </>
                 )}
                 {exceedsSize && (
                   <>
-                    Arquivo acima de <strong>5 MB</strong>: será comprimido automaticamente ao aplicar.
+                    Arquivo acima de <strong>{Math.round(maxBytes / (1024 * 1024))} MB</strong>: será comprimido automaticamente ao aplicar.
                   </>
                 )}
               </span>

@@ -208,6 +208,7 @@ export interface ProductInput {
   sla_hours?: number | null;
   description?: string;
   documentation_url?: string;
+  image_url?: string;
   status?: "active" | "inactive";
 }
 
@@ -276,6 +277,7 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       location: input.location?.trim() || null,
       tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
       attributes: input.attributes ?? {},
+      image_url: input.image_url?.trim() || null,
       search_text: normalizeSearchText(
         basePayload.name,
         basePayload.sku,
@@ -287,6 +289,10 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
         input.description,
       ),
     };
+    const extendedPayloadNoImage = {
+      ...extendedPayload,
+    };
+    delete (extendedPayloadNoImage as { image_url?: string | null }).image_url;
     if (input.sku) {
       let q = db.from("products").select("id").eq("workspace_id", resolved.workspaceId).eq("sku", input.sku.trim());
       if (input.id) q = q.neq("id", input.id);
@@ -295,6 +301,9 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
     }
     if (input.id && existingWsId) {
       let { error } = await db.from("products").update(extendedPayload).eq("id", input.id).eq("workspace_id", existingWsId);
+      if (error && /image_url|schema cache/i.test(error.message ?? "")) {
+        ({ error } = await db.from("products").update(extendedPayloadNoImage).eq("id", input.id).eq("workspace_id", existingWsId));
+      }
       if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
         ({ error } = await db.from("products").update(basePayload).eq("id", input.id).eq("workspace_id", existingWsId));
       }
@@ -303,6 +312,9 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       return { ok: true, data: { id: input.id } };
     }
     let { data, error } = await db.from("products").insert(extendedPayload).select("id").single();
+    if (error && /image_url|schema cache/i.test(error.message ?? "")) {
+      ({ data, error } = await db.from("products").insert(extendedPayloadNoImage).select("id").single());
+    }
     if (error && /column .* does not exist|schema cache/i.test(error.message ?? "")) {
       ({ data, error } = await db.from("products").insert(basePayload).select("id").single());
     }

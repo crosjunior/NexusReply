@@ -13,7 +13,11 @@ import { ProductsManager, type ProductRow } from "@/components/crm/ProductsManag
 
 export const dynamic = "force-dynamic";
 
-const g = globalThis as unknown as { __nxProductsHas0011?: boolean; __nxProductsHas0022?: boolean };
+const g = globalThis as unknown as {
+  __nxProductsHas0011?: boolean;
+  __nxProductsHas0022?: boolean;
+  __nxProductsHas0055?: boolean;
+};
 
 export default async function ProductsPage() {
   const ctx = await getCrmContext();
@@ -29,23 +33,41 @@ export default async function ProductsPage() {
   const domainCols = "workspace_id, visibility_scope, shared_workspace_ids, owner_group_id";
   const extendedCols =
     "id, workspace_id, name, sku, kind, category, subcategory, location, availability_status, offer_type, tags, attributes, price, currency, recurrence, sla_hours, description, documentation_url, status";
+  const extendedColsWithImage = `${extendedCols}, image_url`;
   const baseCols =
     "id, workspace_id, name, sku, kind, category, price, currency, recurrence, sla_hours, description, documentation_url, status";
 
   let rowsRaw: Record<string, unknown>[] = [];
   if (g.__nxProductsHas0022 !== false) {
-    const res = await db
+    const useImage = g.__nxProductsHas0055 !== false;
+    const cols = useImage ? `${domainCols}, ${extendedColsWithImage}` : `${domainCols}, ${extendedCols}`;
+    const firstRes = await db
       .from("products")
-      .select(`${domainCols}, ${extendedCols}`)
+      .select(cols)
       .or(buildSharedDomainOrFilter(ctx.workspaceId, groupIds))
       .order("sku", { ascending: true, nullsFirst: false })
       .order("name")
       .limit(1000);
-    if (!res.error) {
+    let finalData: unknown = firstRes.data;
+    let finalError = firstRes.error;
+    if (finalError && /image_url|schema cache/i.test(finalError.message ?? "")) {
+      g.__nxProductsHas0055 = false;
+      const fallbackRes = await db
+        .from("products")
+        .select(`${domainCols}, ${extendedCols}`)
+        .or(buildSharedDomainOrFilter(ctx.workspaceId, groupIds))
+        .order("sku", { ascending: true, nullsFirst: false })
+        .order("name")
+        .limit(1000);
+      finalData = fallbackRes.data;
+      finalError = fallbackRes.error;
+    }
+    if (!finalError) {
       g.__nxProductsHas0022 = true;
       g.__nxProductsHas0011 = true;
-      rowsRaw = (res.data ?? []) as unknown as Record<string, unknown>[];
-    } else if (/column .* does not exist|schema cache/i.test(res.error.message ?? "")) {
+      if (useImage && !firstRes.error) g.__nxProductsHas0055 = true;
+      rowsRaw = (finalData ?? []) as unknown as Record<string, unknown>[];
+    } else if (/column .* does not exist|schema cache/i.test(finalError.message ?? "")) {
       g.__nxProductsHas0022 = false;
     }
   }
@@ -130,6 +152,7 @@ export default async function ProductsPage() {
       sla_hours: (r.sla_hours as number | null) ?? null,
       description: (r.description as string | null) ?? null,
       documentation_url: (r.documentation_url as string | null) ?? null,
+      image_url: (r.image_url as string | null) ?? null,
       status: r.status === "inactive" ? "inactive" : "active",
     };
   });

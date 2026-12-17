@@ -56,14 +56,15 @@ export async function compressStaticCanvasToFile(
   sourceCanvas: HTMLCanvasElement,
   originalName: string,
   maxBytes = AVATAR_MAX_BYTES,
+  maxDimension = AVATAR_MAX_DIMENSION,
 ): Promise<{ file: File; width: number; height: number; wasReduced: boolean }> {
-  const initialSize = Math.min(sourceCanvas.width, AVATAR_MAX_DIMENSION);
-  const candidateSizes = [initialSize, 960, 800, 640, 512, 384]
+  const initialSize = Math.min(sourceCanvas.width, maxDimension);
+  const candidateSizes = [initialSize, 1600, 1280, 1080, 960, 800, 640, 512, 384]
     .filter((s, idx, arr) => s <= initialSize && arr.indexOf(s) === idx);
   const qualities = [0.92, 0.85, 0.78, 0.7, 0.6, 0.5];
 
-  // Tenta primeiro PNG sem perda se couber confortavelmente dentro de 5 MB
-  if (initialSize <= AVATAR_MAX_DIMENSION) {
+  // Tenta primeiro PNG sem perda se couber confortavelmente dentro de maxBytes
+  if (initialSize <= maxDimension) {
     const pngBlob = await canvasToBlob(sourceCanvas, "image/png");
     if (pngBlob && pngBlob.size <= maxBytes && pngBlob.size <= 1.8 * 1024 * 1024) {
       return {
@@ -128,12 +129,14 @@ export async function compressStaticCanvasToFile(
 }
 
 /**
- * Recorta (1:1, máx 1080×1080) e comprime (<= 5MB) uma imagem estática.
+ * Recorta (1:1, máx maxDimension×maxDimension) e comprime (<= maxBytes) uma imagem estática.
  */
 export async function cropAndCompressStaticImage(
   img: HTMLImageElement,
   originalName: string,
   crop: CropParams,
+  maxDimension = AVATAR_MAX_DIMENSION,
+  maxBytes = AVATAR_MAX_BYTES,
 ): Promise<ProcessedAvatarResult> {
   const geom = computeSquareCropGeometry({
     naturalWidth: img.naturalWidth,
@@ -142,7 +145,7 @@ export async function cropAndCompressStaticImage(
     zoom: crop.zoom,
     offsetX: crop.offsetX,
     offsetY: crop.offsetY,
-    maxOutputSize: AVATAR_MAX_DIMENSION,
+    maxOutputSize: maxDimension,
   });
 
   const canvas = document.createElement("canvas");
@@ -156,7 +159,7 @@ export async function cropAndCompressStaticImage(
   ctx.clearRect(0, 0, geom.targetSize, geom.targetSize);
   ctx.drawImage(img, geom.drawX, geom.drawY, geom.drawW, geom.drawH);
 
-  const compressed = await compressStaticCanvasToFile(canvas, originalName);
+  const compressed = await compressStaticCanvasToFile(canvas, originalName, maxBytes, maxDimension);
   return {
     ...compressed,
     isAnimatedGif: false,
@@ -164,15 +167,17 @@ export async function cropAndCompressStaticImage(
 }
 
 /**
- * Reduz automaticamente uma imagem estática 1:1 já dentro de 1080×1080 caso exceda 5 MB.
+ * Reduz automaticamente uma imagem estática 1:1 já dentro de maxDimension×maxDimension caso exceda maxBytes.
  */
 export async function reduceStaticFileIfNeeded(
   file: File,
   img: HTMLImageElement,
+  maxDimension = AVATAR_MAX_DIMENSION,
+  maxBytes = AVATAR_MAX_BYTES,
 ): Promise<ProcessedAvatarResult> {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
-  if (file.size <= AVATAR_MAX_BYTES && w <= AVATAR_MAX_DIMENSION && h <= AVATAR_MAX_DIMENSION) {
+  if (file.size <= maxBytes && w <= maxDimension && h <= maxDimension) {
     return {
       file,
       width: w,
@@ -182,7 +187,7 @@ export async function reduceStaticFileIfNeeded(
     };
   }
 
-  const target = Math.min(AVATAR_MAX_DIMENSION, Math.min(w, h));
+  const target = Math.min(maxDimension, Math.min(w, h));
   const canvas = document.createElement("canvas");
   canvas.width = target;
   canvas.height = target;
@@ -192,7 +197,7 @@ export async function reduceStaticFileIfNeeded(
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, target, target);
 
-  const compressed = await compressStaticCanvasToFile(canvas, file.name);
+  const compressed = await compressStaticCanvasToFile(canvas, file.name, maxBytes, maxDimension);
   return {
     ...compressed,
     isAnimatedGif: false,
@@ -371,11 +376,13 @@ function encodeCroppedGifPass(opts: {
 }
 
 /**
- * Recorta (1:1, máx 1080×1080) e reduz (<= 5MB) um GIF animado preservando todos os frames e delays.
+ * Recorta (1:1, máx maxDimension×maxDimension) e reduz (<= maxBytes) um GIF animado preservando todos os frames e delays.
  */
 export async function cropAndCompressAnimatedGif(
   file: File,
   crop: CropParams,
+  maxDimension = AVATAR_MAX_DIMENSION,
+  maxBytes = AVATAR_MAX_BYTES,
 ): Promise<ProcessedAvatarResult> {
   const rawBytes = new Uint8Array(await file.arrayBuffer());
   const decoded = decodeGifFrames(rawBytes);
@@ -385,9 +392,9 @@ export async function cropAndCompressAnimatedGif(
   }
 
   const initialMax =
-    decoded.frames.length > 45 || rawBytes.length > AVATAR_MAX_BYTES
-      ? Math.min(AVATAR_MAX_DIMENSION, 512)
-      : AVATAR_MAX_DIMENSION;
+    decoded.frames.length > 45 || rawBytes.length > maxBytes
+      ? Math.min(maxDimension, 512)
+      : maxDimension;
 
   const passes = [
     { maxOutputSize: initialMax, maxColors: 256, frameStep: 1 },

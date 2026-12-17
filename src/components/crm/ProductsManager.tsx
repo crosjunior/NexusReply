@@ -1,12 +1,32 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
-import { Plus, Pencil, Trash2, Search, Package, Wrench, MapPin, Eye, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Search,
+  Package,
+  Wrench,
+  MapPin,
+  Eye,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Upload,
+  Crop,
+  ImageIcon,
+  Loader2,
+  FileSpreadsheet,
+} from "lucide-react";
 import { useConfirm } from "@/context/ConfirmContext";
 import { Modal, Field, Feedback } from "@/components/ui/Modal";
 import { EmptyState, Badge } from "@/components/ui/page";
 import { deleteProduct, saveProduct, type ProductInput } from "@/app/app/crm/actions";
 import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipField";
+import { ProductImportModal } from "@/components/crm/ProductImportModal";
+import { AvatarCropModal } from "@/components/settings/AvatarCropModal";
 import { formatOwnershipBadge, type DomainOwnershipOptions, type DomainVisibilityScope } from "@/lib/company/rules";
 import { fmtMoney } from "@/lib/crm/format";
 import {
@@ -17,6 +37,18 @@ import {
   type AvailabilityStatus,
   type OfferType,
 } from "@/lib/crm/products";
+import {
+  AVATAR_ACCEPT_ATTR,
+  AVATAR_MAX_BYTES,
+  PRODUCT_IMAGE_MAX_DIMENSION,
+  shouldOpenAvatarCropper,
+} from "@/lib/webchat/avatar-processing";
+import {
+  cropAndCompressAnimatedGif,
+  loadImageElement,
+  reduceStaticFileIfNeeded,
+  type ProcessedAvatarResult,
+} from "@/lib/webchat/avatar-client";
 
 export interface ProductRow {
   id: string;
@@ -43,6 +75,7 @@ export interface ProductRow {
   sla_hours: number | null;
   description: string | null;
   documentation_url: string | null;
+  image_url?: string | null;
   status: "active" | "inactive";
 }
 
@@ -71,6 +104,7 @@ const EMPTY: ProductInput = {
   sla_hours: null,
   description: "",
   documentation_url: "",
+  image_url: "",
   status: "active",
 };
 
@@ -87,6 +121,7 @@ export function ProductsManager({
   canDelete: boolean;
   ownershipOptions?: DomainOwnershipOptions;
 }) {
+  const router = useRouter();
   const confirmDialog = useConfirm();
   const [items, setItems] = useState<ProductRow[]>(initial);
   useEffect(() => setItems(initial), [initial]);
@@ -98,12 +133,24 @@ export function ProductsManager({
   const [page, setPage] = useState(1);
 
   const [open, setOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [detailItem, setDetailItem] = useState<ProductRow | null>(null);
   const [form, setForm] = useState<ProductInput>(EMPTY);
   const [tagsText, setTagsText] = useState("");
   const [attrRows, setAttrRows] = useState<{ key: string; value: string }[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageNote, setImageNote] = useState<string | null>(null);
+  const [cropState, setCropState] = useState<{
+    src: string;
+    file: File | null;
+    isGif: boolean;
+    naturalSize: { w: number; h: number };
+    reason: "exceeds_max_dimension" | "not_square" | "manual";
+  } | null>(null);
 
   const categories = useMemo(
     () => [...new Set(items.map((p) => p.category).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b)),
@@ -162,6 +209,7 @@ export function ProductsManager({
     setTagsText("");
     setAttrRows([]);
     setMsg(null);
+    setImageNote(null);
     setOpen(true);
   }
 
@@ -187,12 +235,125 @@ export function ProductsManager({
       sla_hours: p.sla_hours,
       description: p.summary,
       documentation_url: p.documentation_url ?? "",
+      image_url: p.image_url ?? "",
       status: p.status,
     });
     setTagsText(p.tags.join(", "));
     setAttrRows(Object.entries(p.attributes).map(([key, value]) => ({ key, value })));
     setMsg(null);
+    setImageNote(null);
     setOpen(true);
+  }
+
+  function closeCropper() {
+    setCropState((prev) => {
+      if (prev?.src.startsWith("blob:")) URL.revokeObjectURL(prev.src);
+      return null;
+    });
+  }
+
+  async function uploadProcessedProductImage(fileToSend: File, noteText?: string) {
+    setImageUploading(true);
+    setMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", fileToSend);
+      const res = await fetch("/api/crm/products/image", { method: "POST", body: fd });
+      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      if (!res.ok || !data.ok || !data.url) {
+        throw new Error(data.error || "Não foi possível enviar a imagem.");
+      }
+      setForm((cur) => ({ ...cur, image_url: data.url }));
+      setImageNote(noteText ?? "Imagem 1:1 enviada e pronta para salvar.");
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : "Erro ao enviar imagem." });
+    } finally {
+      setImageUploading(false);
+    }
+  }
+
+  async function handleProductImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
+    if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+      setMsg({ ok: false, text: "Formato inválido. Envie PNG, JPG, WebP ou GIF." });
+      return;
+    }
+
+    setImageNote(null);
+    setMsg(null);
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await loadImageElement(objectUrl);
+      const decision = shouldOpenAvatarCropper(img.naturalWidth, img.naturalHeight, PRODUCT_IMAGE_MAX_DIMENSION);
+      if (decision.required) {
+        setCropState({
+          src: objectUrl,
+          file,
+          isGif,
+          naturalSize: { w: img.naturalWidth, h: img.naturalHeight },
+          reason: decision.reason === "exceeds_max_dimension" ? "exceeds_max_dimension" : "not_square",
+        });
+        return;
+      }
+
+      let processed: ProcessedAvatarResult;
+      if (isGif) {
+        if (file.size > AVATAR_MAX_BYTES) {
+          processed = await cropAndCompressAnimatedGif(
+            file,
+            { boxSize: 280, zoom: 1, offsetX: 0, offsetY: 0 },
+            PRODUCT_IMAGE_MAX_DIMENSION,
+            AVATAR_MAX_BYTES,
+          );
+        } else {
+          processed = {
+            file,
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            wasReduced: false,
+            isAnimatedGif: true,
+          };
+        }
+      } else {
+        processed = await reduceStaticFileIfNeeded(file, img, PRODUCT_IMAGE_MAX_DIMENSION, AVATAR_MAX_BYTES);
+      }
+
+      URL.revokeObjectURL(objectUrl);
+      await uploadProcessedProductImage(
+        processed.file,
+        processed.wasReduced
+          ? `Imagem otimizada automaticamente para ${processed.width}×${processed.height}px (≤ 5 MB).`
+          : `Imagem ${processed.width}×${processed.height}px enviada.`,
+      );
+    } catch (err) {
+      URL.revokeObjectURL(objectUrl);
+      setMsg({ ok: false, text: err instanceof Error ? err.message : "Não foi possível ler a imagem." });
+    }
+  }
+
+  async function handleOpenUrlCropper() {
+    const url = form.image_url?.trim();
+    if (!url) return;
+    setMsg(null);
+    try {
+      const img = await loadImageElement(url);
+      setCropState({
+        src: url,
+        file: null,
+        isGif: /\.gif(\?|$)/i.test(url),
+        naturalSize: { w: img.naturalWidth, h: img.naturalHeight },
+        reason: "manual",
+      });
+    } catch {
+      setMsg({
+        ok: false,
+        text: "Não foi possível carregar esta URL para recorte (restrição de CORS). Use o upload do arquivo.",
+      });
+    }
   }
 
   function submit(e: React.FormEvent) {
@@ -250,6 +411,7 @@ export function ProductsManager({
           sla_hours: form.sla_hours ? Number(form.sla_hours) : null,
           description: form.description?.trim() || null,
           documentation_url: form.documentation_url?.trim() || null,
+          image_url: form.image_url?.trim() || null,
           status: form.status === "inactive" ? "inactive" : "active",
         };
         setItems((prev) => (form.id ? prev.map((x) => (x.id === updated.id ? updated : x)) : [updated, ...prev]));
@@ -360,9 +522,14 @@ export function ProductsManager({
           ))}
         </div>
         {canCreate && (
-          <button type="button" className="btn-primary shrink-0" onClick={openNew}>
-            <Plus className="h-4 w-4" /> Novo item
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button type="button" className="btn-secondary shrink-0" onClick={() => setImportOpen(true)}>
+              <FileSpreadsheet className="h-4 w-4" /> Importar planilha
+            </button>
+            <button type="button" className="btn-primary shrink-0" onClick={openNew}>
+              <Plus className="h-4 w-4" /> Novo item
+            </button>
+          </div>
         )}
       </div>
 
@@ -409,9 +576,18 @@ export function ProductsManager({
                 <div key={p.id} className={`card flex flex-col gap-2 p-4 transition hover:border-zinc-300 ${p.status === "inactive" ? "opacity-60" : ""}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${p.kind === "service" ? "bg-sky-50 text-sky-700" : "bg-brand-50 text-brand-700"}`}>
-                        {p.kind === "service" ? <Wrench className="h-4 w-4" /> : <Package className="h-4 w-4" />}
-                      </span>
+                      {p.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={p.image_url}
+                          alt={p.name}
+                          className="h-10 w-10 shrink-0 rounded-lg border border-zinc-200 object-cover bg-zinc-50"
+                        />
+                      ) : (
+                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${p.kind === "service" ? "bg-sky-50 text-sky-700" : "bg-brand-50 text-brand-700"}`}>
+                          {p.kind === "service" ? <Wrench className="h-4 w-4" /> : <Package className="h-4 w-4" />}
+                        </span>
+                      )}
                       <div className="min-w-0">
                         <div className="truncate text-sm font-semibold text-zinc-900">{p.name}</div>
                         <div className="truncate text-[11px] text-zinc-500">{[p.sku, p.category].filter(Boolean).join(" · ") || "—"}</div>
@@ -505,6 +681,27 @@ export function ProductsManager({
       >
         {detailItem && (
           <div className="space-y-4 text-xs">
+            {detailItem.image_url && (
+              <div className="flex items-center gap-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={detailItem.image_url}
+                  alt={detailItem.name}
+                  className="h-20 w-20 shrink-0 rounded-xl border border-zinc-200 object-cover bg-white"
+                />
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[11px] font-semibold text-zinc-700">Imagem do catálogo (1:1)</div>
+                  <a
+                    href={detailItem.image_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block truncate text-[11px] text-brand-700 hover:underline"
+                  >
+                    {detailItem.image_url}
+                  </a>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Badge className={AVAILABILITY_STYLES[detailItem.availability_status]}>{AVAILABILITY_LABELS[detailItem.availability_status]}</Badge>
               <Badge className="bg-zinc-100 text-zinc-700">{OFFER_TYPE_LABELS[detailItem.offer_type]}</Badge>
@@ -665,6 +862,87 @@ export function ProductsManager({
             </Field>
           </div>
 
+          <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-zinc-600">
+                  Imagem do produto / serviço (1:1)
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  Proporção 1:1 · Máx. 2000×2000 px e 5 MB. Imagens maiores abrem a ferramenta de corte ou são reduzidas automaticamente.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept={AVATAR_ACCEPT_ATTR}
+                  className="hidden"
+                  onChange={handleProductImageSelect}
+                />
+                <button
+                  type="button"
+                  disabled={imageUploading}
+                  onClick={() => imageInputRef.current?.click()}
+                  className="btn-secondary bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {imageUploading ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Enviando...
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3.5 w-3.5" /> Enviar imagem
+                    </>
+                  )}
+                </button>
+                {form.image_url?.trim() && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={imageUploading}
+                      onClick={handleOpenUrlCropper}
+                      className="btn-secondary bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <Crop className="h-3.5 w-3.5" /> Recortar 1:1
+                    </button>
+                    <button
+                      type="button"
+                      disabled={imageUploading}
+                      onClick={() => {
+                        setForm({ ...form, image_url: "" });
+                        setImageNote(null);
+                      }}
+                      className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                    >
+                      Remover
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                {form.image_url?.trim() ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={form.image_url} alt="Prévia 1:1" className="h-full w-full object-cover" />
+                ) : (
+                  <ImageIcon className="h-5 w-5 text-zinc-300" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <input
+                  className="input bg-white text-xs"
+                  value={form.image_url ?? ""}
+                  onChange={(e) => setForm({ ...form, image_url: e.target.value })}
+                  placeholder="Cole um link da imagem (https://...) ou faça upload acima"
+                />
+                {imageNote && <p className="text-[11px] font-medium text-emerald-700">{imageNote}</p>}
+              </div>
+            </div>
+          </div>
+
           <div className="space-y-2 rounded-xl border border-zinc-200/80 p-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">Atributos específicos (opcionais)</span>
@@ -713,6 +991,35 @@ export function ProductsManager({
           </Field>
         </form>
       </Modal>
+
+      <ProductImportModal
+        open={importOpen}
+        targetWorkspaceId={ownershipOptions?.activeWorkspaceId}
+        onClose={() => setImportOpen(false)}
+        onImported={() => router.refresh()}
+      />
+
+      {cropState && (
+        <AvatarCropModal
+          src={cropState.src}
+          file={cropState.file}
+          isGif={cropState.isGif}
+          naturalSize={cropState.naturalSize}
+          reason={cropState.reason}
+          maxDimension={PRODUCT_IMAGE_MAX_DIMENSION}
+          maxBytes={AVATAR_MAX_BYTES}
+          defaultRoundPreview={false}
+          title="Recortar Imagem do Produto/Serviço (1:1)"
+          onCancel={closeCropper}
+          onConfirm={async (result) => {
+            closeCropper();
+            await uploadProcessedProductImage(
+              result.file,
+              `Imagem recortada para ${result.width}×${result.height}px (1:1${result.wasReduced ? ", otimizada ≤ 5 MB" : ""}).`,
+            );
+          }}
+        />
+      )}
     </div>
   );
 }
