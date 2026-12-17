@@ -1,4 +1,5 @@
-import { Building } from "lucide-react";
+import Link from "next/link";
+import { Building, ShieldAlert } from "lucide-react";
 import { getCrmContext } from "@/lib/crm/context";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { loadGroupsAndRequestsForUser, loadUserProfile } from "@/lib/company/multi-company";
@@ -91,6 +92,16 @@ export default async function CompanyAdminPage({
         title="Administração da Empresa"
         description="Cadastro institucional, grupos (workspaces), perfil de usuário, marca/white-label, equipes, RBAC, SLA, LGPD e auditoria."
         breadcrumb={[{ label: "Empresa e Governança" }, { label: "Administração da Empresa" }]}
+        actions={
+          isCompanyAdmin ? (
+            <Link
+              href="/app/admin/errors"
+              className="btn-secondary text-xs border-rose-200 text-rose-700 hover:bg-rose-50"
+            >
+              <ShieldAlert className="h-4 w-4 text-rose-600" /> Central de Erros e Suporte
+            </Link>
+          ) : undefined
+        }
       />
       <CompanyAdminManager
         workspace={wsRes.data as CompanyWorkspace}

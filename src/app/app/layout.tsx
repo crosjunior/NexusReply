@@ -105,6 +105,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const allowed = NAV_GROUPS.flatMap((g) => g.items)
     .filter((i) => {
       if (i.superAdminOnly) return false;
+      if (i.adminOnly) {
+        return workspace.isSuperAdmin || (!isReadOnlyGroupViewer && profile === "administrador");
+      }
       const globalMod = GLOBAL_MODULE_BY_HREF[i.href];
       if (globalMod && !isGlobalModuleEnabled(settings, globalMod)) return false;
       if (i.href === "/app/agents") {

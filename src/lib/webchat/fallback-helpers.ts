@@ -130,7 +130,7 @@ const GENERIC_TITLE_PREFIXES = new Set(["ATENDIMENTO", "CHAT", "CHATBOT", "SUPOR
 
 /**
  * Gera o código identificador de erro quando o cliente vai para o WhatsApp por
- * indisponibilidade do chatbot no site (ex.: "Milla | Villamar Expansão" -> "[MILLA:C3H3A3T]").
+ * indisponibilidade do chatbot no site (ex.: "Milla | Expansão" -> "[MILLA:C3H3A3T]").
  */
 export function buildChatbotOfflineCode(widgetTitle?: string | null): string {
   const firstSegment = String(widgetTitle ?? "")

@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { buildPublicCorsHeaders, resolveCorsOrigin } from "@/lib/webchat/public-leads";
+import { buildChatbotOfflineCode } from "@/lib/webchat/fallback-helpers";
+import { reportSystemErrorAsync } from "@/lib/errors/service";
 import {
   checkWebchatAiAvailability,
   resolveWebchatFallbackContacts,
@@ -57,6 +59,39 @@ export async function GET(req: NextRequest) {
   const whatsappBridgeEnabled = Boolean(
     bridgeConfigured && fallbackContact.whatsappActive && fallbackContact.whatsappNumber,
   );
+
+  // Auto-registro assíncrono e deduplicado de incidentes (zero impacto de latência na resposta)
+  const originUrl = req.headers.get("referer") || origin || null;
+  if (!aiHealth.available) {
+    reportSystemErrorAsync({
+      workspaceId: wsId,
+      codigo: buildChatbotOfflineCode(cfg.title),
+      descricao: `Chatbot ${fallbackContact.unitName || cfg.title || "do Site"} indisponível (${aiHealth.reason})`,
+      origem: originUrl,
+      canal: "webchat",
+      severidade: "critical",
+      relatorio: `Indisponibilidade detectada automaticamente ao carregar o widget (${cfg.title || "Atendimento Online"}). Motivo técnico: ${aiHealth.reason}.`,
+      meta: {
+        source: "webchat_config",
+        reason: aiHealth.reason,
+        widgetTitle: cfg.title || null,
+        whatsappActive: whatsappBridgeEnabled,
+      },
+    });
+  } else if (bridgeConfigured && !whatsappBridgeEnabled) {
+    reportSystemErrorAsync({
+      workspaceId: wsId,
+      codigo: "[WA:D1S0C0N]",
+      descricao: `WhatsApp da ponte do chatbot (${fallbackContact.unitName || "empresa"}) desconectado ou inativo`,
+      origem: originUrl,
+      canal: "whatsapp",
+      severidade: "high",
+      relatorio: `O botão "Continuar no WhatsApp" está configurado no widget, mas o canal WhatsApp não foi validado como ativo/conectado e foi ocultado automaticamente.`,
+      meta: {
+        source: "webchat_config",
+      },
+    });
+  }
 
   return NextResponse.json(
     {

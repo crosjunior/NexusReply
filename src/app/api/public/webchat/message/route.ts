@@ -8,8 +8,13 @@ import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
 import { handleSiteAgentReply } from "@/lib/runtime/site-agent-reply";
 import { buildPublicCorsHeaders, resolveCorsOrigin } from "@/lib/webchat/public-leads";
-import { buildFallbackAttendanceReply, type WebchatFallbackContact } from "@/lib/webchat/fallback-helpers";
+import {
+  buildChatbotOfflineCode,
+  buildFallbackAttendanceReply,
+  type WebchatFallbackContact,
+} from "@/lib/webchat/fallback-helpers";
 import { resolveWebchatFallbackContacts } from "@/lib/webchat/service-health";
+import { reportSystemErrorAsync } from "@/lib/errors/service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -320,6 +325,33 @@ export async function POST(req: NextRequest) {
       } catch (persistErr) {
         console.error("[webchat/message] falha ao persistir fallback:", persistErr);
       }
+    }
+
+    if (aiFallback) {
+      const originUrl = req.headers.get("referer") || origin || null;
+      const unitLabel = fallbackContact?.unitName || "do Site";
+      const convId = conv.id;
+      void db
+        .from("webchat_configs")
+        .select("title")
+        .eq("workspace_id", wsId)
+        .maybeSingle()
+        .then(({ data: wcRow }) => {
+          reportSystemErrorAsync({
+            workspaceId: wsId,
+            codigo: buildChatbotOfflineCode(wcRow?.title || unitLabel),
+            descricao: `Chatbot ${unitLabel} indisponível ao responder visitante`,
+            origem: originUrl,
+            canal: "webchat",
+            severidade: "critical",
+            relatorio: `Falha detectada automaticamente ao processar mensagem do visitante (conversa ${convId}). A contingência com canais oficiais e formulário de contato foi exibida.`,
+            meta: {
+              source: "webchat_message",
+              conversationId: convId,
+              whatsappActive: Boolean(fallbackContact?.whatsappActive),
+            },
+          });
+        });
     }
 
     return NextResponse.json(

@@ -21,6 +21,7 @@ import {
   Building,
   Wand2,
   ShieldCheck,
+  ShieldAlert,
   Globe,
   LayoutTemplate,
   Map,
@@ -35,6 +36,7 @@ export interface NavLink {
   icon: LucideIcon;
   exact?: boolean;
   resource?: Resource;
+  adminOnly?: boolean;
   superAdminOnly?: boolean;
 }
 
@@ -99,6 +101,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/app/workspaces", label: "Workspace & Grupo", icon: FolderKanban, resource: "company_profile" },
       { href: "/app/company", label: "Administração da empresa", icon: Building, resource: "company_profile" },
       { href: "/app/wizard", label: "Wizard de implantação", icon: Wand2, resource: "company_profile" },
+      { href: "/app/admin/errors", label: "Gestão de Erros", icon: ShieldAlert, adminOnly: true },
       { href: "/app/admin", label: "Console global", icon: ShieldCheck, superAdminOnly: true },
     ],
   },
@@ -116,5 +119,6 @@ export function isActive(path: string, href: string, exact?: boolean, search?: s
     return true;
   }
   if (exact) return path === baseHref;
+  if (baseHref === "/app/admin" && path.startsWith("/app/admin/errors")) return false;
   return path === baseHref || path.startsWith(baseHref + "/");
 }
