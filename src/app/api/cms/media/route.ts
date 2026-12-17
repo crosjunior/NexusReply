@@ -54,8 +54,13 @@ export async function POST(req: NextRequest) {
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "Arquivo obrigatório." }, { status: 400 });
   }
-  if (file.size > 12 * 1024 * 1024) {
-    return NextResponse.json({ error: "Arquivo excede o limite de 12 MB." }, { status: 400 });
+  const isLargeMedia = /^(video|audio)\//i.test(file.type) || file.type === "application/pdf";
+  const maxBytes = isLargeMedia ? 50 * 1024 * 1024 : 12 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    return NextResponse.json(
+      { error: `Arquivo excede o limite de ${isLargeMedia ? "50" : "12"} MB.` },
+      { status: 400 },
+    );
   }
 
   const folder = sanitizeFolder(typeof form.get("folder") === "string" ? String(form.get("folder")) : "uploads");

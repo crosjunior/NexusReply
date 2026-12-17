@@ -31,16 +31,16 @@
   };
   var safeUrl = function (u) {
     u = String(u || "");
-    return /^(https?:|mailto:|tel:|#|\/|\.\/|\.\.\/|img\/)/i.test(u) ? u : "#";
+    return /^(https?:|mailto:|tel:|#|\/|\.\/|\.\.\/|img\/|assets\/)/i.test(u) ? u : "#";
   };
   var normAsset = function (u, slug) {
     u = String(u || "").trim();
     if (!u || u.indexOf("/cms-sites/") === 0) return u;
     if (slug) {
       var escSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      var m = u.match(new RegExp("^/[^/]+/(" + escSlug + "/img/.+)$", "i"));
+      var m = u.match(new RegExp("^/[^/]+/(" + escSlug + "/(?:img|assets)/.+)$", "i"));
       if (m) return "/cms-sites/" + m[1];
-      if (/^(\.\/)?img\//i.test(u)) return "/cms-sites/" + slug + "/" + u.replace(/^\.\//, "");
+      if (/^(\.\/)?(img|assets)\//i.test(u)) return "/cms-sites/" + slug + "/" + u.replace(/^\.\//, "");
     }
     return u;
   };
@@ -147,6 +147,13 @@
         console.warn("[CMS] layout", e);
       }
     }
+    if (typeof hooks.__settings === "function") {
+      try {
+        hooks.__settings(st, site);
+      } catch (e) {
+        console.warn("[CMS] settings", e);
+      }
+    }
 
     if (st.seo_title) document.title = st.seo_title;
     if (st.seo_description) {
@@ -249,7 +256,9 @@
 
   function overrides(d, slug) {
     var T = d.texts || {},
-      I = d.images || {};
+      I = d.images || {},
+      V = d.videos || {},
+      L = d.links || {};
     Object.keys(T).forEach(function (id) {
       var el = document.querySelector('[data-t="' + id + '"]'),
         o = T[id];
@@ -259,8 +268,9 @@
         el.style.display = "none";
       } else {
         el.textContent = o.v;
-        if (el.classList.contains("split") || el.hasAttribute("data-reveal")) {
+        if (el.classList.contains("split") || el.hasAttribute("data-reveal") || el.classList.contains("rv")) {
           el.classList.add("in");
+          el.classList.add("visto");
         }
       }
     });
@@ -268,9 +278,63 @@
       var el = document.querySelector('[data-i="' + id + '"]'),
         o = I[id];
       if (!el || !o || !o.v) return;
-      el.removeAttribute("srcset");
-      el.src = normAsset(o.v, slug);
-      if (o.alt != null) el.alt = o.alt;
+      var src = normAsset(o.v, slug);
+      if (el.tagName && el.tagName.toLowerCase() === "image") {
+        el.setAttribute("href", src);
+      } else {
+        el.removeAttribute("srcset");
+        el.src = src;
+        if (o.alt != null) el.alt = o.alt;
+        var parentBtn = el.closest && el.closest("button[data-full]");
+        if (parentBtn) parentBtn.dataset.full = src;
+      }
+    });
+    Object.keys(V).forEach(function (id) {
+      var el = document.querySelector('[data-v="' + id + '"]'),
+        o = V[id];
+      if (!el || !o || typeof o !== "object") return;
+      if (o.poster) {
+        el.setAttribute("poster", normAsset(o.poster, slug));
+      }
+      if (o.v) {
+        var vidUrl = normAsset(o.v, slug);
+        var ytMatch = vidUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/);
+        if (ytMatch && el.tagName === "VIDEO" && !el.hasAttribute("autoplay")) {
+          var ifr = document.createElement("iframe");
+          ifr.src = "https://www.youtube.com/embed/" + ytMatch[1] + "?rel=0";
+          ifr.title = el.getAttribute("data-v-label") || "Vídeo";
+          ifr.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen";
+          ifr.allowFullscreen = true;
+          ifr.style.cssText = "width:100%;aspect-ratio:16/9;border:0;display:block;";
+          el.replaceWith(ifr);
+        } else if (el.tagName === "VIDEO") {
+          var srcEl = el.querySelector("source");
+          if (srcEl) {
+            srcEl.src = vidUrl;
+          } else {
+            el.src = vidUrl;
+          }
+          try {
+            el.load();
+          } catch (e) {}
+        }
+      }
+    });
+    Object.keys(L).forEach(function (id) {
+      var el = document.querySelector('[data-l="' + id + '"]'),
+        o = L[id];
+      if (!el || !o || !o.v) return;
+      var href = safeUrl(normAsset(o.v, slug));
+      if (el.tagName === "A") {
+        el.href = href;
+      } else if (el.tagName === "AUDIO") {
+        el.src = normAsset(o.v, slug);
+        try {
+          el.load();
+        } catch (e) {}
+      } else if (el.hasAttribute("data-src")) {
+        el.dataset.src = href;
+      }
     });
   }
 

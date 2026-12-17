@@ -15,16 +15,21 @@ export function MediaPicker({
   open,
   onClose,
   onPick,
+  accept = "image/*",
+  title = "Escolher imagem",
 }: {
   open: boolean;
   onClose: () => void;
   onPick: (url: string) => void;
+  accept?: string;
+  title?: string;
 }) {
   const [tab, setTab] = useState<"upload" | "lib" | "url">("upload");
   const [files, setFiles] = useState<MediaFile[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
   const inp = useRef<HTMLInputElement>(null);
+  const isImage = accept === "image/*";
 
   useEffect(() => {
     if (open && tab === "lib" && !files) {
@@ -43,7 +48,7 @@ export function MediaPicker({
     setBusy(true);
     try {
       const u = await cmsApi.upload(list[0]);
-      toast("Imagem enviada");
+      toast("Arquivo enviado");
       setFiles(null);
       onPick(u);
       onClose();
@@ -55,7 +60,7 @@ export function MediaPicker({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Escolher imagem" wide>
+    <Modal open={open} onClose={onClose} title={title} wide>
       <div className="mb-5 flex gap-2">
         {([
           ["upload", "Enviar arquivo"],
@@ -77,14 +82,20 @@ export function MediaPicker({
           className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-gray-300 px-6 py-14 text-center dark:border-gray-700"
         >
           <div className="text-4xl" aria-hidden>
-            🖼️
+            {isImage ? "🖼️" : "🎬"}
           </div>
-          <p className="text-sm text-gray-600 dark:text-gray-400">Arraste uma imagem para cá ou</p>
-          <input ref={inp} type="file" accept="image/*" className="hidden" onChange={(e) => up(e.target.files)} />
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            {isImage ? "Arraste uma imagem para cá ou" : "Arraste um arquivo (vídeo, áudio ou PDF) para cá ou"}
+          </p>
+          <input ref={inp} type="file" accept={accept} className="hidden" onChange={(e) => up(e.target.files)} />
           <Btn onClick={() => inp.current?.click()} disabled={busy}>
             {busy ? "Enviando…" : "Selecionar do computador"}
           </Btn>
-          <p className="text-xs text-gray-400">JPG, PNG ou WebP. Prefira imagens com até 1600 px de largura.</p>
+          <p className="text-xs text-gray-400">
+            {isImage
+              ? "JPG, PNG ou WebP. Prefira imagens com até 1600 px de largura."
+              : "MP4, WebM, MP3 ou PDF (até 50 MB). Você também pode colar uma URL externa ou do YouTube."}
+          </p>
         </div>
       )}
       {tab === "lib" &&
@@ -170,6 +181,43 @@ export function ImageInput({ value, onChange }: { value: string; onChange: (v: s
         </div>
       </div>
       <MediaPicker open={open} onClose={() => setOpen(false)} onPick={onChange} />
+    </div>
+  );
+}
+
+export function MediaFileInput({
+  value,
+  onChange,
+  accept = "video/mp4,video/webm,audio/mpeg,application/pdf",
+  placeholder = "URL do arquivo ou enviar do computador",
+  title = "Escolher arquivo de mídia",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  accept?: string;
+  placeholder?: string;
+  title?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <input
+          className={inputCls}
+          value={value || ""}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+        />
+        <Btn size="sm" variant="outline" onClick={() => setOpen(true)}>
+          Enviar / Escolher
+        </Btn>
+        {value && (
+          <Btn size="sm" variant="ghost" onClick={() => onChange("")}>
+            Limpar
+          </Btn>
+        )}
+      </div>
+      <MediaPicker open={open} onClose={() => setOpen(false)} onPick={onChange} accept={accept} title={title} />
     </div>
   );
 }

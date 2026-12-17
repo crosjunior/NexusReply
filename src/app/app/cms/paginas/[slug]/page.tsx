@@ -249,7 +249,7 @@ function SectionModal({
             Título e chamada
           </Btn>
           <Btn size="sm" variant={pane === "textos" ? "primary" : "outline"} onClick={() => setPane("textos")}>
-            Textos e imagens da seção
+            Textos, imagens e vídeos da seção
           </Btn>
         </div>
       )}
@@ -517,8 +517,11 @@ const SETTINGS: FieldDef[] = [
   F("seo_description", "Descrição para buscadores", "textarea"),
   F("telefone", "Telefone", "text", { width: "half" }),
   F("whatsapp", "WhatsApp", "text", { width: "half" }),
+  F("imprensa_telefone", "Assessoria de imprensa", "text", { width: "half" }),
   F("email", "E-mail", "text", { width: "half" }),
   F("instagram", "Instagram", "url", { width: "half" }),
+  F("youtube", "YouTube", "url", { width: "half" }),
+  F("trabalhe_conosco", "Link Trabalhe Conosco", "url", { width: "half" }),
   F("endereco", "Endereço", "text"),
   F("horarios", "Horários", "textarea"),
   F("cor_primaria", "Cor principal", "color", { width: "half" }),

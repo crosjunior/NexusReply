@@ -183,21 +183,21 @@ export function isItemScheduledActive(item: Pick<Item, "status" | "starts_at" | 
   return true;
 }
 
-const ASSET_KEYS = new Set(["imagem", "image", "logo", "foto", "banner", "poster", "img"]);
+const ASSET_KEYS = new Set(["imagem", "image", "logo", "foto", "banner", "poster", "img", "video", "arquivo"]);
 
-/** Normaliza caminhos legados (/<prefixo>/<site>/img/...) ou relativos (img/...) para /cms-sites/<site>/... */
+/** Normaliza caminhos legados (/<prefixo>/<site>/img/...) ou relativos (img/..., assets/...) para /cms-sites/<site>/... */
 export function normalizeCmsAssetUrl(raw: unknown, siteSlug: string): unknown {
   if (typeof raw !== "string") return raw;
   const v = raw.trim();
   if (!v) return raw;
   if (v.startsWith("/cms-sites/")) return v;
   const escapedSlug = siteSlug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const legacySitePrefix = new RegExp(`^/[^/]+/(${escapedSlug}/img/.+)$`, "i");
+  const legacySitePrefix = new RegExp(`^/[^/]+/(${escapedSlug}/(?:img|assets)/.+)$`, "i");
   const m = v.match(legacySitePrefix);
   if (m) {
     return `/cms-sites/${m[1]}`;
   }
-  if (/^(\.\/)?img\//i.test(v)) {
+  if (/^(\.\/)?(img|assets)\//i.test(v)) {
     const clean = v.replace(/^\.\//, "");
     return `/cms-sites/${siteSlug}/${clean}`;
   }
@@ -211,17 +211,19 @@ function normalizeRecordAssets(obj: Record<string, unknown> | null | undefined, 
     const val = out[k];
     if (ASSET_KEYS.has(k) && typeof val === "string") {
       out[k] = normalizeCmsAssetUrl(val, siteSlug);
-    } else if (k === "images" && val && typeof val === "object" && !Array.isArray(val)) {
-      const imgs: Record<string, unknown> = {};
+    } else if ((k === "images" || k === "videos" || k === "links") && val && typeof val === "object" && !Array.isArray(val)) {
+      const mapped: Record<string, unknown> = {};
       for (const [ik, iv] of Object.entries(val as Record<string, unknown>)) {
-        if (iv && typeof iv === "object" && "v" in (iv as Record<string, unknown>)) {
-          const rec = iv as Record<string, unknown>;
-          imgs[ik] = { ...rec, v: normalizeCmsAssetUrl(rec.v, siteSlug) };
+        if (iv && typeof iv === "object") {
+          const rec = { ...(iv as Record<string, unknown>) };
+          if ("v" in rec) rec.v = normalizeCmsAssetUrl(rec.v, siteSlug);
+          if ("poster" in rec) rec.poster = normalizeCmsAssetUrl(rec.poster, siteSlug);
+          mapped[ik] = rec;
         } else {
-          imgs[ik] = iv;
+          mapped[ik] = iv;
         }
       }
-      out[k] = imgs;
+      out[k] = mapped;
     } else if (k === "items" && Array.isArray(val)) {
       out[k] = val.map((entry) =>
         entry && typeof entry === "object" ? normalizeRecordAssets(entry as Record<string, unknown>, siteSlug) : entry,
