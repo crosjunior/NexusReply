@@ -9,6 +9,7 @@ import {
   getAiHealthSnapshot,
   hasRecentAiSuccess,
   isAiCurrentlyDegraded,
+  onAiHealthReset,
   recordAiHealthFailure,
   recordAiHealthSuccess,
 } from "@/lib/ai/health";
@@ -51,6 +52,11 @@ interface WhatsappAccountRow {
 const waHealthCache = new TtlCache<WhatsappHealthResult>(200);
 const aiProbeCache = new TtlCache<AiAvailabilityResult>(10);
 let inflightAiProbe: Promise<AiAvailabilityResult> | null = null;
+
+onAiHealthReset(() => {
+  aiProbeCache.clear();
+  inflightAiProbe = null;
+});
 
 export function clearWebchatServiceHealthCaches() {
   waHealthCache.clear();
@@ -277,6 +283,8 @@ export async function checkWebchatAiAvailability(
 
     for (const provider of candidates) {
       try {
+        // Modelos com raciocínio interno (ex.: Gemini 3.5 Flash-Lite) precisam de >= 32 tokens
+        // para não encerrar com finishReason=MAX_TOKENS e texto vazio.
         const res = await callLlmWithUsage({
           provider: provider.provider,
           apiKey: provider.apiKey,
@@ -285,8 +293,8 @@ export async function checkWebchatAiAvailability(
           systemPrompt: "Responda apenas OK.",
           history: [{ role: "user", content: "OK" }],
           temperature: 0,
-          maxTokens: 4,
-          timeoutMs: 4_500,
+          maxTokens: 32,
+          timeoutMs: 8_000,
           source: "webchat_health_probe",
         });
         if (res.text.trim()) {
@@ -295,6 +303,7 @@ export async function checkWebchatAiAvailability(
           aiProbeCache.set("global", ok, 180_000);
           return ok;
         }
+        lastErr = new Error(`Resposta vazia no probe (${provider.provider}/${provider.model})`);
       } catch (err) {
         lastErr = err;
         console.warn(
@@ -307,7 +316,7 @@ export async function checkWebchatAiAvailability(
     recordAiHealthFailure(lastErr ?? new Error("Nenhum provedor de IA respondeu"), active.provider);
     const reason = classifyAiError(lastErr);
     const down: AiAvailabilityResult = { available: false, reason };
-    aiProbeCache.set("global", down, reason === "billing_depleted" || reason === "auth_error" ? 300_000 : 90_000);
+    aiProbeCache.set("global", down, 45_000);
     return down;
   })().finally(() => {
     inflightAiProbe = null;

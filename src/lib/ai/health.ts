@@ -22,8 +22,14 @@ export interface AiHealthSnapshot {
   degradedUntil: number | null;
 }
 
-const BILLING_COOLDOWN_MS = 10 * 60_000; // 10 min (créditos esgotados / chave inválida)
-const TRANSIENT_COOLDOWN_MS = 3 * 60_000; // 3 min (rate limit / 5xx / timeout)
+const BILLING_COOLDOWN_MS = 60_000; // 1 min (permite recuperação rápida assim que os créditos forem recarregados)
+const TRANSIENT_COOLDOWN_MS = 45_000; // 45 s (rate limit / 5xx / timeout)
+
+const resetListeners = new Set<() => void>();
+
+export function onAiHealthReset(listener: () => void) {
+  resetListeners.add(listener);
+}
 
 interface HealthState {
   reason: AiHealthFailureReason | "ok";
@@ -125,4 +131,11 @@ export function resetAiHealthState() {
   state.lastFailureAt = null;
   state.lastSuccessAt = null;
   state.degradedUntil = null;
+  for (const listener of resetListeners) {
+    try {
+      listener();
+    } catch {
+      // ignora
+    }
+  }
 }

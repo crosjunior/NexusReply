@@ -40,9 +40,9 @@ describe("AI health circuit-breaker", () => {
 
     const t0 = 1_700_000_000_000;
     recordAiHealthFailure(err, "gemini", t0);
-    expect(isAiCurrentlyDegraded(t0 + 60_000)).toBe(true);
-    expect(getAiHealthSnapshot(t0 + 60_000).reason).toBe("billing_depleted");
-    expect(isAiCurrentlyDegraded(t0 + 11 * 60_000)).toBe(false);
+    expect(isAiCurrentlyDegraded(t0 + 30_000)).toBe(true);
+    expect(getAiHealthSnapshot(t0 + 30_000).reason).toBe("billing_depleted");
+    expect(isAiCurrentlyDegraded(t0 + 65_000)).toBe(false);
   });
 
   it("limpa estado degradado imediatamente após sucesso real de IA", () => {
