@@ -138,6 +138,8 @@ export async function handleSiteAgentReply(opts: {
     area: webchatRouting.area,
     areas: webchatRouting.areas,
   });
+  const hasExplicitChannelAgent =
+    !isMultiArea && Boolean(webchatRouting.agent_id && agent && agent.id === webchatRouting.agent_id);
 
   if (agent && matchesHandoffKeyword(agent, opts.userMessage)) {
     const handoffMsg = "Certo! Estou transferindo seu atendimento para um especialista da equipe.";
@@ -489,6 +491,7 @@ export async function handleSiteAgentReply(opts: {
       conversationId: opts.conversationId,
       sessionEmpreendimentoId: (conv as { empreendimento_id?: string | null }).empreendimento_id ?? null,
       forceEmpreendimentoId: webchatRouting.empreendimento_id ?? null,
+      lockBaseAgent: hasExplicitChannelAgent,
       baseAgent: agent,
       contactContext: {
         contactId: opts.contactId,

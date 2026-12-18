@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 import { buildPublicCorsHeaders, resolveCorsOrigin } from "@/lib/webchat/public-leads";
 import { buildChatbotOfflineCode } from "@/lib/webchat/fallback-helpers";
 import { reportSystemErrorAsync } from "@/lib/errors/service";
@@ -16,27 +17,87 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const key = req.nextUrl.searchParams.get("key")?.trim();
+  const key = req.nextUrl.searchParams.get("key")?.trim() || "";
+  const slug = req.nextUrl.searchParams.get("slug")?.trim() || "";
   const origin = req.headers.get("origin");
-  if (!key) {
-    return NextResponse.json({ error: "Parâmetro key obrigatório." }, { status: 400 });
+  if (!key && !slug) {
+    return NextResponse.json({ error: "Parâmetro key ou slug obrigatório." }, { status: 400 });
   }
 
   const db = admin();
-  const { data: keyRow } = await db
-    .from("workspace_public_keys")
-    .select("workspace_id, allowed_origins, is_active")
-    .eq("public_key", key)
-    .eq("is_active", true)
-    .maybeSingle();
+  let keyRow: { workspace_id: string; public_key: string; allowed_origins: string[] | null; is_active: boolean } | null = null;
+
+  if (key) {
+    const { data } = await db
+      .from("workspace_public_keys")
+      .select("workspace_id, public_key, allowed_origins, is_active")
+      .eq("public_key", key)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (data?.workspace_id) {
+      keyRow = {
+        workspace_id: String(data.workspace_id),
+        public_key: String(data.public_key || key),
+        allowed_origins: (data.allowed_origins as string[] | null) ?? null,
+        is_active: Boolean(data.is_active),
+      };
+    }
+  } else if (slug) {
+    const candidates = resolvePublicLpSlugCandidates(slug);
+    const searchSlugs = candidates.length > 0 ? candidates : [slug.toLowerCase()];
+    let resolvedWorkspaceId: string | null = null;
+
+    const { data: siteRow } = await db
+      .from("cms_sites")
+      .select("workspace_id")
+      .in("slug", searchSlugs)
+      .limit(1)
+      .maybeSingle();
+    if (siteRow?.workspace_id) {
+      resolvedWorkspaceId = String(siteRow.workspace_id);
+    } else {
+      const { data: empRow } = await db
+        .from("empreendimentos")
+        .select("workspace_id")
+        .in("slug", searchSlugs)
+        .eq("ativo", true)
+        .limit(1)
+        .maybeSingle();
+      if (empRow?.workspace_id) {
+        resolvedWorkspaceId = String(empRow.workspace_id);
+      }
+    }
+
+    if (resolvedWorkspaceId) {
+      const { data } = await db
+        .from("workspace_public_keys")
+        .select("workspace_id, public_key, allowed_origins, is_active")
+        .eq("workspace_id", resolvedWorkspaceId)
+        .eq("is_active", true)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (data?.workspace_id && data.public_key) {
+        keyRow = {
+          workspace_id: String(data.workspace_id),
+          public_key: String(data.public_key),
+          allowed_origins: (data.allowed_origins as string[] | null) ?? null,
+          is_active: Boolean(data.is_active),
+        };
+      }
+    }
+  }
 
   if (!keyRow?.workspace_id) {
     return NextResponse.json({ error: "Widget não encontrado." }, { status: 404 });
   }
 
-  const allowedOrigins = (keyRow.allowed_origins as string[] | null) ?? [];
+  const allowedOrigins = keyRow.allowed_origins ?? [];
   const corsOrigin = origin ? resolveCorsOrigin(origin, allowedOrigins) : null;
-  const headers = buildPublicCorsHeaders(corsOrigin);
+  const headers = {
+    ...buildPublicCorsHeaders(corsOrigin),
+    "Cache-Control": "no-store, max-age=0",
+  };
 
   const wsId = String(keyRow.workspace_id);
   const { data: cfg } = await db
@@ -61,17 +122,35 @@ export async function GET(req: NextRequest) {
   ]);
 
   let highlightKeywords: string[] = [];
+  let activeAgentName: string | null = null;
+  let activeAgentAvatarUrl: string | null = null;
+  let hasExplicitChannelAgent = false;
   try {
     const routing = resolveChannelRouting(null, wsSettings, "webchat");
+    const isMultiArea = routing.areas.length > 1;
     const activeAgent = await findActiveAgentForChannel(wsId, "webchat", {
-      preferredAgentId: routing.areas.length > 1 ? null : routing.agent_id,
+      preferredAgentId: isMultiArea ? null : routing.agent_id,
       area: routing.area,
       areas: routing.areas,
     });
     highlightKeywords = resolveAgentConversationPolicy(activeAgent?.guardrails).highlightKeywords;
+    activeAgentName = activeAgent?.name?.trim() || null;
+    activeAgentAvatarUrl = activeAgent?.avatar_url?.trim() || null;
+    hasExplicitChannelAgent = !isMultiArea && Boolean(routing.agent_id && activeAgent?.id === routing.agent_id);
   } catch {
     highlightKeywords = [];
   }
+
+  const configuredTitle = typeof cfg.title === "string" ? cfg.title.trim() : "";
+  const isGenericTitle = !configuredTitle || configuredTitle.toLowerCase() === "atendimento online";
+  const effectiveTitle =
+    hasExplicitChannelAgent && activeAgentName && isGenericTitle
+      ? activeAgentName
+      : configuredTitle || activeAgentName || "Atendimento Online";
+  const effectiveAvatarUrl =
+    (typeof cfg.avatar_url === "string" && cfg.avatar_url.trim()) ||
+    activeAgentAvatarUrl ||
+    null;
 
   // Só libera o botão do WhatsApp quando o serviço estiver verificado como ativo e conectado
   const whatsappBridgeEnabled = Boolean(
@@ -114,10 +193,11 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       enabled: true,
-      title: cfg.title || "Atendimento Online",
+      publicKey: keyRow.public_key,
+      title: effectiveTitle,
       greeting: cfg.greeting || "Olá! Como podemos ajudar você hoje?",
-      primaryColor: cfg.primary_color || "#4f46e5",
-      avatarUrl: cfg.avatar_url || null,
+      primaryColor: cfg.primary_color || "#2563eb",
+      avatarUrl: effectiveAvatarUrl,
       position: cfg.position === "left" ? "left" : "right",
       whatsappBridgeEnabled,
       aiAvailable: aiHealth.available,

@@ -24,13 +24,13 @@ export async function GET(req: NextRequest) {
       }
     } catch (e) {}
     base = base.replace(/\\/+$/, "");
-    fetch(base + "/api/public/webchat/config?key=" + encodeURIComponent(key))
+    fetch(base + "/api/public/webchat/config?key=" + encodeURIComponent(key), { cache: "no-store" })
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(cfg){
         if (!cfg || !cfg.enabled) return;
         if (document.getElementById("nexus-webchat-launcher")) return;
         var side = cfg.position === "left" ? "left:20px;" : "right:20px;";
-        var color = cfg.primaryColor || "#4f46e5";
+        var color = cfg.primaryColor || "#2563eb";
         var avatarUrl = typeof cfg.avatarUrl === "string" ? cfg.avatarUrl.trim() : "";
         var btn = document.createElement("button");
         btn.id = "nexus-webchat-launcher";

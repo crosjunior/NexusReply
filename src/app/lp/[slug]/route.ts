@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { findCmsSiteBySlug } from "@/lib/cms-v2/server";
+import { injectUnifiedWebchatScript, isWebchatEnabledForLandingPage } from "@/lib/cms-v2/webchat";
 import { resolveCanonicalLpSlug, resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 
 export const runtime = "nodejs";
@@ -25,23 +26,6 @@ function rewriteRobotsMeta(html: string, seoIndexavel: boolean): string {
     return html.replace(/<\/head>/i, `  ${metaTag}\n</head>`);
   }
   return `${metaTag}\n${html}`;
-}
-
-function injectUnifiedChatWidget(
-  html: string,
-  opts: { empreendimentoSlug: string; title?: string | null; publicKey?: string | null },
-): string {
-  if (/src=["'][^"']*\/widget\/nexus-chat\.js["']/i.test(html)) return html;
-  const safeSlug = escapeHtmlAttr(opts.empreendimentoSlug);
-  const safeTitle = opts.title ? escapeHtmlAttr(opts.title) : "";
-  const safeKey = opts.publicKey ? opts.publicKey.replace(/[^a-zA-Z0-9_-]/g, "") : "";
-  const titleAttr = safeTitle ? ` data-title="${safeTitle}"` : "";
-  const wsAttr = safeKey ? ` data-workspace="${safeKey}"` : "";
-  const tag = `\n<script src="/widget/nexus-chat.js" data-empreendimento-slug="${safeSlug}" data-canal="webchat"${titleAttr}${wsAttr} async></script>\n`;
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${tag}</body>`);
-  }
-  return `${html}${tag}`;
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -119,7 +103,7 @@ export async function GET(
   const db = admin();
   const siteCandidates = resolvePublicLpSlugCandidates(site.slug);
 
-  const [empRes, keyRes] = await Promise.all([
+  const [empRes, keyRes, cfgRes] = await Promise.all([
     site.empreendimento_id
       ? db
           .from("empreendimentos")
@@ -142,6 +126,13 @@ export async function GET(
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    site.workspace_id
+      ? db
+          .from("webchat_configs")
+          .select("is_enabled, show_on_landing_pages, landing_page_slugs, primary_color")
+          .eq("workspace_id", site.workspace_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
   // Resolve SEO indexavel: prioridade para toggle salvo em cms_sites.settings.seo_indexavel,
@@ -162,23 +153,33 @@ export async function GET(
   const robotsContent = seoIndexavel ? "index, follow" : "noindex, nofollow";
   html = rewriteRobotsMeta(html, seoIndexavel);
 
-  // Injeta o widget unificado /widget/nexus-chat.js conectado à API real /api/public/chat/message
+  // Injeta /widget/nexus-chat.js (que carrega o iframe oficial WebchatIframeClient)
+  // respeitando a configuração salva em webchat_configs (cor, foto, título e LPs habilitadas)
   const empreendimentoSlug = resolveCanonicalLpSlug(empWithSeo?.slug || site.slug);
   const pubKey = keyRes.data?.public_key ? String(keyRes.data.public_key) : null;
-  html = injectUnifiedChatWidget(html, {
-    empreendimentoSlug,
-    title: site.name,
-    publicKey: pubKey,
-  });
+  const webchatCfg = cfgRes.data as {
+    is_enabled?: boolean | null;
+    show_on_landing_pages?: boolean | null;
+    landing_page_slugs?: string[] | null;
+    primary_color?: string | null;
+  } | null;
+  const slugChecks = Array.from(new Set([site.slug, empreendimentoSlug, ...siteCandidates].filter(Boolean)));
+  const webchatEnabledForLp = slugChecks.some((s) => isWebchatEnabledForLandingPage(webchatCfg, s));
+
+  if (pubKey && webchatEnabledForLp) {
+    html = injectUnifiedWebchatScript(html, {
+      publicKey: pubKey,
+      empreendimentoSlug,
+      primaryColor: webchatCfg?.primary_color || "#2563eb",
+    });
+  }
 
   return new NextResponse(html, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "X-Robots-Tag": robotsContent,
-      "Cache-Control": preview
-        ? "no-store, max-age=0"
-        : "public, s-maxage=60, stale-while-revalidate=300",
+      "Cache-Control": "no-store, max-age=0",
     },
   });
 }

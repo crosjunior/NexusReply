@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  injectUnifiedWebchatScript,
   injectWebchatWidgetScript,
   isWebchatEnabledForLandingPage,
 } from "./webchat";
@@ -63,5 +64,35 @@ describe("injectWebchatWidgetScript", () => {
     const result = injectWebchatWidgetScript(html, 'pk_123"<script>');
     expect(result).toContain('data-workspace="pk_123script"');
     expect(injectWebchatWidgetScript(html, "!!!")).toBe(html);
+  });
+});
+
+describe("injectUnifiedWebchatScript", () => {
+  it("injects /widget/nexus-chat.js with workspace, slug, canal and primaryColor", () => {
+    const html = "<!doctype html><html><body><main>Villamar</main></body></html>";
+    const result = injectUnifiedWebchatScript(html, {
+      publicKey: "pk_villamar_01",
+      empreendimentoSlug: "villamar",
+      primaryColor: "#2563eb",
+    });
+    expect(result).toContain(
+      '<script src="/widget/nexus-chat.js" data-workspace="pk_villamar_01" data-empreendimento-slug="villamar" data-canal="webchat" data-color="#2563eb" async></script>\n</body>',
+    );
+  });
+
+  it("falls back to #2563eb when primaryColor is invalid or missing and avoids duplication", () => {
+    const html = "<html><body></body></html>";
+    const injected = injectUnifiedWebchatScript(html, {
+      publicKey: "pk_abc",
+      empreendimentoSlug: "villamar",
+      primaryColor: "navy",
+    });
+    expect(injected).toContain('data-color="#2563eb"');
+    expect(
+      injectUnifiedWebchatScript(injected, {
+        publicKey: "pk_other",
+        empreendimentoSlug: "villamar",
+      }),
+    ).toBe(injected);
   });
 });

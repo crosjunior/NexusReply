@@ -233,7 +233,18 @@ async function findDelegatedAgent(
   unit: EmpreendimentoRow,
   intent: CmsIntent,
   baseAgent?: AgentRow | null,
+  lockBaseAgent?: boolean,
 ): Promise<{ agent: AgentRow | null; delegated: boolean; agentLabel: string }> {
+  // Quando o administrador vinculou explicitamente um "AGENTE IA DO CANAL" (ex.: Milla | Villamar Expansão),
+  // nunca sobrescreve o agente selecionado por especialistas genéricos ou `unit.agente_customizado_id`.
+  if (lockBaseAgent && baseAgent) {
+    return {
+      agent: baseAgent,
+      delegated: false,
+      agentLabel: `canal:${baseAgent.name}`,
+    };
+  }
+
   if (intent === "comercial_locacao" || intent === "suporte_chamado") {
     const { data: candidates } = await admin()
       .from("ai_agents")
@@ -306,6 +317,7 @@ export async function runCmsUnifiedAttendance(opts: {
     queueNames?: string[];
   };
   forceEmpreendimentoId?: string | null;
+  lockBaseAgent?: boolean;
   lastAssistantAt?: string | null;
   extraSystemContext?: string | null;
   simulacao?: boolean;
@@ -434,6 +446,7 @@ export async function runCmsUnifiedAttendance(opts: {
     activeUnit,
     intent,
     opts.baseAgent,
+    opts.lockBaseAgent,
   );
 
   const db = admin();
