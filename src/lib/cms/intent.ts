@@ -1,4 +1,5 @@
 import { normalizeSearchText, tokenizeSearchText } from "./normalize";
+import { getSaoPauloDateParts } from "./dates";
 import type { CmsIntent, EmpreendimentoRow } from "./types";
 
 /**
@@ -150,22 +151,43 @@ export function classifyCmsIntent(message: string): IntentClassification {
 }
 
 /**
- * Garante isolamento absoluto de bases por empreendimento:
- * retorna somente [bases_globais_do_agente, base_da_unidade_ativa, bases_sazonais_da_unidade],
- * bloqueando qualquer base vinculada a outro empreendimento (teto de 5 bases).
+ * Garante isolamento absoluto de bases por empreendimento e respeito à vigência sazonal:
+ * retorna somente [bases_globais_do_agente, base_da_unidade_ativa, bases_sazonais_vigentes_da_unidade],
+ * bloqueando qualquer base vinculada a outro empreendimento ou fora da vigência (teto de 5 bases).
  */
 export function filterIsolatedKnowledgeBases(
   allWorkspaceBases:
-    | Array<{ id: string; escopo?: string | null; empreendimento_id?: string | null }>
+    | Array<{
+        id: string;
+        escopo?: string | null;
+        tipo_base?: string | null;
+        empreendimento_id?: string | null;
+        data_inicio_vigencia?: string | null;
+        data_fim_vigencia?: string | null;
+      }>
     | undefined
     | null,
   agentLinkedBaseIds: string[] | undefined | null,
   activeEmpreendimentoId: string,
   unitDefaultBaseId?: string | null,
+  todayIso?: string,
 ): string[] {
   const workspaceBases = Array.isArray(allWorkspaceBases) ? allWorkspaceBases : [];
   const linked = new Set((agentLinkedBaseIds ?? []).filter(Boolean));
+  const today = todayIso ?? getSaoPauloDateParts().todayIso;
   const allowed: string[] = [];
+
+  const isBaseVigente = (base: {
+    data_inicio_vigencia?: string | null;
+    data_fim_vigencia?: string | null;
+  }): boolean => {
+    const start = base.data_inicio_vigencia ? String(base.data_inicio_vigencia).slice(0, 10) : null;
+    const end = base.data_fim_vigencia ? String(base.data_fim_vigencia).slice(0, 10) : null;
+    if (end && end < today) return false;
+    if (start && start > today) return false;
+    return true;
+  };
+
   const pushUnique = (id: string | null | undefined) => {
     if (!id) return;
     if (!allowed.includes(id) && allowed.length < 5) allowed.push(id);
@@ -174,14 +196,19 @@ export function filterIsolatedKnowledgeBases(
   // 1. Base padrão configurada diretamente no empreendimento ativo
   if (unitDefaultBaseId) {
     const meta = workspaceBases.find((b) => b.id === unitDefaultBaseId);
-    if (!meta || !meta.empreendimento_id || meta.empreendimento_id === activeEmpreendimentoId) {
+    if (
+      !meta ||
+      ((!meta.empreendimento_id || meta.empreendimento_id === activeEmpreendimentoId) && isBaseVigente(meta))
+    ) {
       pushUnique(unitDefaultBaseId);
     }
   }
 
-  // 2. Bases vinculadas ao agente compatíveis com a unidade ativa (globais + desta unidade + sazonais desta unidade)
+  // 2. Bases vinculadas ao agente compatíveis com a unidade ativa (globais + desta unidade + sazonais vigentes desta unidade)
   for (const base of workspaceBases) {
-    const scope = base.escopo || "global";
+    if (!isBaseVigente(base)) continue;
+
+    const scope = base.tipo_base || base.escopo || "global";
     const empId = base.empreendimento_id || null;
 
     // Nunca misturar base de outra unidade!
@@ -189,7 +216,12 @@ export function filterIsolatedKnowledgeBases(
 
     if (scope === "global" && linked.has(base.id)) {
       pushUnique(base.id);
-    } else if (empId === activeEmpreendimentoId && (linked.has(base.id) || scope === "sazonal" || scope === "empreendimento")) {
+    } else if (scope === "sazonal" && !empId && linked.has(base.id)) {
+      pushUnique(base.id);
+    } else if (
+      empId === activeEmpreendimentoId &&
+      (linked.has(base.id) || scope === "sazonal" || scope === "empreendimento" || scope === "empresa_assunto")
+    ) {
       pushUnique(base.id);
     }
   }

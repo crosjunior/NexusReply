@@ -608,13 +608,44 @@ window.CMS_HOOKS={
 /* Mapa real quando publicado no domínio do cliente */
 if(/(brisamarshopping|carlossilvajr)\.com\.br$/.test(location.hostname)){const f=document.createElement('iframe');f.title='Mapa do Brisamar Shopping';f.loading='lazy';f.referrerPolicy='no-referrer-when-downgrade';f.src='https://www.google.com/maps?q=Brisamar+Shopping+Rua+Frei+Gaspar+365+S%C3%A3o+Vicente&output=embed';$('#map').prepend(f)}
 
-/* Formulário */
-$('#fm').addEventListener('submit',e=>{
- e.preventDefault();const ok=$('#ok');const n=$('#fn').value.trim(),m=$('#fe').value.trim();
+/* Formulário integrado ao CRM NexusReply + Seção 5F (botão wa.me com #LD-XXXX) */
+$('#fm').addEventListener('submit',async e=>{
+ e.preventDefault();const ok=$('#ok');const n=$('#fn').value.trim(),m=$('#fe').value.trim(),c=$('#fc').value.trim(),i=$('#fi').value.trim(),msg=$('#fmsg').value.trim();
  if(!n||!/^\S+@\S+\.\S+$/.test(m)||!$('#fl').checked){ok.style.display='block';ok.textContent='Preencha nome, um e-mail válido e marque a autorização de uso dos dados.';return}
- const body=`Nome: ${n}\nE-mail: ${m}\nEmpresa: ${$('#fc').value}\nInteresse: ${$('#fi').value}\n\n${$('#fmsg').value}`;
- const href='mailto:recepcao@brisamarshopping.com.br?subject='+encodeURIComponent('Comercialização Brisamar – '+$('#fi').value)+'&body='+encodeURIComponent(body);
- ok.style.display='block';ok.innerHTML='Sua mensagem está pronta. <a href="'+href+'" style="font-weight:700;color:var(--blue)">Abrir no seu e-mail</a> para enviar a recepcao@brisamarshopping.com.br, ou ligue (13) 3579-9800.';
+ const btn=$('#fm button[type="submit"]');if(btn)btn.disabled=true;
+ const body=`Nome: ${n}\nE-mail: ${m}\nEmpresa: ${c}\nInteresse: ${i}\n\n${msg}`;
+ const href='mailto:recepcao@brisamarshopping.com.br?subject='+encodeURIComponent('Comercialização Brisamar – '+i)+'&body='+encodeURIComponent(body);
+ try{
+  if(typeof window.NEXUS_SEND_LEAD==='function'){
+   const res=await window.NEXUS_SEND_LEAD({
+    name:n,
+    email:m,
+    company:c,
+    interest:[i,c,msg].filter(Boolean).join(' — '),
+    unit:'Brisamar Shopping',
+    empreendimento_slug:'brisamar-shopping',
+    source:'lp_brisamar_comercial'
+   });
+   if(res&&res.ok!==false&&!res.skipped){
+    $('#fm').reset();
+    if(typeof window.NEXUS_SHOW_WHATSAPP_CONFIRMATION==='function'){
+     window.NEXUS_SHOW_WHATSAPP_CONFIRMATION(ok,{
+      nomeEmpreendimento:res.nome_empreendimento||'Brisamar Shopping',
+      leadCodigo:res.lead_codigo||'',
+      whatsappNumber:res.whatsapp_number||'551335799800',
+      whatsappUrl:res.whatsapp_url||'',
+      whatsappMessage:res.whatsapp_message||'',
+      fallbackEmail:'recepcao@brisamarshopping.com.br',
+      fallbackPhone:'(13) 3579-9800'
+     });
+     return;
+    }
+   }
+  }
+  ok.style.display='block';ok.innerHTML='Sua mensagem está pronta. <a href="'+href+'" style="font-weight:700;color:var(--blue)">Abrir no seu e-mail</a> para enviar a recepcao@brisamarshopping.com.br, ou ligue (13) 3579-9800.';
+ }catch(_){
+  ok.style.display='block';ok.innerHTML='Sua mensagem está pronta. <a href="'+href+'" style="font-weight:700;color:var(--blue)">Abrir no seu e-mail</a> para enviar a recepcao@brisamarshopping.com.br, ou ligue (13) 3579-9800.';
+ }finally{if(btn)btn.disabled=false}
 });
 
 /* Menu mobile */
@@ -645,88 +676,10 @@ if(!RM&&matchMedia('(hover:hover)').matches){
 
 
 
-<!-- ===== Chatbot de demonstração (NexusCRM) ===== -->
+<!-- ===== Tema do Widget Unificado NexusReply (/widget/nexus-chat.js) ===== -->
 <style>
 :root{--cb-a:linear-gradient(120deg,#0B2A78,#1446B8);--cb-on:#fff;--cb-glow:rgba(247,147,30,.6);--cb-link:#1446B8;--cb-line:#d5def3;--cb-soft:rgba(20,70,184,.1)}
-#cb-launch{position:fixed;right:20px;bottom:20px;z-index:80;width:62px;height:62px;border:0;border-radius:50%;cursor:pointer;background:var(--cb-a);color:var(--cb-on);box-shadow:0 14px 40px -10px var(--cb-glow);display:grid;place-items:center;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
-#cb-launch:hover{transform:scale(1.08) rotate(-4deg)}
-#cb-launch svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#cb-launch::before{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 0 var(--cb-glow);animation:cbping 2.4s infinite}
-#cb-launch .dot{position:absolute;top:4px;right:4px;width:14px;height:14px;border-radius:50%;background:#22c55e;border:2px solid #fff}
-#cb-launch .bubble{position:absolute;right:74px;bottom:12px;white-space:nowrap;padding:9px 14px;border-radius:14px 14px 4px 14px;background:#fff;color:#14171f;font:600 13px/1.2 system-ui,sans-serif;box-shadow:0 10px 30px -10px rgba(0,0,0,.35);animation:cbin .5s 1.2s both}
-#cb-launch.open .bubble,#cb-launch.seen .bubble{display:none}
-@keyframes cbping{70%{box-shadow:0 0 0 16px transparent}100%{box-shadow:0 0 0 0 transparent}}
-@keyframes cbin{from{opacity:0;transform:translateY(8px)}}
-#cb-panel{position:fixed;right:20px;bottom:94px;z-index:81;width:min(390px,calc(100vw - 24px));height:min(620px,calc(100svh - 120px));display:flex;flex-direction:column;border-radius:22px;overflow:hidden;background:#fff;color:#14171f;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 30px 80px -20px rgba(0,0,0,.55);transform-origin:100% 100%;transform:scale(.85) translateY(20px);opacity:0;pointer-events:none;transition:transform .4s cubic-bezier(.2,.8,.2,1),opacity .3s}
-#cb-panel.open{transform:none;opacity:1;pointer-events:auto}
-#cb-panel *{box-sizing:border-box}
-.cb-head{display:flex;align-items:center;gap:12px;padding:16px 18px;background:var(--cb-a);color:var(--cb-on)}
-.cb-av{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);font:700 16px system-ui}
-.cb-head b{display:block;font-size:15px}
-.cb-head small{display:flex;align-items:center;gap:6px;font-size:12px;opacity:.9}
-.cb-head small::before{content:"";width:8px;height:8px;border-radius:50%;background:#22c55e}
-.cb-x{margin-left:auto;width:40px;height:40px;border:0;border-radius:12px;background:rgba(255,255,255,.15);color:inherit;font-size:22px;cursor:pointer}
-.cb-x:hover{background:rgba(255,255,255,.28)}
-.cb-demo{padding:6px 14px;font-size:11.5px;text-align:center;background:#fff8e1;color:#6b5512;border-bottom:1px solid #f1e3b5}
-.cb-log{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;background:#f4f6fa;scroll-behavior:smooth}
-.cb-m{max-width:86%;padding:10px 14px;border-radius:16px;animation:cbin .35s both;white-space:pre-line;overflow-wrap:anywhere}
-.cb-b{align-self:flex-start;background:#fff;border:1px solid #e4e8f0;border-bottom-left-radius:4px}
-.cb-u{align-self:flex-end;background:var(--cb-a);color:var(--cb-on);border-bottom-right-radius:4px}
-.cb-m a{color:var(--cb-link);font-weight:600}
-.cb-typing{display:flex;gap:4px;padding:14px}
-.cb-typing i{width:7px;height:7px;border-radius:50%;background:#9aa3b5;animation:cbdot 1s infinite}
-.cb-typing i:nth-child(2){animation-delay:.15s}.cb-typing i:nth-child(3){animation-delay:.3s}
-@keyframes cbdot{50%{transform:translateY(-5px);opacity:.5}}
-.cb-chips{display:flex;flex-wrap:wrap;gap:7px;align-self:stretch;animation:cbin .4s both}
-.cb-chips button{min-height:36px;padding:7px 12px;border-radius:999px;border:1px solid var(--cb-line);background:#fff;color:#1d2433;font:500 13px/1.25 system-ui,sans-serif;text-align:left;cursor:pointer;transition:background .2s,border-color .2s,transform .2s}
-.cb-chips button:hover{border-color:var(--cb-link);background:var(--cb-soft);transform:translateY(-2px)}
-.cb-form{display:flex;gap:8px;padding:12px;border-top:1px solid #e4e8f0;background:#fff}
-.cb-form input{flex:1;min-height:46px;padding:0 16px;border-radius:999px;border:1px solid #d6dbe6;font:16px system-ui,sans-serif;color:#14171f;background:#fff}
-.cb-form input:focus{outline:none;border-color:var(--cb-link);box-shadow:0 0 0 3px var(--cb-soft)}
-.cb-form button{flex:none;width:46px;height:46px;border:0;border-radius:50%;background:var(--cb-a);color:var(--cb-on);cursor:pointer;display:grid;place-items:center}
-.cb-form button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.cb-foot{padding:0 12px 10px;font-size:11px;text-align:center;color:#8a93a6;background:#fff}
-@media(max-width:520px){#cb-panel{right:12px;bottom:88px;height:calc(100svh - 110px)}#cb-launch .bubble{display:none}}
 </style>
-<button id="cb-launch" type="button" aria-label="Abrir assistente virtual" aria-expanded="false" aria-controls="cb-panel"><span class="bubble">Quer alugar uma loja? Fale comigo</span><svg viewBox="0 0 32 32"><path d="M6 8a3 3 0 013-3h14a3 3 0 013 3v10a3 3 0 01-3 3h-8l-6 5v-5H9a3 3 0 01-3-3z"/><path d="M11 12h10M11 16h6"/></svg><span class="dot" aria-hidden="true"></span></button>
-<section id="cb-panel" role="dialog" aria-modal="false" aria-label="Assistente virtual Brisamar Shopping">
-<div class="cb-head"><span class="cb-av" aria-hidden="true">BS</span><div><b>Assistente Brisamar</b><small>Online agora · responde em segundos</small></div><button class="cb-x" type="button" aria-label="Fechar assistente">×</button></div>
-<div class="cb-demo">Demonstração · respostas simuladas para apresentação</div>
-<div class="cb-log" id="cb-log" aria-live="polite"></div>
-<form class="cb-form" id="cb-form" autocomplete="off"><label for="cb-in" style="position:absolute;left:-9999px">Digite sua pergunta</label><input id="cb-in" placeholder="Digite sua dúvida…" maxlength="400"><button type="submit" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg></button></form>
-<div class="cb-foot">Assistente com IA · NexusCRM</div>
-</section>
-<script>
-{
-const CFG={"name": "Brisamar Shopping", "welcome": "Olá! Sou o Assistente do Brisamar Shopping. 👋\nPosso ajudar sua marca a encontrar a loja, o quiosque ou o espaço de mídia ideal em São Vicente — e também tirar dúvidas sobre o shopping.", "human": "Combinado! Vou encaminhar você para a equipe de comercialização. Se preferir, ligue para (13) 3579-9800 ou escreva para [recepcao@brisamarshopping.com.br](mailto:recepcao@brisamarshopping.com.br).", "fallback": "Ainda não tenho essa resposta, mas a equipe comercial pode ajudar. Escreva \"consultor\" para deixar seu contato, ou escolha uma das dúvidas abaixo:", "faq": [{"q": "Como alugar uma loja ou quiosque?", "k": ["alugar", "locacao", "locação", "loja", "quiosque", "espaco", "espaço", "ponto", "abrir"], "a": "A comercialização de lojas e quiosques é feita pela administração: (13) 3579-9800 ou recepcao@brisamarshopping.com.br.\n\n(Simulação) Depois do primeiro contato, a equipe apresenta as unidades disponíveis, a planta e a proposta comercial em até 2 dias úteis."}, {"q": "Quais espaços e tamanhos estão disponíveis?", "k": ["tamanho", "metragem", "m2", "m²", "disponivel", "disponível", "vaga de loja", "area"], "a": "(Simulação) Hoje há lojas satélites de 25 m² a 120 m², quiosques de 6 m² a 12 m² e uma área para operação âncora. A disponibilidade muda com frequência; o consultor confirma as opções do momento."}, {"q": "Qual o valor do aluguel e do condomínio?", "k": ["valor", "preco", "preço", "aluguel", "condominio", "condomínio", "custo", "quanto", "fundo de promocao"], "a": "Os valores dependem do piso, da metragem e da localização da unidade. (Simulação) A proposta inclui aluguel mínimo, condomínio e fundo de promoção, com condições especiais para novas operações. Escreva \"consultor\" para receber a proposta."}, {"q": "Como anunciar minha marca no shopping?", "k": ["midia", "mídia", "anunciar", "anuncio", "anúncio", "publicidade", "painel", "totem", "propaganda", "patrocinio"], "a": "O Brisamar comercializa espaços de mídia para marcas. (Simulação) Os formatos incluem painéis e totens digitais, adesivação, ativações nos corredores e patrocínio de eventos, com pacotes mensais."}, {"q": "Qual o perfil do público e o fluxo de visitantes?", "k": ["publico", "público", "fluxo", "visitante", "perfil", "frequentador", "movimento"], "a": "O Brisamar fica no Centro de São Vicente, a uma quadra da praia do Gonzaguinha, reúne mais de 120 lojas, com cinema e entretenimento, e recebe cerca de 800 mil visitantes por mês. (Simulação) O estudo de público, com perfil por faixa de renda e horários de pico, é enviado pelo consultor junto com a proposta."}, {"q": "Posso realizar eventos ou ações promocionais?", "k": ["evento", "acao", "ação", "promocional", "ativacao", "ativação", "degustacao", "show"], "a": "Sim. O shopping recebe eventos como apresentações de dança e shows na praça de alimentação. (Simulação) Marcas e lojistas podem propor ativações; a equipe de marketing avalia data, espaço e contrapartidas."}, {"q": "Qual o horário de funcionamento?", "k": ["horario", "horário", "abre", "fecha", "funciona", "domingo", "sabado", "sábado"], "a": "De segunda a sábado, das 10h às 22h; aos domingos, das 12h às 22h. O estacionamento funciona diariamente das 7h às 22h. A administração atende de segunda a sexta, das 10h às 19h, e aos sábados, das 10h às 14h."}, {"q": "Como funciona o estacionamento?", "k": ["estacionamento", "estacionar", "vaga", "garagem", "carro", "parar"], "a": "O estacionamento funciona diariamente das 7h às 22h. Há também 3 vagas com recarga gratuita para carros elétricos no piso G2."}, {"q": "Onde fica o Brisamar Shopping?", "k": ["onde", "endereco", "endereço", "localizacao", "localização", "chegar", "mapa", "fica"], "a": "Rua Frei Gaspar, 365 — Centro, São Vicente (SP), CEP 11310-060, a uma quadra da praia do Gonzaguinha. Veja a rota no [Google Maps](https://www.google.com/maps/search/?api=1&query=Brisamar+Shopping+Sao+Vicente)."}, {"q": "Contato para imprensa e parcerias", "k": ["imprensa", "jornalista", "assessoria", "parceria", "parcerias"], "a": "A assessoria de imprensa é da Optima Network: thiago@optimanetwork.com.br · (13) 3061-2201 · (13) 99133-7798."}]};window.cbConfig=CFG;
-const L=document.getElementById('cb-launch'),P=document.getElementById('cb-panel'),log=document.getElementById('cb-log'),F=document.getElementById('cb-form'),I=document.getElementById('cb-in');
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=s=>esc(s).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,'<a href="$2">$1</a>');
-const norm=s=>s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'');
-let started=false,asked=new Set(),mode=null,lead={};
-const scroll=()=>{log.scrollTop=log.scrollHeight};
-const add=(txt,who)=>{const d=document.createElement('div');d.className='cb-m '+(who==='u'?'cb-u':'cb-b');if(who==='u')d.textContent=txt;else d.innerHTML=fmt(txt).replace(/<a href="(https?:)/g,'<a target="_blank" rel="noopener" href="$1');log.appendChild(d);scroll();return d};
-const bot=(txt,after)=>{const t=document.createElement('div');t.className='cb-m cb-b cb-typing';t.innerHTML='<i></i><i></i><i></i>';log.appendChild(t);scroll();setTimeout(()=>{t.remove();add(txt,'b');after&&after()},Math.min(1600,500+txt.length*6))};
-const chips=(list)=>{log.querySelectorAll('.cb-chips').forEach(c=>c.remove());const w=document.createElement('div');w.className='cb-chips';w.innerHTML=list.map(i=>`<button type="button">${esc(CFG.faq[i].q)}</button>`).join('')+(list.length<CFG.faq.length?'<button type="button">Ver todas as perguntas</button>':'')+'<button type="button">Falar com um consultor</button>';log.appendChild(w);scroll()};
-const next=()=>{const rest=CFG.faq.map((_,i)=>i).filter(i=>!asked.has(i));chips((rest.length?rest:CFG.faq.map((_,i)=>i)).slice(0,4))};
-const answer=i=>{asked.add(i);add(CFG.faq[i].q,'u');bot(CFG.faq[i].a,()=>bot('Posso ajudar com mais alguma dúvida?',next))};
-const human=()=>{add('Falar com um consultor','u');mode='nome';bot(CFG.human+'\n\nPara agilizar, qual é o seu nome?')};
-log.addEventListener('click',e=>{const b=e.target.closest('.cb-chips button');if(!b)return;b.parentElement.remove();const v=b.dataset.i;if(v==='all'){add('Ver todas as perguntas','u');bot('Estas são as dúvidas mais comuns:',()=>chips(CFG.faq.map((_,i)=>i)))}else if(v==='human')human();else answer(+v)});
-const match=t=>{const n=norm(t);let best=-1,sc=0;CFG.faq.forEach((f,i)=>{let s=0;[...new Set(f.k.map(norm))].forEach(k=>{if(n.includes(k))s+=k.length>5?2:1});if(s>sc){sc=s;best=i}});return sc?best:-1};
-F.addEventListener('submit',e=>{e.preventDefault();const t=I.value.trim();if(!t)return;I.value='';
-if(mode==='nome'){add(t,'u');lead.nome=t.slice(0,60);mode='contato';bot(`Prazer, ${lead.nome.split(' ')[0]}! Qual o melhor WhatsApp ou e-mail para contato?`);return}
-if(mode==='contato'){add(t,'u');mode=null;bot(`Perfeito! Registrei seu contato e um consultor de ${CFG.name} vai falar com você em breve. (Simulação: nesta demonstração nenhum dado é enviado.)`,()=>bot('Enquanto isso, posso tirar outras dúvidas:',next));return}
-add(t,'u');if(/consultor|atendente|humano|pessoa|corretor|vendedor|whats/i.test(t)){mode='nome';bot(CFG.human+'\n\nPara agilizar, qual é o seu nome?');return}
-const LK=w=>{const r=window.cbLookup&&window.cbLookup(t,w);if(r){bot(r,()=>bot('Posso ajudar com mais alguma dúvida?',next));return true}};
-if(LK(false))return;
-const i=match(t);if(i<0&&LK(true))return;if(i>=0){asked.add(i);bot(CFG.faq[i].a,()=>bot('Posso ajudar com mais alguma dúvida?',next))}else bot(CFG.fallback,()=>chips(CFG.faq.map((_,i)=>i).slice(0,5)))});
-const toggle=o=>{P.classList.toggle('open',o);L.classList.toggle('open',o);L.classList.add('seen');L.setAttribute('aria-expanded',o);if(o){if(!started){started=true;bot(CFG.welcome,()=>bot('Escolha uma das dúvidas mais comuns ou escreva a sua:',()=>chips(CFG.faq.map((_,i)=>i))))}setTimeout(()=>I.focus({preventScroll:true}),350)}};
-L.addEventListener('click',()=>toggle(!P.classList.contains('open')));
-P.querySelector('.cb-x').addEventListener('click',()=>{toggle(false);L.focus()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&P.classList.contains('open')){toggle(false);L.focus()}});
-}
-</script>
-<!-- ===== fim do chatbot ===== -->
 
 </body>
 </html>

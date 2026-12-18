@@ -143,6 +143,14 @@ function CmsShellInner({ children }: { children: ReactNode }) {
             </Link>
           )}
           <Link
+            href={cmsHref("/contatos-autorizados")}
+            onClick={() => setNavOpen(false)}
+            className={navLinkCls(isActive("/contatos-autorizados"))}
+          >
+            <span aria-hidden>🔐</span>
+            <span>Contatos Autorizados</span>
+          </Link>
+          <Link
             href={cmsHref("/admins")}
             onClick={() => setNavOpen(false)}
             className={navLinkCls(isActive("/admins"))}

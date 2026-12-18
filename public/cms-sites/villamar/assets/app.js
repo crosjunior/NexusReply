@@ -135,13 +135,30 @@ if(form&&ret){
           name:String(d.nome||'').trim(),
           email:String(d.email||'').trim(),
           phone:String(d.celular||'').trim(),
+          company:String(d.empresa||'').trim(),
           interest:[d.assunto,d.empresa,d.mensagem].filter(Boolean).join(' — '),
           unit:'Villamar Shopping',
+          empreendimento_slug:'shopping-villamar',
           source:'lp_villamar_contato'
         });
         if(res&&res.ok!==false&&!res.skipped){
           form.reset();
-          mostrar('<strong>Recebemos seu contato!</strong> Nossa equipe comercial já recebeu seus dados e retornará em breve. Se preferir, fale também agora pelos canais abaixo:'+links);
+          if(typeof window.NEXUS_SHOW_WHATSAPP_CONFIRMATION==='function'){
+            window.NEXUS_SHOW_WHATSAPP_CONFIRMATION(ret,{
+              nomeEmpreendimento:res.nome_empreendimento||'Villamar Shopping',
+              leadCodigo:res.lead_codigo||'',
+              whatsappNumber:res.whatsapp_number||WHATS,
+              whatsappUrl:res.whatsapp_url||'',
+              whatsappMessage:res.whatsapp_message||'',
+              fallbackEmail:EMAIL
+            });
+            ret.scrollIntoView({block:'nearest',behavior:calmo?'auto':'smooth'});
+          }else{
+            const refCode=res.lead_codigo?` (Ref: #${res.lead_codigo})`:'';
+            const waText=res.whatsapp_message||`Olá! Acabei de enviar meus dados no site do Villamar Shopping e gostaria de receber as informações solicitadas pelo WhatsApp.${refCode}`;
+            const waHref=res.whatsapp_url||`https://wa.me/${WHATS}?text=${encodeURIComponent(waText)}`;
+            mostrar(`<strong>Recebemos seu contato!${refCode}</strong> Nossa equipe comercial já recebeu seus dados.<p><a class="btn btn-navy" target="_blank" rel="noopener noreferrer" href="${waHref}">Receber informações agora no WhatsApp</a></p>`);
+          }
           return;
         }
       }
@@ -177,7 +194,7 @@ fechar.addEventListener('click',()=>{const f=$('iframe',caixa);if(f)f.remove();c
 })();
 
 /* evita colisão entre botão WhatsApp (.zap) e launcher do Webchat NexusReply */
-const syncChatOffset=()=>{document.body.classList.toggle('has-nexus-chat',!!$('#nexus-webchat-launcher'))};
+const syncChatOffset=()=>{document.body.classList.toggle('has-nexus-chat',!!($('#nexus-webchat-launcher')||$('#cb-launch')))};
 syncChatOffset();
 if('MutationObserver' in window){new MutationObserver(syncChatOffset).observe(document.body,{childList:true})}
 

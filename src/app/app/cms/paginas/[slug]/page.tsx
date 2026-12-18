@@ -533,11 +533,21 @@ function SettingsTab({ site }: { site: Site }) {
   const { collections, isOwner } = useMeta();
   const router = useRouter();
   const cmsHref = useCmsHref();
-  const [s, setS] = useState(site);
+  const [s, setS] = useState<Site & { seo_indexavel?: boolean }>(site as Site & { seo_indexavel?: boolean });
+  const seoIndexavel =
+    typeof s.settings?.seo_indexavel === "boolean"
+      ? s.settings.seo_indexavel
+      : Boolean(s.seo_indexavel ?? false);
   const tpl = isTemplate(s.layout);
   const mods = siteModules(s, collections);
   const flip = (k: string) =>
     setS({ ...s, modules: mods.includes(k) ? mods.filter((m) => m !== k) : [...mods, k] });
+  const setSeoIndexavel = (v: boolean) =>
+    setS({
+      ...s,
+      seo_indexavel: v,
+      settings: { ...s.settings, seo_indexavel: v },
+    });
 
   const remove = async () => {
     const ok = await askConfirm({
@@ -562,7 +572,10 @@ function SettingsTab({ site }: { site: Site }) {
 
   const save = async () => {
     try {
-      await cmsApi.saveSite(s);
+      await cmsApi.saveSite({
+        ...s,
+        settings: { ...s.settings, seo_indexavel: seoIndexavel },
+      } as Partial<Site> & { slug: string; seo_indexavel?: boolean });
       toast("Configurações salvas");
       reloadMeta();
     } catch (e: any) {
@@ -627,6 +640,27 @@ function SettingsTab({ site }: { site: Site }) {
               s.published ? "Página ligada ao CMS" : "CMS desligado (página usa o conteúdo estático)"
             }
           />
+        </div>
+        <div className="md:col-span-2 rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-white/[0.03]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-gray-800 dark:text-white/90">
+                Indexação nos buscadores (SEO · meta robots)
+              </p>
+              <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                {seoIndexavel
+                  ? "Produção: envia meta robots = \"index, follow\" permitindo indexação no Google e demais buscadores."
+                  : "Apresentação / Homologação: envia meta robots = \"noindex, nofollow\" bloqueando indexação."}
+              </p>
+            </div>
+            <Toggle
+              checked={seoIndexavel}
+              onChange={setSeoIndexavel}
+              label={
+                seoIndexavel ? "index, follow (produção)" : "noindex, nofollow (apresentação)"
+              }
+            />
+          </div>
         </div>
       </div>
 
@@ -738,13 +772,22 @@ export default function SiteEditorPage() {
   if (!loaded) return <Spinner />;
   if (!site) return <Empty>Página não encontrada.</Empty>;
 
+  const siteSeoIndexavel =
+    typeof site.settings?.seo_indexavel === "boolean"
+      ? site.settings.seo_indexavel
+      : Boolean((site as Site & { seo_indexavel?: boolean }).seo_indexavel ?? false);
+
   return (
     <>
       <PageHeader
         crumbs={[{ label: "Landing pages", to: "/" }, { label: site.name }]}
         title={
           <>
-            {site.name} {!site.published && <Badge color="warning">CMS desligado</Badge>}
+            {site.name}{" "}
+            {!site.published && <Badge color="warning">CMS desligado</Badge>}{" "}
+            <Badge color={siteSeoIndexavel ? "success" : "warning"}>
+              {siteSeoIndexavel ? "SEO: index, follow" : "SEO: noindex (apresentação)"}
+            </Badge>
           </>
         }
         desc="Organize as seções, edite os textos e defina o que aparece nesta página. Lojas, eventos e outros itens são compartilhados entre as páginas: aqui você escolhe só o que esta página mostra."

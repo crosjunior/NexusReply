@@ -40,6 +40,12 @@ import {
 } from "./ig-agent-reply";
 import { applyAreaTag, resolveChannelRouting } from "../crm/areas";
 import { classifyConversationTopic } from "../crm/agent-analytics";
+import {
+  buildCommercialLeadPromptContext,
+  extractLeadCodeFromText,
+  lookupLeadByCode,
+  type CommercialLeadContext,
+} from "../crm/commercial-leads";
 
 const wsSettingsCache = new Map<string, { at: number; settings: Record<string, unknown> | null }>();
 async function loadWorkspaceSettings(workspaceId: string): Promise<Record<string, unknown> | null> {
@@ -1233,6 +1239,65 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         }
       }
 
+      // Interceptor comercial determinístico #LD-XXXX: vincula empreendimento e injeta contexto do lead antes da IA
+      let commercialLead: CommercialLeadContext | null = null;
+      const detectedLeadCode = extractLeadCodeFromText(effectiveText);
+      if (detectedLeadCode) {
+        try {
+          commercialLead = await lookupLeadByCode(detectedLeadCode, {
+            workspaceId: account.workspace_id,
+            contactId: contact.id,
+            conversationId: conversation.id,
+            markWhatsappStarted: true,
+          });
+          if (commercialLead) {
+            if (
+              commercialLead.empreendimentoId &&
+              conversation.empreendimento_id !== commercialLead.empreendimentoId
+            ) {
+              conversation.empreendimento_id = commercialLead.empreendimentoId;
+              const { error: convEmpErr } = await db
+                .from("conversations")
+                .update({ empreendimento_id: commercialLead.empreendimentoId, area: "commercial" })
+                .eq("id", conversation.id);
+              if (convEmpErr) {
+                await db
+                  .from("conversations")
+                  .update({ empreendimento_id: commercialLead.empreendimentoId })
+                  .eq("id", conversation.id);
+              }
+            }
+            const contactExt = contact as ContactRow & { email?: string | null; company?: string | null };
+            const contactPatch: Record<string, unknown> = {};
+            if (commercialLead.nome && !contact.name) {
+              contactPatch.name = commercialLead.nome;
+              contact.name = commercialLead.nome;
+            }
+            if (commercialLead.email && !contactExt.email) {
+              contactPatch.email = commercialLead.email;
+              contactExt.email = commercialLead.email;
+            }
+            if (commercialLead.empresa && !contactExt.company) {
+              contactPatch.company = commercialLead.empresa;
+              contactExt.company = commercialLead.empresa;
+            }
+            if (Object.keys(contactPatch).length > 0) {
+              await db.from("contacts").update(contactPatch).eq("id", contact.id);
+            }
+            await db.from("messages").insert({
+              workspace_id: account.workspace_id,
+              conversation_id: conversation.id,
+              direction: "in",
+              source: "system",
+              kind: "system",
+              text: buildCommercialLeadPromptContext(commercialLead),
+            });
+          }
+        } catch (leadErr) {
+          console.warn("[processWaEvent] erro isolado no interceptor #LD-XXXX:", leadErr);
+        }
+      }
+
       if (agent && matchesHandoffKeyword(agent, effectiveText)) {
         const handoffMsg =
           "Certo! Estou transferindo seu atendimento para um especialista humano. Em instantes alguém da equipe continua por aqui.";
@@ -1322,6 +1387,7 @@ export async function processWaEvent(ev: NormalizedWaEvent): Promise<"done" | "i
         agent,
         userMessage: effectiveText,
         history,
+        commercialLead,
       });
       if (aiOutcome === "handled") return "done";
     }

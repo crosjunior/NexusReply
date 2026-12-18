@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { Route, Check, Loader2, Info, Bot, Lock, Crown } from "lucide-react";
 import { saveChannelRoutingAction } from "@/app/app/settings/routing-actions";
 import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
+import { agentSupportsChannel } from "@/lib/agents/types";
 
 export interface RoutingChannelItem {
   id: string;
@@ -28,6 +29,7 @@ export interface RoutingAgentOption {
   name: string;
   status: string;
   areas?: ServiceArea[];
+  channels?: string[];
   papel?: string | null;
   is_default_orchestrator?: boolean;
 }
@@ -152,7 +154,14 @@ export function ChannelRoutingCard({
       <div className="card divide-y divide-zinc-100">
         {rows.map((row) => {
           const isMultiArea = row.areas.length > 1;
-          const matchingSpecialists = agents.filter((a) => {
+          const channelCompatibleAgents = agents.filter((a) =>
+            agentSupportsChannel(a.channels, row.channel),
+          );
+          const selectedIncompatibleAgent =
+            row.agentId && !channelCompatibleAgents.some((a) => a.id === row.agentId)
+              ? agents.find((a) => a.id === row.agentId) ?? null
+              : null;
+          const matchingSpecialists = channelCompatibleAgents.filter((a) => {
             if (a.status !== "active") return false;
             if (a.is_default_orchestrator || a.papel === "orquestrador") return false;
             const agentAreas = a.areas && a.areas.length > 0 ? a.areas : [];
@@ -249,7 +258,12 @@ export function ChannelRoutingCard({
                       className="input w-full py-1.5 text-xs"
                     >
                       <option value="">Automático por canal</option>
-                      {agents.map((a) => (
+                      {selectedIncompatibleAgent && (
+                        <option value={selectedIncompatibleAgent.id} disabled>
+                          {selectedIncompatibleAgent.name} (não habilitado para este canal)
+                        </option>
+                      )}
+                      {channelCompatibleAgents.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}
                           {a.is_default_orchestrator ? " (Orquestrador Padrão)" : ""}

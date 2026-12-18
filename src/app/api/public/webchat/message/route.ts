@@ -6,7 +6,12 @@ import { applyAreaTag, resolveChannelRouting } from "@/lib/crm/areas";
 import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
 import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
-import { handleSiteAgentReply } from "@/lib/runtime/site-agent-reply";
+import {
+  buildIdentifiedLead,
+  handleSiteAgentReply,
+  isRatingPromptReply,
+  type IdentifiedLeadInfo,
+} from "@/lib/runtime/site-agent-reply";
 import { buildPublicCorsHeaders, resolveCorsOrigin } from "@/lib/webchat/public-leads";
 import {
   buildChatbotOfflineCode,
@@ -25,8 +30,72 @@ const MessageBodySchema = z.object({
   key: z.string().trim().min(8).max(120),
   visitorId: z.string().trim().min(6).max(80).optional(),
   visitorName: z.string().trim().max(80).optional(),
-  text: z.string().trim().min(1).max(2000),
+  text: z.string().trim().max(2000).optional().default(""),
+  attachmentUrl: z.string().trim().url().max(1000).optional(),
+  attachmentDataUrl: z.string().trim().max(8_000_000).optional(),
+  attachmentName: z.string().trim().max(160).optional(),
+  attachmentMime: z.string().trim().max(60).optional(),
 });
+
+const ALLOWED_IMG_MIMES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+const MAX_IMG_BYTES = 5 * 1024 * 1024;
+
+async function uploadWebchatBuffer(opts: {
+  workspaceId: string;
+  visitorId: string;
+  buffer: Buffer;
+  mime: string;
+}): Promise<string | null> {
+  const mime = opts.mime.toLowerCase();
+  const ext = ALLOWED_IMG_MIMES[mime];
+  if (!ext) return null;
+  if (opts.buffer.byteLength === 0 || opts.buffer.byteLength > MAX_IMG_BYTES) return null;
+
+  const db = admin();
+  const safeWs = opts.workspaceId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const safeVid = opts.visitorId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "anon";
+  const filePath = `webchat-attachments/${safeWs}/${safeVid}/${randomUUID()}.${ext}`;
+  const { error } = await db.storage.from("cms-media").upload(filePath, opts.buffer, {
+    contentType: mime,
+    upsert: false,
+  });
+  if (error) {
+    console.warn("[webchat/message] falha no upload de imagem:", error.message);
+    return null;
+  }
+  return db.storage.from("cms-media").getPublicUrl(filePath).data?.publicUrl ?? null;
+}
+
+function parseDataUrlImage(dataUrl: string): { mime: string; buffer: Buffer } | null {
+  const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  if (!ALLOWED_IMG_MIMES[mime]) return null;
+  const buffer = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_IMG_BYTES) return null;
+  return { mime, buffer };
+}
+
+function buildWebchatQuickActions(handoff: boolean): Array<{ label: string; payload: string }> {
+  if (handoff) {
+    return [
+      { label: "Horário de funcionamento", payload: "Qual o horário de funcionamento?" },
+      { label: "Endereço e como chegar", payload: "Qual o endereço e como chegar?" },
+    ];
+  }
+  return [
+    { label: "Horário de funcionamento", payload: "Qual o horário de funcionamento hoje?" },
+    { label: "Encontrar loja / serviço", payload: "Quero encontrar uma loja ou serviço" },
+    { label: "Falar com comercial", payload: "Quero informações comerciais / locação" },
+    { label: "Abrir chamado", payload: "Preciso abrir um chamado de atendimento" },
+  ];
+}
 
 function extractIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -68,7 +137,7 @@ export async function GET(req: NextRequest) {
 
     const { data: contact } = await db
       .from("contacts")
-      .select("id, name")
+      .select("id, name, email")
       .eq("workspace_id", keyRow.workspace_id)
       .eq("channel", "site")
       .eq("username", `site_${visitorId}`)
@@ -92,9 +161,10 @@ export async function GET(req: NextRequest) {
 
     const knownContactName =
       contact.name && !isGenericLeadName(contact.name) ? String(contact.name) : null;
+    const identifiedLead = buildIdentifiedLead(knownContactName, contact.email as string | null);
 
     return NextResponse.json(
-      { conversationId: conv.id, contactName: knownContactName, messages: msgs ?? [] },
+      { conversationId: conv.id, contactName: knownContactName, identifiedLead, messages: msgs ?? [] },
       { status: 200, headers },
     );
   } catch (err) {
@@ -111,17 +181,67 @@ export async function POST(req: NextRequest) {
   let headers: Record<string, string> = buildPublicCorsHeaders(null);
 
   try {
+    const contentType = req.headers.get("content-type") || "";
     let raw: unknown;
-    try {
-      raw = await req.json();
-    } catch {
-      return NextResponse.json({ error: "JSON inválido." }, { status: 400, headers });
+    let pendingUpload: { buffer: Buffer; mime: string } | null = null;
+
+    if (contentType.includes("multipart/form-data")) {
+      const form = await req.formData();
+      const rawAttUrl = String(form.get("attachmentUrl") || "").trim();
+      raw = {
+        key: String(form.get("key") || form.get("publicKey") || "").trim(),
+        visitorId: String(form.get("visitorId") || form.get("sessionId") || "").trim() || undefined,
+        visitorName: String(form.get("visitorName") || "").trim() || undefined,
+        text: String(form.get("text") || form.get("message") || "").trim(),
+        attachmentUrl: rawAttUrl && /^https?:\/\//i.test(rawAttUrl) ? rawAttUrl : undefined,
+      };
+      const file = form.get("file") || form.get("photo") || form.get("attachment");
+      if (file instanceof File && file.size > 0) {
+        if (file.size > MAX_IMG_BYTES) {
+          return NextResponse.json(
+            { error: "A imagem deve ter no máximo 5 MB." },
+            { status: 400, headers },
+          );
+        }
+        const mime = (file.type || "").toLowerCase();
+        if (!ALLOWED_IMG_MIMES[mime]) {
+          return NextResponse.json(
+            { error: "Formato de imagem inválido. Envie JPG, PNG, WebP ou GIF." },
+            { status: 400, headers },
+          );
+        }
+        pendingUpload = { buffer: Buffer.from(await file.arrayBuffer()), mime };
+      }
+    } else {
+      try {
+        raw = await req.json();
+      } catch {
+        return NextResponse.json({ error: "JSON inválido." }, { status: 400, headers });
+      }
     }
 
     const parsed = MessageBodySchema.safeParse(raw);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Mensagem inválida." },
+        { status: 400, headers },
+      );
+    }
+
+    if (!pendingUpload && parsed.data.attachmentDataUrl) {
+      const decoded = parseDataUrlImage(parsed.data.attachmentDataUrl);
+      if (!decoded) {
+        return NextResponse.json(
+          { error: "Imagem inválida ou maior que 5 MB. Use JPG, PNG, WebP ou GIF." },
+          { status: 400, headers },
+        );
+      }
+      pendingUpload = decoded;
+    }
+
+    if (!parsed.data.text && !parsed.data.attachmentUrl && !pendingUpload) {
+      return NextResponse.json(
+        { error: "Envie uma mensagem ou uma foto." },
         { status: 400, headers },
       );
     }
@@ -157,9 +277,23 @@ export async function POST(req: NextRequest) {
     const handle = `site_${visitorId}`;
     const nowIso = new Date().toISOString();
 
+    let resolvedAttachmentUrl: string | null = parsed.data.attachmentUrl ?? null;
+    if (!resolvedAttachmentUrl && pendingUpload) {
+      resolvedAttachmentUrl = await uploadWebchatBuffer({
+        workspaceId: wsId,
+        visitorId,
+        buffer: pendingUpload.buffer,
+        mime: pendingUpload.mime,
+      });
+    }
+    const effectiveUserText =
+      parsed.data.text && resolvedAttachmentUrl
+        ? `${parsed.data.text}\n[Foto anexada: ${resolvedAttachmentUrl}]`
+        : parsed.data.text || `[Foto anexada: ${resolvedAttachmentUrl}]`;
+
     let { data: contact } = await db
       .from("contacts")
-      .select("id, name")
+      .select("id, name, email")
       .eq("workspace_id", wsId)
       .eq("channel", "site")
       .eq("username", handle)
@@ -179,7 +313,7 @@ export async function POST(req: NextRequest) {
           fields: { visitor_id: visitorId },
           last_interaction_at: nowIso,
         })
-        .select("id, name")
+        .select("id, name, email")
         .single();
       if (error) {
         return NextResponse.json({ error: "Falha ao iniciar atendimento." }, { status: 500, headers });
@@ -213,7 +347,7 @@ export async function POST(req: NextRequest) {
         area: webchatRouting.area,
         conv_tags: applyAreaTag([], webchatRouting.area),
         last_message_at: nowIso,
-        last_message_preview: parsed.data.text.slice(0, 140),
+        last_message_preview: effectiveUserText.slice(0, 140),
         unread_count: 1,
       };
       if (webchatRouting.queue_id) convPayload.queue_id = webchatRouting.queue_id;
@@ -255,7 +389,7 @@ export async function POST(req: NextRequest) {
         .from("conversations")
         .update({
           last_message_at: nowIso,
-          last_message_preview: parsed.data.text.slice(0, 140),
+          last_message_preview: effectiveUserText.slice(0, 140),
         })
         .eq("id", conv.id)
         .eq("workspace_id", wsId);
@@ -266,9 +400,46 @@ export async function POST(req: NextRequest) {
       conversation_id: conv.id,
       direction: "in",
       source: "user",
-      kind: "text",
-      text: parsed.data.text,
+      kind: resolvedAttachmentUrl ? "image" : "text",
+      text: effectiveUserText,
     });
+
+    if (resolvedAttachmentUrl) {
+      try {
+        const { data: openTicket } = await db
+          .from("tickets")
+          .select("id, metadata")
+          .eq("workspace_id", wsId)
+          .or(`conversation_id.eq.${conv.id},contact_id.eq.${contact.id}`)
+          .in("status", ["open", "in_progress", "aberto", "em_andamento", "pendente"])
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (openTicket?.id) {
+          const prevMeta =
+            openTicket.metadata && typeof openTicket.metadata === "object"
+              ? (openTicket.metadata as Record<string, unknown>)
+              : {};
+          const prevAtts = Array.isArray(prevMeta.attachments)
+            ? (prevMeta.attachments as unknown[]).map(String)
+            : [];
+          if (!prevAtts.includes(resolvedAttachmentUrl)) prevAtts.push(resolvedAttachmentUrl);
+          await db
+            .from("tickets")
+            .update({
+              metadata: {
+                ...prevMeta,
+                attachments: prevAtts,
+                last_attachment_url: resolvedAttachmentUrl,
+              },
+            })
+            .eq("id", openTicket.id)
+            .eq("workspace_id", wsId);
+        }
+      } catch {
+        // best-effort
+      }
+    }
 
     if (isNewContact) {
       try {
@@ -298,6 +469,11 @@ export async function POST(req: NextRequest) {
     let fallbackContact: WebchatFallbackContact | undefined;
     let resolvedLeadName: string | null =
       contact.name && !isGenericLeadName(contact.name) ? String(contact.name) : null;
+    let identifiedLead: IdentifiedLeadInfo | null = buildIdentifiedLead(
+      resolvedLeadName,
+      (contact as { email?: string | null }).email ?? null,
+    );
+    let isRatingPrompt = false;
 
     try {
       const aiRes = await handleSiteAgentReply({
@@ -305,13 +481,25 @@ export async function POST(req: NextRequest) {
         contactId: contact.id,
         conversationId: conv.id,
         contactName: contact.name,
-        userMessage: parsed.data.text,
+        userMessage: effectiveUserText,
       });
       reply = aiRes.reply;
       handoff = aiRes.handoff;
       if (aiRes.contactName && !isGenericLeadName(aiRes.contactName)) {
         resolvedLeadName = aiRes.contactName;
       }
+      if (aiRes.identifiedLead !== undefined) {
+        identifiedLead = aiRes.identifiedLead;
+      } else {
+        identifiedLead = buildIdentifiedLead(
+          resolvedLeadName,
+          aiRes.contactEmail ?? (contact as { email?: string | null }).email ?? null,
+        );
+      }
+      isRatingPrompt =
+        typeof aiRes.isRatingPrompt === "boolean"
+          ? aiRes.isRatingPrompt
+          : !aiRes.aiUnavailable && isRatingPromptReply(reply);
       if (aiRes.aiUnavailable) {
         aiFallback = true;
         fallbackContact = aiRes.fallbackContact;
@@ -394,7 +582,11 @@ export async function POST(req: NextRequest) {
         visitorId,
         conversationId: conv.id,
         contactName: resolvedLeadName,
+        identifiedLead,
+        isRatingPrompt,
         reply,
+        quickActions: buildWebchatQuickActions(handoff),
+        attachmentUrl: resolvedAttachmentUrl,
         handoff,
         ...(aiFallback
           ? {

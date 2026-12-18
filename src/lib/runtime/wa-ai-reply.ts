@@ -13,6 +13,7 @@ import { loadQualificationAnswers, loadQualificationConfig, processQualification
 import { isFeatureEnabled } from "../workspace/feature-keys";
 import { loadWorkspaceSettingsCached } from "../workspace/features";
 import { runCmsUnifiedAttendance } from "../cms/orchestrator";
+import { formatMessageForChannel } from "../cms/channel-format";
 import { env } from "../env";
 import { generateReply } from "./ai";
 import { recordOutbound } from "./effects";
@@ -25,7 +26,23 @@ import {
   requestWhatsappAccessLiberation,
   verifyContactOtp,
 } from "../security/otp-service";
-import { isValidOtpFormat, normalizeOtpInput } from "../security/otp-core";
+import {
+  buildOtpEmailRequestCopy,
+  buildOtpRevokedMessage,
+  extractOtpCodeFromText,
+} from "../security/otp-core";
+import { createAccessRequest } from "../security/access-approval";
+import {
+  detectSlaRuleForTicket,
+  formatTicketConfirmationCopy,
+  slaPrioridadeToTicketPriority,
+  slaPrioridadeToUrgency,
+} from "../crm/sla-regras";
+import {
+  agendarReuniaoComercial,
+  buildCommercialLeadPromptContext,
+  type CommercialLeadContext,
+} from "../crm/commercial-leads";
 import {
   formatIsolatedTicketsReply,
   isMyTicketsLookupIntent,
@@ -34,7 +51,7 @@ import {
 import { isUnansweredAgentReply, recordUnansweredDemand } from "../security/demand-radar";
 import { attachRecentConversationMediaToTicket } from "./media-ticket";
 import type { ContactRow, ConversationRow, RunContext, WaAccountRow } from "./types";
-import { waSendImage, waSendText } from "./wa-send";
+import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
 
 /**
  * Executa o atendimento de IA no WhatsApp (CMS unificado ou agente do canal)
@@ -51,12 +68,17 @@ export async function runWaAiAttendanceReply(opts: {
   agent: AgentRow | null;
   userMessage: string;
   history: { role: "user" | "assistant"; content: string }[];
+  commercialLead?: CommercialLeadContext | null;
 }): Promise<"handled" | "no_agent"> {
-  const { account, contact, conversation, ctx, waRouting, agent, userMessage, history } = opts;
+  const { account, contact, conversation, ctx, waRouting, agent, userMessage, history, commercialLead } = opts;
   const startedAt = Date.now();
   const db = admin();
   const hasHistory = history.length > 1;
   const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
+  const activeEmpId = conversation.empreendimento_id ?? waRouting.empreendimento_id ?? null;
+  const agentRequiresAuth = Boolean(
+    (agent as (AgentRow & { exige_autenticacao_chamados?: boolean }) | null)?.exige_autenticacao_chamados,
+  );
 
   // 0. Fluxos determinísticos de segurança: Solicitar liberação, OTP (anti-enumeração + hash) e consulta isolada de chamados
   const trimmedMsg = userMessage.trim();
@@ -64,28 +86,62 @@ export async function runWaAiAttendanceReply(opts: {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+  const lastAssistantMsg = [...history].reverse().find((h) => h.role === "assistant")?.content ?? "";
 
   if (/\bsolicitar\s+liberacao\b/.test(normMsg)) {
-    const libMsg = await requestWhatsappAccessLiberation({
-      workspaceId: account.workspace_id,
-      contactId: contact.id,
-      contactLabel: customerIdentity.contactName || contact.name || contact.phone_number || "Contato",
-      email: customerIdentity.email,
-    });
-    const mid = await waSendText(ctx, libMsg);
-    await recordOutbound(ctx, { mid, text: libMsg, kind: "text", source: "bot" });
+    const emailInMsg = trimmedMsg.match(/([^\s@]+@[^\s@]+\.[^\s@]+)/i)?.[1] ?? customerIdentity.email ?? null;
+    let libMsg = "";
+    if (activeEmpId && emailInMsg && contact.phone_number) {
+      try {
+        const reqRes = await createAccessRequest({
+          workspaceId: account.workspace_id,
+          empreendimentoId: activeEmpId,
+          nome: customerIdentity.contactName || contact.name || "Solicitante",
+          email: emailInMsg,
+          telefone: contact.phone_number,
+          unidadeIdentificacao: customerIdentity.companyName || "Unidade não informada",
+          sessaoChatId: conversation.id,
+          canalOrigem: "whatsapp",
+        });
+        libMsg = reqRes.publicMessage;
+      } catch (err) {
+        console.warn("[wa-ai-reply] fallback em createAccessRequest:", err);
+      }
+    }
+    if (!libMsg) {
+      libMsg = await requestWhatsappAccessLiberation({
+        workspaceId: account.workspace_id,
+        contactId: contact.id,
+        contactLabel: customerIdentity.contactName || contact.name || contact.phone_number || "Contato",
+        email: emailInMsg,
+      });
+    }
+    const formatted = formatMessageForChannel("whatsapp", libMsg);
+    const mid = await waSendText(ctx, formatted);
+    await recordOutbound(ctx, { mid, text: formatted, kind: "text", source: "bot" });
     return "handled";
   }
 
   const verifyEmailMatch = trimmedMsg.match(/^(?:verificar|codigo|c[óo]digo|validar)\s+([^\s@]+@[^\s@]+\.[^\s@]+)$/i);
-  if (verifyEmailMatch) {
+  const askedForOtpEmail = /informe o \*?e-mail|confirmar sua identidade|envie novamente o seu e-mail/i.test(
+    lastAssistantMsg,
+  );
+  const bareEmailMatch = askedForOtpEmail ? trimmedMsg.match(/^([^\s@]+@[^\s@]+\.[^\s@]+)$/i) : null;
+  const otpEmailTarget = verifyEmailMatch?.[1] ?? bareEmailMatch?.[1] ?? null;
+
+  if (otpEmailTarget) {
     const otpRes = await issueContactOtp({
       workspaceId: account.workspace_id,
       requesterContactId: contact.id,
-      email: verifyEmailMatch[1],
+      email: otpEmailTarget,
+      empreendimentoId: activeEmpId,
+      sessaoChatId: conversation.id,
+      canalOrigem: "whatsapp",
     });
     if (otpRes.ok && otpRes.dispatchedCode && otpRes.authorizedPhone) {
-      const codeMsg = `Seu código de verificação NexusReply é: *${otpRes.dispatchedCode}*\nVálido por 10 minutos (até 3 tentativas). Não compartilhe este código.`;
+      const codeMsg =
+        (isEvolutionAccount(account) ? otpRes.dispatchMessageEvolution : otpRes.dispatchMessageMeta) ??
+        `Seu código de verificação é: *${otpRes.dispatchedCode}*\nVálido por 10 minutos (até 3 tentativas). Não compartilhe este código.`;
       try {
         const targetDigits = otpRes.authorizedPhone.replace(/\D/g, "");
         const currentDigits = (contact.phone_number ?? "").replace(/\D/g, "");
@@ -103,44 +159,60 @@ export async function runWaAiAttendanceReply(opts: {
         console.warn("[wa-ai-reply] falha ao enviar código OTP ao WhatsApp autorizado:", err);
       }
     }
-    const mid = await waSendText(ctx, otpRes.publicMessage);
-    await recordOutbound(ctx, { mid, text: otpRes.publicMessage, kind: "text", source: "bot" });
+    const formattedPub = formatMessageForChannel("whatsapp", otpRes.publicMessage);
+    const mid = await waSendText(ctx, formattedPub);
+    await recordOutbound(ctx, { mid, text: formattedPub, kind: "text", source: "bot" });
     return "handled";
   }
 
-  if (isValidOtpFormat(trimmedMsg)) {
+  const extractedOtp = extractOtpCodeFromText(trimmedMsg);
+  if (extractedOtp) {
     const vRes = await verifyContactOtp({
       workspaceId: account.workspace_id,
       contactId: contact.id,
-      code: normalizeOtpInput(trimmedMsg),
+      code: extractedOtp,
+      sessaoChatId: conversation.id,
+      canalOrigem: "whatsapp",
     });
-    const mid = await waSendText(ctx, vRes.message);
-    await recordOutbound(ctx, { mid, text: vRes.message, kind: "text", source: "bot" });
+    const formatted = formatMessageForChannel("whatsapp", vRes.message);
+    const mid = await waSendText(ctx, formatted);
+    await recordOutbound(ctx, { mid, text: formatted, kind: "text", source: "bot" });
     return "handled";
   }
 
-  const accessStatus = await checkContactWhatsappTicketAccess(account.workspace_id, contact.id);
+  const accessStatus = await checkContactWhatsappTicketAccess(
+    account.workspace_id,
+    contact.id,
+    activeEmpId,
+  );
 
   if (isMyTicketsLookupIntent(trimmedMsg)) {
     if (!accessStatus.allowed) {
-      const blockedMsg =
-        "Seu acesso para consultar ou abrir chamados pelo WhatsApp foi revogado pela administração.\n\n" +
-        "Para revalidar, envie *verificar seuemail@empresa.com* ou responda *SOLICITAR LIBERAÇÃO*.";
+      const blockedMsg = formatMessageForChannel("whatsapp", buildOtpRevokedMessage());
       const mid = await waSendText(ctx, blockedMsg);
       await recordOutbound(ctx, { mid, text: blockedMsg, kind: "text", source: "bot" });
+      return "handled";
+    }
+    if (agentRequiresAuth && !accessStatus.trusted) {
+      const askEmail = formatMessageForChannel("whatsapp", buildOtpEmailRequestCopy());
+      const mid = await waSendText(ctx, askEmail);
+      await recordOutbound(ctx, { mid, text: askEmail, kind: "text", source: "bot" });
       return "handled";
     }
 
     const isolatedTickets = await listIsolatedTicketsForRequester({
       workspaceId: account.workspace_id,
       solicitanteId: contact.id,
-      empreendimentoId: conversation.empreendimento_id ?? waRouting.empreendimento_id ?? null,
+      contatoAutenticadoId: accessStatus.contatoAutenticadoId ?? null,
+      empreendimentoId: accessStatus.empreendimentoId ?? activeEmpId,
     });
-    const ticketsReply = formatIsolatedTicketsReply(isolatedTickets);
+    const ticketsReply = formatMessageForChannel("whatsapp", formatIsolatedTicketsReply(isolatedTickets));
     const mid = await waSendText(ctx, ticketsReply);
     await recordOutbound(ctx, { mid, text: ticketsReply, kind: "text", source: "bot" });
     return "handled";
   }
+
+  const extraSystemContext = commercialLead ? buildCommercialLeadPromptContext(commercialLead) : null;
 
   const cmsResult = await runCmsUnifiedAttendance({
     workspaceId: account.workspace_id,
@@ -149,15 +221,16 @@ export async function runWaAiAttendanceReply(opts: {
     history,
     conversationId: conversation.id,
     sessionEmpreendimentoId: conversation.empreendimento_id ?? null,
-    forceEmpreendimentoId: waRouting.empreendimento_id ?? null,
+    forceEmpreendimentoId: commercialLead?.empreendimentoId ?? waRouting.empreendimento_id ?? null,
     baseAgent: agent,
+    extraSystemContext,
     contactContext: {
       contactId: contact.id,
-      contactName: customerIdentity.contactName || contact.name,
+      contactName: commercialLead?.nome || customerIdentity.contactName || contact.name,
       contactPhone: customerIdentity.phoneNumber || contact.phone_number,
       isKnownCustomer: customerIdentity.isKnownCustomer,
-      companyName: customerIdentity.companyName,
-      email: customerIdentity.email,
+      companyName: commercialLead?.empresa || customerIdentity.companyName,
+      email: commercialLead?.email || customerIdentity.email,
       document: customerIdentity.document,
       openTicketsCount: customerIdentity.openTicketsCount,
       portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
@@ -222,6 +295,8 @@ export async function runWaAiAttendanceReply(opts: {
           : "";
       prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${waRouting.areas.join(", ")}.${specialistsSummary}\nIdentifique o interesse do usuário (commercial = vendas/comercial/lead; relationship = pós-venda/suporte/cliente B2B; public = público geral/dúvidas/informações). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;
     }
+    const waAgentName = agent.name?.trim();
+    prompt += `\n\n[ESTILO DE COMUNICAÇÃO — ÍCONES E ASSINATURA]\n- Use ícones/emojis de forma sutil e moderada, SOMENTE quando estiverem dentro do contexto (ex.: 📅 agenda/reunião, ⭐ avaliação, 🏪 loja, 🏬 shopping, 🤝 ou 🙏 agradecimento). NUNCA exagere (máx. 1 a 2 por mensagem).\n- ${waAgentName ? `Sempre que mencionar o seu próprio nome, destaque-o em negrito: *${waAgentName}*.` : "Sempre que mencionar o seu próprio nome, destaque-o em negrito (*Nome*)."}`;
     reply = await generateReply({
       systemPrompt: prompt,
       history,
@@ -251,39 +326,68 @@ export async function runWaAiAttendanceReply(opts: {
   const handoffTag = extractHandoffTag(reply);
   reply = handoffTag.text;
 
-  // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]]
+  // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]] com `sla_regras` dinâmico e Seção 5E
   const openTicketCmd = parseOpenTicketTag(reply);
   if (openTicketCmd && !accessStatus.allowed) {
-    reply =
-      "Seu acesso para abrir chamados pelo WhatsApp foi revogado pela administração.\n\n" +
-      "Para revalidar, envie *verificar seuemail@empresa.com* ou responda *SOLICITAR LIBERAÇÃO*.";
+    reply = buildOtpRevokedMessage();
+  } else if (openTicketCmd && agentRequiresAuth && !accessStatus.trusted) {
+    reply = buildOtpEmailRequestCopy();
   } else if (openTicketCmd) {
+    const resolvedTicketEmpId =
+      (cmsResult.handled ? cmsResult.selectedEmpreendimentoId : null) ??
+      accessStatus.empreendimentoId ??
+      activeEmpId;
+    const slaDetected = await detectSlaRuleForTicket(
+      resolvedTicketEmpId,
+      `${openTicketCmd.subject} ${openTicketCmd.description || ""}`,
+    );
     const ticketRoute = classifyTicketQueue(
       openTicketCmd.subject,
       openTicketCmd.description,
       customerIdentity.queues,
     );
     try {
+      const effectiveCategory = slaDetected.matched ? slaDetected.categoria : ticketRoute.category;
+      const effectivePriority = slaDetected.matched
+        ? slaPrioridadeToTicketPriority(slaDetected.prioridade)
+        : undefined;
+      const effectiveUrgencyForCreate = slaDetected.matched
+        ? slaPrioridadeToUrgency(slaDetected.prioridade)
+        : openTicketCmd.urgency;
+
       const createdTicket = await createTicketRecord(
         account.workspace_id,
         {
           subject: openTicketCmd.subject,
           description: openTicketCmd.description || null,
-          category: ticketRoute.category,
+          category: effectiveCategory,
           impact: openTicketCmd.impact,
-          urgency: openTicketCmd.urgency,
+          urgency: effectiveUrgencyForCreate,
+          priority: effectivePriority,
           channel: "whatsapp",
           contactId: contact.id,
           companyId: customerIdentity.companyId,
           queueId: ticketRoute.queue?.id ?? null,
           assigneeUserId: ticketRoute.queue?.responsible_user_id ?? null,
           conversationId: conversation.id,
-          requesterName: customerIdentity.contactName || contact.name || contact.phone_number,
+          requesterName: accessStatus.nome || customerIdentity.contactName || contact.name || contact.phone_number,
           requesterEmail: customerIdentity.email,
           type: "incident",
         },
         { source: "ai" },
       );
+
+      // Persiste colunas incrementais da migration 0057 em `tickets`
+      await db
+        .from("tickets")
+        .update({
+          empreendimento_id: resolvedTicketEmpId,
+          solicitante_id: accessStatus.contatoAutenticadoId ?? null,
+          sla_regra_id: slaDetected.regra?.id ?? null,
+          origem_ia: true,
+          prazo_sla_horas: slaDetected.prazoHorasSla,
+        })
+        .eq("id", createdTicket.id);
 
       const convPatch = {
         queue_id: ticketRoute.queue?.id ?? null,
@@ -303,12 +407,12 @@ export async function runWaAiAttendanceReply(opts: {
         ticketId: createdTicket.id,
         contactId: contact.id,
         conversationId: conversation.id,
-        currentUrgency: openTicketCmd.urgency,
+        currentUrgency: effectiveUrgencyForCreate,
         currentImpact: openTicketCmd.impact,
       });
 
-      const queueLabel = ticketRoute.queue?.name || ticketRoute.category;
-      const effectiveUrgency = mediaAttach.upgradedUrgency ?? openTicketCmd.urgency;
+      const queueLabel = ticketRoute.queue?.name || effectiveCategory;
+      const effectiveUrgency = mediaAttach.upgradedUrgency ?? effectiveUrgencyForCreate;
       await notify(account.workspace_id, {
         type: "new_ticket_ai",
         title: `Novo chamado #${createdTicket.number} — ${queueLabel}`,
@@ -318,12 +422,20 @@ export async function runWaAiAttendanceReply(opts: {
         userId: ticketRoute.queue?.responsible_user_id ?? null,
       });
 
-      const attachSuffix =
-        mediaAttach.attachedCount > 0
-          ? `\n📎 ${mediaAttach.attachedCount} anexo(s) de mídia vinculados ao chamado.`
-          : "";
-      const ticketNotice = `\n\n✅ *Chamado #${createdTicket.number} aberto com sucesso!*\n📌 Equipe direcionada: *${queueLabel}*${attachSuffix}`;
-      reply = `${openTicketCmd.cleanReply}${ticketNotice}`;
+      const ticketNotice = formatTicketConfirmationCopy({
+        ticketNumber: createdTicket.number,
+        categoria: effectiveCategory,
+        slaMatched: slaDetected.matched,
+        prazoTexto: slaDetected.prazoTexto,
+        prioridade: slaDetected.prioridade,
+        empreendimentoNome: cmsResult.handled ? cmsResult.telemetry?.empreendimento_nome : null,
+        unidadeIdentificacao: accessStatus.unidadeIdentificacao ?? customerIdentity.companyName ?? null,
+        equipeNome: queueLabel,
+        attachedMediaCount: mediaAttach.attachedCount,
+      });
+      reply = openTicketCmd.cleanReply
+        ? `${openTicketCmd.cleanReply}\n\n${ticketNotice}`
+        : ticketNotice;
     } catch (err) {
       console.error("[runWaAiAttendanceReply] Falha ao abrir chamado pela IA:", err);
       reply = openTicketCmd.cleanReply;
@@ -335,9 +447,9 @@ export async function runWaAiAttendanceReply(opts: {
     reply,
     workspaceId: account.workspace_id,
     contactId: contact.id,
-    contactName: customerIdentity.contactName || contact.name,
+    contactName: commercialLead?.nome || customerIdentity.contactName || contact.name,
     contactPhone: customerIdentity.phoneNumber || contact.phone_number || null,
-    contactEmail: customerIdentity.email ?? null,
+    contactEmail: commercialLead?.email || customerIdentity.email || null,
     conversationId: conversation.id,
     channel: "whatsapp",
     userMessage,
@@ -347,12 +459,31 @@ export async function runWaAiAttendanceReply(opts: {
   });
   reply = scheduleProcessed.reply;
 
+  if (scheduleProcessed.scheduled && (commercialLead || waRouting.area === "commercial")) {
+    try {
+      await agendarReuniaoComercial({
+        workspaceId: account.workspace_id,
+        empreendimentoId: commercialLead?.empreendimentoId ?? activeEmpId,
+        leadCodigo: commercialLead?.leadCodigo ?? null,
+        leadPublicoId: commercialLead?.id ?? null,
+        contactId: contact.id,
+        nomeLead: commercialLead?.nome || customerIdentity.contactName || contact.name || "Lead",
+        empresa: commercialLead?.empresa || customerIdentity.companyName || null,
+        interesse: commercialLead?.interesse ?? null,
+        attendeeEmail: commercialLead?.email || customerIdentity.email || null,
+        origem: "whatsapp",
+      });
+    } catch (schedErr) {
+      console.warn("[runWaAiAttendanceReply] falha isolada ao gravar agendamentos_comerciais:", schedErr);
+    }
+  }
+
   // 2. Extrai fotos solicitadas [[SEND_IMAGE:URL|Legenda]]
   const imageMatches = [...reply.matchAll(/\[\[SEND_IMAGE:(https?:\/\/[^|\]]+)(?:\|([^\]]*))?\]\]/g)];
   for (const m of imageMatches) {
     reply = reply.replace(m[0], "");
   }
-  const cleanReply = reply.replace(/\n{3,}/g, "\n\n").trim();
+  const cleanReply = formatMessageForChannel("whatsapp", reply.replace(/\n{3,}/g, "\n\n").trim());
 
   if (cleanReply) {
     const mid = await waSendText(ctx, cleanReply);

@@ -1,16 +1,55 @@
 import { admin } from "../supabase/admin";
+import { getSaoPauloDateParts } from "../cms/dates";
 import type { KnowledgeSearchResult } from "./types";
 
-/** Mantém apenas bases não arquivadas (todas as do workspace quando `baseIds` vem vazio). */
-export async function activeKnowledgeBaseIds(workspaceId: string, baseIds?: string[]): Promise<string[]> {
-  let q = admin().from("knowledge_bases").select("id").eq("workspace_id", workspaceId).is("archived_at", null);
+/**
+ * Verifica se uma base ou documento está vigente na data de referência (`America/Sao_Paulo`).
+ * Ignora registros sazonais ou datados cuja `data_fim_vigencia < todayIso` ou `data_inicio_vigencia > todayIso`.
+ */
+export function isWithinVigencia(
+  item: {
+    data_inicio_vigencia?: string | null;
+    data_fim_vigencia?: string | null;
+  },
+  todayIso?: string,
+): boolean {
+  const today = todayIso ?? getSaoPauloDateParts().todayIso;
+  const start = item.data_inicio_vigencia ? String(item.data_inicio_vigencia).slice(0, 10) : null;
+  const end = item.data_fim_vigencia ? String(item.data_fim_vigencia).slice(0, 10) : null;
+  if (end && end < today) return false;
+  if (start && start > today) return false;
+  return true;
+}
+
+/** Mantém apenas bases não arquivadas e dentro da vigência (todas as do workspace quando `baseIds` vem vazio). */
+export async function activeKnowledgeBaseIds(
+  workspaceId: string,
+  baseIds?: string[],
+  todayIso?: string,
+): Promise<string[]> {
+  let q = admin()
+    .from("knowledge_bases")
+    .select("id, tipo_base, escopo, data_inicio_vigencia, data_fim_vigencia")
+    .eq("workspace_id", workspaceId)
+    .is("archived_at", null);
   if (baseIds && baseIds.length > 0) q = q.in("id", baseIds);
   const { data, error } = await q;
   if (error) {
-    console.warn("[knowledge] falha ao filtrar bases arquivadas:", error.message);
+    console.warn("[knowledge] falha ao filtrar bases arquivadas/vigentes:", error.message);
     return baseIds ?? [];
   }
-  return (data ?? []).map((b) => b.id as string);
+  const today = todayIso ?? getSaoPauloDateParts().todayIso;
+  return (data ?? [])
+    .filter((b) =>
+      isWithinVigencia(
+        {
+          data_inicio_vigencia: (b as { data_inicio_vigencia?: string | null }).data_inicio_vigencia,
+          data_fim_vigencia: (b as { data_fim_vigencia?: string | null }).data_fim_vigencia,
+        },
+        today,
+      ),
+    )
+    .map((b) => b.id as string);
 }
 
 const QUERY_STOPWORDS = new Set([
@@ -234,11 +273,12 @@ export async function searchKnowledge(
   }
 
   // 3. Inclui documentos atualizados recentemente (ex.: notas/correções recentes) e imagens se o usuário pedir fotos
+  const todayIso = getSaoPauloDateParts().todayIso;
   const asksPhoto = /\b(foto|fotos|imagem|imagens|plantas?|fachada|perspectiva|mostrar|ver)\b/i.test(clean);
   {
     let recentDocsQ = db
       .from("knowledge_documents")
-      .select("id")
+      .select("id, data_inicio_vigencia, data_fim_vigencia")
       .eq("workspace_id", workspaceId)
       .eq("status", "ready")
       .order("updated_at", { ascending: false })
@@ -247,7 +287,17 @@ export async function searchKnowledge(
     if (asksPhoto) recentDocsQ = recentDocsQ.eq("source_type", "image");
 
     const { data: recentDocs } = await recentDocsQ;
-    const recentDocIds = (recentDocs ?? []).map((d) => d.id);
+    const recentDocIds = (recentDocs ?? [])
+      .filter((d) =>
+        isWithinVigencia(
+          {
+            data_inicio_vigencia: (d as { data_inicio_vigencia?: string | null }).data_inicio_vigencia,
+            data_fim_vigencia: (d as { data_fim_vigencia?: string | null }).data_fim_vigencia,
+          },
+          todayIso,
+        ),
+      )
+      .map((d) => d.id);
     if (recentDocIds.length > 0) {
       const { data: recentChunks } = await db
         .from("knowledge_chunks")
@@ -270,27 +320,46 @@ export async function searchKnowledge(
     }
   }
 
-  const results = Array.from(collected.values());
+  let results = Array.from(collected.values());
   if (results.length === 0) return [];
 
-  // 4. Enriquece com updated_at, source_type e file_url do documento para priorizar informações mais recentes
+  // 4. Enriquece com updated_at, source_type e file_url do documento e aplica filtro de vigência
   const docIds = Array.from(new Set(results.map((r) => r.document_id)));
   const { data: docsMeta } = await db
     .from("knowledge_documents")
-    .select("id, title, source_type, file_url, updated_at")
+    .select("id, title, source_type, file_url, updated_at, data_inicio_vigencia, data_fim_vigencia")
     .in("id", docIds);
 
+  const expiredDocIds = new Set<string>();
   const metaMap = new Map(
-    (docsMeta ?? []).map((d) => [
-      d.id,
-      {
-        title: d.title as string,
-        source_type: d.source_type as string,
-        file_url: d.file_url as string | null,
-        updated_at: d.updated_at as string,
-      },
-    ]),
+    (docsMeta ?? []).map((d) => {
+      if (
+        !isWithinVigencia(
+          {
+            data_inicio_vigencia: (d as { data_inicio_vigencia?: string | null }).data_inicio_vigencia,
+            data_fim_vigencia: (d as { data_fim_vigencia?: string | null }).data_fim_vigencia,
+          },
+          todayIso,
+        )
+      ) {
+        expiredDocIds.add(d.id as string);
+      }
+      return [
+        d.id,
+        {
+          title: d.title as string,
+          source_type: d.source_type as string,
+          file_url: d.file_url as string | null,
+          updated_at: d.updated_at as string,
+        },
+      ] as const;
+    }),
   );
+
+  if (expiredDocIds.size > 0) {
+    results = results.filter((r) => !expiredDocIds.has(r.document_id));
+    if (results.length === 0) return [];
+  }
 
   for (const r of results) {
     const m = metaMap.get(r.document_id);
@@ -324,9 +393,10 @@ export async function listKnowledgeImages(
   const baseIds = await activeKnowledgeBaseIds(workspaceId, requestedBaseIds);
   if (baseIds.length === 0) return [];
 
+  const todayIso = getSaoPauloDateParts().todayIso;
   const { data } = await admin()
     .from("knowledge_documents")
-    .select("id, title, file_url, content_json")
+    .select("id, title, file_url, content_json, data_inicio_vigencia, data_fim_vigencia")
     .eq("workspace_id", workspaceId)
     .eq("source_type", "image")
     .eq("status", "ready")
@@ -335,7 +405,17 @@ export async function listKnowledgeImages(
     .order("updated_at", { ascending: false })
     .limit(limit);
 
-  return (data ?? []).map((d) => {
+  return (data ?? [])
+    .filter((d) =>
+      isWithinVigencia(
+        {
+          data_inicio_vigencia: (d as { data_inicio_vigencia?: string | null }).data_inicio_vigencia,
+          data_fim_vigencia: (d as { data_fim_vigencia?: string | null }).data_fim_vigencia,
+        },
+        todayIso,
+      ),
+    )
+    .map((d) => {
     const cj = (d.content_json ?? {}) as { fullText?: string; sections?: Array<{ content?: string }> };
     const desc = cj.fullText || cj.sections?.[0]?.content || d.title;
     return {

@@ -13,6 +13,7 @@ import { createTicketRecord } from "../crm/tickets-server";
 import { buildQualificationPromptSection, extractQualifyTags } from "../crm/qualification";
 import { loadQualificationAnswers, loadQualificationConfig, processQualificationTurn } from "../crm/qualification-server";
 import { runCmsUnifiedAttendance } from "../cms/orchestrator";
+import { formatMessageForChannel } from "../cms/channel-format";
 import { env } from "../env";
 import { IgApiError, sendMessage, typingOn } from "../instagram/api";
 import { isFeatureEnabled } from "../workspace/feature-keys";
@@ -452,7 +453,7 @@ export async function handleInstagramAiReply(opts: {
     reply = reply.replace(m[0], "");
   }
 
-  const cleanReply = reply.replace(/\n{3,}/g, "\n\n").trim();
+  const cleanReply = formatMessageForChannel("instagram", reply);
   const chunks = splitInstagramMessage(cleanReply, 950, 2);
 
   // 6. Envio via Instagram Direct (até 2 DMs <= 950 chars + imagens separadas)

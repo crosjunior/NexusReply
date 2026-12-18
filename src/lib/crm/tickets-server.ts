@@ -1,8 +1,83 @@
 import "server-only";
 import { admin } from "../supabase/admin";
+import { resolveCmsEffectiveRole } from "../cms/permissions";
+import type { CmsPapel } from "../cms/types";
 import { businessHoursFrom } from "./defaults";
 import { computeDueDates, computePriority, type Impact, type Priority, type Urgency, DEFAULT_PRIORITY_MATRIX } from "./sla";
 import { logAudit, notify } from "./audit";
+
+export interface TicketEmpreendimentoScope {
+  isUnrestricted: boolean;
+  empreendimentosPermitidos: string[];
+}
+
+/**
+ * Resolve se o usuário tem visão irrestrita de chamados (`admin_geral` / workspace owner / superAdmin)
+ * ou se deve ser filtrado pelos seus `empreendimentos_permitidos`.
+ */
+export async function getTicketEmpreendimentoScope(
+  workspaceId: string,
+  userId: string,
+  opts: {
+    isSuperAdmin?: boolean;
+    accessProfile?: string | null;
+    role?: string | null;
+    isReadOnlyGroupViewer?: boolean;
+  } = {},
+): Promise<TicketEmpreendimentoScope> {
+  if (opts.isSuperAdmin || opts.role === "owner") {
+    return { isUnrestricted: true, empreendimentosPermitidos: [] };
+  }
+
+  const { data: row } = await admin()
+    .from("workspace_members")
+    .select("cms_papel, empreendimentos_permitidos, access_profile, role")
+    .eq("workspace_id", workspaceId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  const rawPapel = row?.cms_papel as string | null | undefined;
+  const cmsPapelDb: CmsPapel | null =
+    rawPapel === "admin_geral" || rawPapel === "gestor_unidade" || rawPapel === "editor_conteudo"
+      ? rawPapel
+      : null;
+
+  const permitidos: string[] = Array.isArray(row?.empreendimentos_permitidos)
+    ? (row.empreendimentos_permitidos as unknown[]).map((id) => String(id).trim()).filter(Boolean)
+    : [];
+
+  const { cmsPapel } = resolveCmsEffectiveRole({
+    isReadOnlyGroupViewer: opts.isReadOnlyGroupViewer,
+    isSuperAdmin: opts.isSuperAdmin,
+    accessProfile: opts.accessProfile ?? (row?.access_profile as string | null | undefined),
+    role: opts.role ?? (row?.role as string | null | undefined),
+    cmsPapelDb,
+  });
+
+  const isOwnerRow = row?.role === "owner";
+  if (isOwnerRow || cmsPapel === "admin_geral") {
+    return { isUnrestricted: true, empreendimentosPermitidos: [] };
+  }
+
+  return {
+    isUnrestricted: false,
+    empreendimentosPermitidos: permitidos,
+  };
+}
+
+/**
+ * Verifica se o usuário pode visualizar/alterar um chamado com base no `empreendimento_id`.
+ * Chamados gerais (`empreendimento_id == null`) permanecem acessíveis; chamados vinculados
+ * a um empreendimento exigem `isUnrestricted` ou inclusão em `empreendimentosPermitidos`.
+ */
+export function canAccessTicketEmpreendimento(
+  scope: TicketEmpreendimentoScope,
+  ticketEmpreendimentoId?: string | null,
+): boolean {
+  if (scope.isUnrestricted) return true;
+  if (!ticketEmpreendimentoId) return true;
+  return scope.empreendimentosPermitidos.includes(ticketEmpreendimentoId);
+}
 
 export interface NewTicketInput {
   subject: string;
@@ -19,6 +94,7 @@ export interface NewTicketInput {
   queueId?: string | null;
   assigneeUserId?: string | null;
   conversationId?: string | null;
+  empreendimentoId?: string | null;
   requesterName?: string | null;
   requesterEmail?: string | null;
   tags?: string[];
@@ -81,6 +157,7 @@ export async function createTicketRecord(
       queue_id: input.queueId ?? (defQueue as { id?: string } | null)?.id ?? null,
       assignee_user_id: input.assigneeUserId ?? null,
       conversation_id: input.conversationId ?? null,
+      ...(input.empreendimentoId !== undefined ? { empreendimento_id: input.empreendimentoId } : {}),
       sla_policy_id: policy?.id ?? null,
       first_response_due_at: due?.firstResponseDueAt.toISOString() ?? null,
       resolution_due_at: due?.resolutionDueAt.toISOString() ?? null,

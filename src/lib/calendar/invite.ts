@@ -322,28 +322,53 @@ export function formatAppointmentConfirmationBlock(opts: {
   roomUrl?: string | null;
   icsUrl?: string | null;
   sentViaProvider?: boolean;
+  emailDelivered?: boolean;
+  emailError?: string | null;
   channel?: "whatsapp" | "instagram" | "webchat";
 }): string {
   const when = formatSaoPauloDateTime(opts.startTime);
+  const inviteSent = Boolean(opts.sentViaProvider || opts.emailDelivered);
   const lines = [
     `📅 Data e horário: ${when} (horário de Brasília)`,
     `👤 Organizador: ${opts.organizerLabel}`,
   ];
   if (opts.attendeeEmail) {
-    lines.push(`✉️ Convite enviado para: ${opts.attendeeEmail}`);
+    lines.push(
+      inviteSent
+        ? `✉️ Convite enviado para: ${opts.attendeeEmail}`
+        : `✉️ E-mail registrado: ${opts.attendeeEmail}`,
+    );
   }
   if (opts.roomUrl && !isTemplateCalendarUrl(opts.roomUrl) && !opts.roomUrl.includes("/ics")) {
     lines.push(`🎥 Link da sala: ${opts.roomUrl}`);
   }
-  if (opts.channel === "whatsapp" || opts.channel === "instagram") {
+  if (inviteSent) {
+    if (opts.channel === "whatsapp" || opts.channel === "instagram") {
+      lines.push(
+        opts.attendeeEmail
+          ? `📌 Para adicionar à sua agenda, abra o convite enviado para ${opts.attendeeEmail} e clique em "Sim / Aceitar".`
+          : `📌 Para adicionar à sua agenda, abra o convite enviado no seu e-mail e clique em "Sim / Aceitar".`,
+      );
+    } else {
+      const emailArg = opts.attendeeEmail?.trim() || "";
+      lines.push(`[[CALENDAR_CTA:Confirmar convite na agenda|${emailArg}]]`);
+    }
+  } else if (opts.icsUrl) {
+    if (opts.channel === "whatsapp" || opts.channel === "instagram") {
+      lines.push(
+        `⚠️ O envio automático do convite por e-mail está temporariamente indisponível. Você pode adicionar a reunião diretamente à sua agenda pelo link: ${opts.icsUrl}`,
+      );
+    } else {
+      lines.push(
+        `⚠️ O envio automático do convite por e-mail está temporariamente indisponível. Você pode adicionar a reunião diretamente à sua agenda clicando aqui: [Adicionar à agenda (.ics)](${opts.icsUrl})`,
+      );
+    }
+  } else {
     lines.push(
       opts.attendeeEmail
-        ? `📌 Para adicionar à sua agenda, abra o convite enviado para ${opts.attendeeEmail} e clique em "Sim / Aceitar".`
-        : `📌 Para adicionar à sua agenda, abra o convite enviado no seu e-mail e clique em "Sim / Aceitar".`,
+        ? `⚠️ Sua reunião está registrada em nossa agenda, mas o envio automático do e-mail está indisponível no momento. Nossa equipe enviará o convite para ${opts.attendeeEmail} em seguida.`
+        : `⚠️ Sua reunião está registrada em nossa agenda, mas o envio automático do e-mail está indisponível no momento. Nossa equipe confirmará o convite em seguida.`,
     );
-  } else {
-    const emailArg = opts.attendeeEmail?.trim() || "";
-    lines.push(`[[CALENDAR_CTA:Confirmar convite na agenda|${emailArg}]]`);
   }
   return lines.join("\n");
 }
@@ -393,7 +418,7 @@ export function buildSchedulingPromptSection(opts: {
     `(a) NUNCA gere links de calendário por conta própria (jamais escreva URLs calendar.google.com, outlook.live.com ou links .ics) e NUNCA diga "escolha o horário no link abaixo".`,
     `(b) QUALIFICAÇÃO OBRIGATÓRIA ANTES DE OFERECER AGENDA: NUNCA ofereça reunião nem exiba os horários disponíveis acima na primeira interação ou quando o lead estiver apenas sondando/com curiosidade. Antes de sugerir reunião, entenda o real interesse e maturidade do lead (dimensões/metragem e preferência de piso/posição, se já tem empresa criada, se possui outras lojas ou é a primeira, expectativa de valor, se já tem plano de negócio/planejamento e se o projeto é concreto). SOMENTE depois dessa qualificação confirmar interesse real, ofereça a reunião listando 3 a 4 opções disponíveis acima.`,
     `(c) CONFIRMAÇÃO DE E-MAIL ANTES DO CONVITE: Se o lead aceitar a reunião, solicite o e-mail caso não tenha informado. Se já informou o e-mail anteriormente, pergunte explicitamente antes de enviar: "O convite será enviado para o e-mail X. Esse e-mail está correto?".`,
-    `(d) EMISSÃO SEM DUPLICAR DATA/HORA: SOMENTE DEPOIS que o cliente escolher o horário E confirmar/informar o e-mail, emita UMA ÚNICA VEZ a tag [[SCHEDULE:ISO_DO_HORARIO|Título|email_do_cliente]] (ex.: [[SCHEDULE:2026-12-16T14:00:00-03:00|Reunião Comercial com ${opts.contactName || "Cliente"}|${opts.contactEmail || "email@cliente.com"}]]). NO TEXTO ANTES DA TAG, NÃO repita a data nem o horário — informe apenas que o convite oficial foi enviado para o e-mail confirmado (citando o e-mail), pois a data e o horário aparecerão uma única vez no bloco abaixo da tag.`,
+    `(d) EMISSÃO SEM DUPLICAR DATA/HORA: SOMENTE DEPOIS que o cliente escolher o horário E confirmar/informar o e-mail, emita UMA ÚNICA VEZ a tag [[SCHEDULE:ISO_DO_HORARIO|Título|email_do_cliente]] (ex.: [[SCHEDULE:2026-12-16T14:00:00-03:00|Reunião Comercial com ${opts.contactName || "Cliente"}|${opts.contactEmail || "email@cliente.com"}]]). NO TEXTO ANTES DA TAG, NÃO repita a data nem o horário e NÃO afirme que o e-mail já foi enviado — diga apenas que a reunião foi agendada com sucesso, pois a data, o horário e a confirmação real do convite aparecerão automaticamente no bloco abaixo da tag.`,
   ].join("\n");
 }
 
@@ -583,6 +608,9 @@ export async function processScheduleTagsInReply(opts: {
   scheduled: boolean;
   cancelled?: boolean;
   emailUpdated?: boolean;
+  emailDelivered?: boolean;
+  emailError?: string | null;
+  resolvedEmail?: string | null;
   appointmentId: string | null;
   blockedDuplicate: boolean;
 }> {
@@ -658,7 +686,7 @@ export async function processScheduleTagsInReply(opts: {
             attendeeEmail: oldEmail,
             reason: `Correção de e-mail do convidado para ${correctedEmail}`,
           });
-          await sendCancel({
+          const cancelEmailRes = await sendCancel({
             title: existingAppt.title,
             whenFormatted: formatSaoPauloDateTime(existingAppt.start_time),
             organizerName: organizer.name,
@@ -667,7 +695,14 @@ export async function processScheduleTagsInReply(opts: {
             attendeeEmail: oldEmail && oldEmail !== correctedEmail ? oldEmail : null,
             reason: `Convite reemitido para o e-mail corrigido (${correctedEmail}).`,
             icsCancelContent: cancelIcs,
-          }).catch(() => {});
+          }).catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error("[calendar/invite] Erro ao enviar e-mail de cancelamento (correção de e-mail):", msg);
+            return { sent: false, provider: "none" as const, recipients: [], error: msg };
+          });
+          if (!cancelEmailRes.sent && oldEmail && oldEmail !== correctedEmail) {
+            console.warn("[calendar/invite] E-mail de cancelamento anterior não entregue:", cancelEmailRes.error);
+          }
 
           // Cria novo agendamento no mesmo horário com o e-mail corrigido
           const durationMinutes = Math.max(
@@ -702,7 +737,20 @@ export async function processScheduleTagsInReply(opts: {
               ? newAppt.meeting_url
               : organizer.defaultMeetingUrl;
 
+          let updateEmailDelivered = isOAuthReal;
+          let updateEmailError: string | null = null;
+          let updateIcsUrl: string | null = null;
+
           if (!isOAuthReal) {
+            updateIcsUrl = buildSignedAppointmentIcsUrl({
+              appointmentId: newAppt.id,
+              workspaceId: opts.workspaceId,
+              attendeeEmail: correctedEmail,
+              attendeeName: opts.contactName ?? undefined,
+              organizerEmail: organizer.email,
+              organizerName: organizer.name,
+              appUrl: opts.appUrl,
+            });
             const inviteIcs = buildAppointmentIcs({
               uid: newAppt.id,
               title: newAppt.title,
@@ -715,7 +763,7 @@ export async function processScheduleTagsInReply(opts: {
               attendeeEmail: correctedEmail,
               meetingUrl: roomUrl,
             });
-            await sendInvite({
+            const inviteRes = await sendInvite({
               title: newAppt.title,
               whenFormatted: formatSaoPauloDateTime(newAppt.start_time),
               organizerName: organizer.name,
@@ -724,7 +772,21 @@ export async function processScheduleTagsInReply(opts: {
               attendeeEmail: correctedEmail,
               roomUrl,
               icsContent: inviteIcs,
-            }).catch(() => {});
+            }).catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error("[calendar/invite] Erro ao reenviar convite por e-mail:", msg);
+              return { sent: false, provider: "none" as const, recipients: [], error: msg };
+            });
+            updateEmailDelivered = Boolean(inviteRes?.sent);
+            updateEmailError = inviteRes?.error ?? null;
+            if (!updateEmailDelivered) {
+              console.error("[calendar/invite] Convite (correção de e-mail) NÃO enviado:", {
+                appointmentId: newAppt.id,
+                attendeeEmail: correctedEmail,
+                provider: inviteRes?.provider,
+                error: updateEmailError,
+              });
+            }
           }
 
           const confirmationBlock = formatAppointmentConfirmationBlock({
@@ -735,11 +797,23 @@ export async function processScheduleTagsInReply(opts: {
                 : organizer.name,
             attendeeEmail: correctedEmail,
             roomUrl,
+            icsUrl: updateIcsUrl,
             sentViaProvider: isOAuthReal,
+            emailDelivered: updateEmailDelivered,
+            emailError: updateEmailError,
             channel: opts.channel,
           });
 
-          text = text.replace(primaryUpdate[0], confirmationBlock);
+          if (!updateEmailDelivered) {
+            const beforeTag = text.slice(0, primaryUpdate.index ?? 0).trim();
+            if (/envi(?:amos|ei)\s+(?:um\s+novo\s+|o\s+)?convite|convite\s+(?:oficial\s+)?(?:foi\s+)?enviado/i.test(beforeTag)) {
+              text = `E-mail da reunião atualizado para ${correctedEmail}!\n\n${confirmationBlock}`;
+            } else {
+              text = text.replace(primaryUpdate[0], confirmationBlock);
+            }
+          } else {
+            text = text.replace(primaryUpdate[0], confirmationBlock);
+          }
           text = text
             .replace(updateEmailRe, "")
             .replace(cancelRe, "")
@@ -750,6 +824,9 @@ export async function processScheduleTagsInReply(opts: {
             reply: text,
             scheduled: true,
             emailUpdated: true,
+            emailDelivered: updateEmailDelivered,
+            emailError: updateEmailError,
+            resolvedEmail: correctedEmail,
             appointmentId: newAppt.id,
             blockedDuplicate: false,
           };
@@ -805,7 +882,7 @@ export async function processScheduleTagsInReply(opts: {
           reason,
         });
 
-        await sendCancel({
+        const cancelEmailRes = await sendCancel({
           title: existingAppt.title,
           whenFormatted: formatSaoPauloDateTime(existingAppt.start_time),
           organizerName: organizer.name,
@@ -814,7 +891,14 @@ export async function processScheduleTagsInReply(opts: {
           attendeeEmail,
           reason,
           icsCancelContent: cancelIcs,
-        }).catch(() => {});
+        }).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error("[calendar/invite] Erro ao enviar e-mail de cancelamento:", msg);
+          return { sent: false, provider: "none" as const, recipients: [], error: msg };
+        });
+        if (!cancelEmailRes.sent) {
+          console.warn("[calendar/invite] E-mail de cancelamento não entregue:", cancelEmailRes.error);
+        }
 
         await notify(opts.workspaceId, {
           type: "appointment_cancelled",
@@ -1051,6 +1135,9 @@ export async function processScheduleTagsInReply(opts: {
     );
 
     let confirmationBlock = "";
+    let emailDelivered = isOAuthRealEvent;
+    let emailError: string | null = null;
+
     if (isOAuthRealEvent) {
       confirmationBlock = formatAppointmentConfirmationBlock({
         startTime: appt.start_time,
@@ -1060,6 +1147,7 @@ export async function processScheduleTagsInReply(opts: {
         attendeeEmail: resolvedEmail,
         roomUrl: appt.meeting_url,
         sentViaProvider: true,
+        emailDelivered: true,
         channel: opts.channel,
       });
     } else {
@@ -1106,7 +1194,7 @@ export async function processScheduleTagsInReply(opts: {
           attendeeEmail: resolvedEmail,
           meetingUrl: roomUrl,
         });
-        await sendInvite({
+        const inviteRes = await sendInvite({
           title: appt.title,
           whenFormatted: formatSaoPauloDateTime(appt.start_time),
           organizerName: organizer.name,
@@ -1115,7 +1203,24 @@ export async function processScheduleTagsInReply(opts: {
           attendeeEmail: resolvedEmail,
           roomUrl,
           icsContent: inviteIcs,
-        }).catch(() => {});
+        }).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error("[calendar/invite] Exceção ao enviar convite por e-mail:", msg);
+          return { sent: false, provider: "none" as const, recipients: [], error: msg };
+        });
+        emailDelivered = Boolean(inviteRes?.sent);
+        emailError = inviteRes?.error ?? null;
+        if (!emailDelivered) {
+          console.error("[calendar/invite] Convite de reunião NÃO enviado por e-mail:", {
+            appointmentId: appt.id,
+            attendeeEmail: resolvedEmail,
+            provider: inviteRes?.provider,
+            error: emailError,
+          });
+        }
+      } else {
+        emailDelivered = false;
+        emailError = "E-mail do convidado não informado.";
       }
 
       confirmationBlock = formatAppointmentConfirmationBlock({
@@ -1127,16 +1232,36 @@ export async function processScheduleTagsInReply(opts: {
         roomUrl,
         icsUrl,
         sentViaProvider: false,
+        emailDelivered,
+        emailError,
         channel: opts.channel,
       });
     }
 
-    text = text.replace(primary[0], confirmationBlock);
+    if (!emailDelivered) {
+      const beforeTag = text.slice(0, primary.index ?? 0).trim();
+      if (/envi(?:amos|ei)\s+(?:o\s+)?convite|convite\s+(?:oficial\s+)?(?:foi\s+)?enviado/i.test(beforeTag)) {
+        const afterTag = text.slice((primary.index ?? 0) + primary[0].length).trim();
+        text = [`📅 Reunião agendada com sucesso!`, confirmationBlock, afterTag].filter(Boolean).join("\n\n");
+      } else {
+        text = text.replace(primary[0], confirmationBlock);
+      }
+    } else {
+      text = text.replace(primary[0], confirmationBlock);
+    }
     // Remove eventuais tags duplicadas na mesma resposta
     text = text.replace(scheduleRe, "").replace(cancelRe, "").replace(updateEmailRe, "");
     text = sanitizeHallucinatedCalendarUrls(text);
 
-    return { reply: text, scheduled: true, appointmentId: appt.id, blockedDuplicate: false };
+    return {
+      reply: text,
+      scheduled: true,
+      emailDelivered,
+      emailError,
+      resolvedEmail,
+      appointmentId: appt.id,
+      blockedDuplicate: false,
+    };
   } catch (err) {
     console.error("[calendar/invite] Falha ao processar [[SCHEDULE]]:", err);
     text = text.replace(scheduleRe, "").replace(/\n{3,}/g, "\n\n").trim();

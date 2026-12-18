@@ -1,9 +1,9 @@
 import { admin } from "../supabase/admin";
-import { listKnowledgeImages, searchKnowledge } from "../knowledge/search";
+import { activeKnowledgeBaseIds, listKnowledgeImages, searchKnowledge } from "../knowledge/search";
 import { getConnectedCalendarInfo, getNextAvailableSlots } from "../calendar/service";
 import { buildSchedulingPromptSection, getUpcomingAppointmentForContact } from "../calendar/invite";
 import { buildSessionGreeting, getSaoPauloHour } from "../cms/greeting";
-import { normalizeAgentAreas } from "../agents/types";
+import { agentSupportsChannel, normalizeAgentAreas, type AgentChannel } from "../agents/types";
 import {
   buildConversationPolicyPromptSection,
   buildKbEmptyPromptSection,
@@ -47,6 +47,10 @@ export interface AgentRow {
   areas?: string[] | null;
   papel?: string | null;
   is_default_orchestrator?: boolean;
+  empreendimentos_atendidos?: string[] | null;
+  modo_operacao?: string | null;
+  exige_autenticacao_chamados?: boolean | null;
+  canais_vinculados?: string[] | null;
   guardrails: Record<string, unknown>;
   status: "active" | "paused";
   created_at: string;
@@ -76,9 +80,7 @@ export function selectActiveAgentFromList(
   const activeRows = rows.filter((a) => a.status === "active");
   if (activeRows.length === 0) return null;
 
-  const channelRows = activeRows.filter(
-    (a) => !Array.isArray(a.channels) || a.channels.length === 0 || a.channels.includes(channel),
-  );
+  const channelRows = activeRows.filter((a) => agentSupportsChannel(a.channels, channel));
   const pool = channelRows.length > 0 ? channelRows : activeRows;
 
   const defaultOrchestrator =
@@ -120,7 +122,7 @@ export function selectActiveAgentFromList(
 /** Retorna agentes especialistas ativos cujas áreas cobrem ao menos uma das áreas do canal. */
 export function filterAgentsCoveringAreas(
   rows: AgentRow[],
-  channel: "whatsapp" | "instagram",
+  channel: AgentChannel,
   areas: string[],
 ): AgentRow[] {
   if (!areas.length) return [];
@@ -128,7 +130,7 @@ export function filterAgentsCoveringAreas(
   return rows.filter((a) => {
     if (a.status !== "active") return false;
     if (a.is_default_orchestrator || a.papel === "orquestrador") return false;
-    if (Array.isArray(a.channels) && a.channels.length > 0 && !a.channels.includes(channel)) return false;
+    if (!agentSupportsChannel(a.channels, channel)) return false;
     return getAgentServiceAreas(a).some((area) => wanted.has(area));
   });
 }
@@ -153,7 +155,7 @@ export async function findActiveAgentForChannel(
 /** Lista agentes especialistas ativos compatíveis com as áreas atendidas por um canal multi-área. */
 export async function findMatchingAgentsForAreas(
   workspaceId: string,
-  channel: "whatsapp" | "instagram",
+  channel: AgentChannel,
   areas: string[],
 ): Promise<AgentRow[]> {
   if (!areas.length) return [];
@@ -210,35 +212,42 @@ export async function buildAgentPrompt(
   let photosSnippet = "";
 
   if (agent.knowledge_base_ids && agent.knowledge_base_ids.length > 0) {
-    const [results, images] = await Promise.all([
-      searchKnowledge(agent.workspace_id, userMessage, agent.knowledge_base_ids, 6),
-      listKnowledgeImages(agent.workspace_id, agent.knowledge_base_ids, 6),
-    ]);
+    // Aplica filtro de vigência sazonal (America/Sao_Paulo) e bases não arquivadas antes de montar contexto
+    const validBaseIds = await activeKnowledgeBaseIds(agent.workspace_id, agent.knowledge_base_ids);
 
-    if (results.length > 0) {
-      knowledgeSnippet =
-        `\n--- BASE DE CONHECIMENTO DISPONÍVEL (Priorize documentos com data mais recente em caso de divergência) ---\n` +
-        results
-          .map((r, i) => {
-            const title = String(r.metadata?.title || "Ref");
-            const dateStr = r.doc_updated_at
-              ? new Date(r.doc_updated_at).toLocaleDateString("pt-BR")
-              : "s/d";
-            return `[Documento ${i + 1} - ${title} | Atualizado em ${dateStr}]:\n${r.content}`;
-          })
-          .join("\n\n") +
-        `\n--------------------------------------------------------------------------------------------------\n`;
+    if (validBaseIds.length > 0) {
+      const [results, images] = await Promise.all([
+        searchKnowledge(agent.workspace_id, userMessage, validBaseIds, 6),
+        listKnowledgeImages(agent.workspace_id, validBaseIds, 6),
+      ]);
+
+      if (results.length > 0) {
+        knowledgeSnippet =
+          `\n--- BASE DE CONHECIMENTO DISPONÍVEL (Priorize documentos com data mais recente em caso de divergência) ---\n` +
+          results
+            .map((r, i) => {
+              const title = String(r.metadata?.title || "Ref");
+              const dateStr = r.doc_updated_at
+                ? new Date(r.doc_updated_at).toLocaleDateString("pt-BR")
+                : "s/d";
+              return `[Documento ${i + 1} - ${title} | Atualizado em ${dateStr}]:\n${r.content}`;
+            })
+            .join("\n\n") +
+          `\n--------------------------------------------------------------------------------------------------\n`;
+      } else {
+        knowledgeSnippet = `\n${buildKbEmptyPromptSection(conversationPolicy)}\n`;
+      }
+
+      if (images.length > 0) {
+        photosSnippet =
+          `\n--- FOTOS DISPONÍVEIS PARA ENVIO NO WHATSAPP ---\n` +
+          images
+            .map((img, i) => `${i + 1}. "${img.title}" — ${img.description} | URL: ${img.url}`)
+            .join("\n") +
+          `\nPara enviar uma foto ao cliente, inclua exatamente a tag [[SEND_IMAGE:URL_EXATA|Legenda curta]] na sua resposta. Nunca invente URLs.\n`;
+      }
     } else {
       knowledgeSnippet = `\n${buildKbEmptyPromptSection(conversationPolicy)}\n`;
-    }
-
-    if (images.length > 0) {
-      photosSnippet =
-        `\n--- FOTOS DISPONÍVEIS PARA ENVIO NO WHATSAPP ---\n` +
-        images
-          .map((img, i) => `${i + 1}. "${img.title}" — ${img.description} | URL: ${img.url}`)
-          .join("\n") +
-        `\nPara enviar uma foto ao cliente, inclua exatamente a tag [[SEND_IMAGE:URL_EXATA|Legenda curta]] na sua resposta. Nunca invente URLs.\n`;
     }
   } else {
     knowledgeSnippet = `\n${buildKbEmptyPromptSection(conversationPolicy)}\n`;

@@ -61,26 +61,31 @@
   window.NEXUS_SEND_LEAD = function (payload) {
     var nexus = window.__NEXUS_CMS || {};
     var pubKey = payload.publicKey || nexus.publicKey || window.__NEXUS_PUBLIC_KEY || "";
-    if (!pubKey) {
+    var empSlug = String(payload.empreendimento_slug || SITE || "").trim().slice(0, 120);
+    if (!pubKey && !empSlug) {
       return Promise.resolve({ ok: false, skipped: true });
     }
     var body = {
-      publicKey: pubKey,
       name: String(payload.name || "").trim(),
       phone: String(payload.phone || "").trim(),
       email: String(payload.email || "").trim(),
+      company: String(payload.company || payload.empresa || "").trim().slice(0, 160),
       interest: String(payload.interest || "Contato via Landing Page").trim().slice(0, 200),
       unit: String(payload.unit || SITE).trim().slice(0, 120),
+      empreendimento_slug: empSlug,
       source: String(payload.source || "lp_" + SITE).trim().slice(0, 60),
       lgpdConsent: true,
     };
+    if (pubKey) body.publicKey = pubKey;
     ["utm_source", "utm_medium", "utm_campaign", "utm_content", "ad_id"].forEach(function (k) {
       var v = qs.get(k);
       if (v) body[k] = v.slice(0, 120);
     });
+    var reqHeaders = { "Content-Type": "application/json" };
+    if (pubKey) reqHeaders["X-Workspace-Key"] = pubKey;
     return fetch("/api/public/leads", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Workspace-Key": pubKey },
+      headers: reqHeaders,
       body: JSON.stringify(body),
     })
       .then(function (r) {
@@ -93,9 +98,61 @@
       });
   };
 
+  // Seção 5F — Confirmação com botão wa.me iniciado pelo próprio lead (zero envio ativo a frio)
+  window.NEXUS_SHOW_WHATSAPP_CONFIRMATION = function (containerEl, opts) {
+    if (!containerEl) return;
+    var o = opts || {};
+    var nome = String(o.nomeEmpreendimento || "Empreendimento").trim();
+    var codigo = String(o.leadCodigo || "").replace(/^#/, "").trim();
+    var msg =
+      o.whatsappMessage ||
+      "Olá! Acabei de enviar meus dados no site do " +
+        nome +
+        " e gostaria de receber as informações solicitadas pelo WhatsApp." +
+        (codigo ? " (Ref: #" + codigo + ")" : "");
+    var waUrl = o.whatsappUrl || "";
+    if (!waUrl && o.whatsappNumber) {
+      var digits = String(o.whatsappNumber).replace(/\D/g, "");
+      if (digits.length >= 10) {
+        var full = digits.indexOf("55") === 0 ? digits : "55" + digits;
+        waUrl = "https://wa.me/" + full + "?text=" + encodeURIComponent(msg);
+      }
+    }
+    var refBadge = codigo
+      ? ' <span class="nx-lead-ref">Ref: #' + esc(codigo) + "</span>"
+      : "";
+    var waHtml = waUrl
+      ? '<div class="nx-lead-actions"><a class="nx-wa-btn" target="_blank" rel="noopener noreferrer" href="' +
+        esc(safeUrl(waUrl)) +
+        '">Receber informações agora no WhatsApp</a></div>'
+      : "";
+    var fallbackHtml =
+      !waUrl && (o.fallbackEmail || o.fallbackPhone)
+        ? '<p class="nx-lead-sub">Canais diretos: ' +
+          esc([o.fallbackPhone, o.fallbackEmail].filter(Boolean).join(" · ")) +
+          "</p>"
+        : "";
+    containerEl.hidden = false;
+    containerEl.style.display = "block";
+    containerEl.innerHTML =
+      '<div class="nx-lead-confirm">' +
+      '<p class="nx-lead-title"><strong>Recebemos seus dados com sucesso!</strong>' +
+      refBadge +
+      "</p>" +
+      '<p class="nx-lead-sub">Nossa equipe comercial já recebeu sua solicitação. Para agilizar, clique abaixo para iniciar o atendimento pelo WhatsApp:</p>' +
+      waHtml +
+      fallbackHtml +
+      "</div>";
+  };
+
   function mountWebchat(nexus) {
     if (!wantWebchat || !nexus || !nexus.webchatEnabled || !nexus.publicKey) return;
-    if (document.querySelector('script[src*="/widget.js"]')) return;
+    if (
+      document.querySelector('script[src*="/widget/nexus-chat.js"]') ||
+      document.querySelector('script[src*="/widget.js"]')
+    ) {
+      return;
+    }
     var sc = document.createElement("script");
     sc.src = "/widget.js";
     sc.setAttribute("data-workspace", nexus.publicKey);
@@ -552,6 +609,13 @@
     ".cmsx-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:18px}.cmsx-c{border-radius:18px;overflow:hidden;background:rgba(127,127,127,.08);border:1px solid rgba(127,127,127,.18);transition:transform .3s}.cmsx-c:hover{transform:translateY(-5px)}.cmsx-c img{width:100%;aspect-ratio:16/10;object-fit:cover}.cmsx-c div{padding:16px 18px 18px}.cmsx-c h3{margin:6px 0;font-size:18px}.cmsx-c p{margin:0;opacity:.8;font-size:15px}.cmsx-c a{display:inline-block;margin-top:10px;font-weight:700}.cmsx-t{font-size:12px;font-weight:700;opacity:.7}" +
     ".cmsx-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px}.cmsx-gal figure{margin:0;position:relative;border-radius:16px;overflow:hidden}.cmsx-gal img{width:100%;aspect-ratio:1;object-fit:cover;transition:transform .6s}.cmsx-gal figure:hover img{transform:scale(1.06)}.cmsx-gal figcaption{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.92);color:#111;font-size:13px;font-weight:700}" +
     ".cmsx-dark{color:#fff;min-height:380px;display:grid;align-items:end}.cmsx-ban{max-width:1240px}" +
+    ".nx-lead-confirm{margin-top:12px;padding:16px 18px;border-radius:14px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35);text-align:left}" +
+    ".nx-lead-title{margin:0 0 6px;font-size:15px;line-height:1.4;display:flex;flex-wrap:wrap;align-items:center;gap:8px}" +
+    ".nx-lead-ref{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,.22);font:700 12px/1.4 monospace}" +
+    ".nx-lead-sub{margin:0 0 12px;font-size:13.5px;opacity:.9;line-height:1.45}" +
+    ".nx-lead-actions{display:flex;flex-wrap:wrap;gap:10px}" +
+    ".nx-wa-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 18px;border-radius:999px;background:#25D366;color:#fff !important;font:700 14px/1.2 system-ui,sans-serif;text-decoration:none !important;box-shadow:0 8px 20px -6px rgba(37,211,102,.55);transition:transform .2s,filter .2s}" +
+    ".nx-wa-btn:hover{transform:translateY(-1px);filter:brightness(1.05)}" +
     "@media(max-width:800px){.cmsx-ti{grid-template-columns:1fr}.cmsx-ti.left img{order:0}}";
   document.head.appendChild(css);
 })();

@@ -49,11 +49,11 @@ describe("transcribeAudio (P4)", () => {
       ok: true,
       text: "Oi, gostaria de visitar uma loja amanhã.",
       provider: "gemini",
-      model: "gemini-3.5-flash-lite",
+      model: "gemini-2.5-flash-lite",
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain("gemini-3.5-flash-lite:generateContent");
+    expect(url).toContain("gemini-2.5-flash-lite:generateContent");
     const parsedBody = JSON.parse(String(init.body));
     expect(parsedBody.contents[0].parts[1].inlineData.mimeType).toBe("audio/ogg");
     expect(mockRecordUsage).toHaveBeenCalledWith(

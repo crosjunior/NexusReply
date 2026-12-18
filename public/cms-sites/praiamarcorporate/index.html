@@ -641,103 +641,58 @@ window.CMS_HOOKS={
 // mapa sob demanda
 $('#loadmap').addEventListener('click',()=>{const f=document.createElement('iframe');f.title='Mapa de localização do Praiamar Corporate';f.loading='lazy';f.referrerPolicy='no-referrer-when-downgrade';f.src='https://www.google.com/maps/embed?pb=!1m14!1m8!1m3!1d14581.985572604772!2d-46.3093196!3d-23.9782422!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x94ce024671a255f3%3A0x9d7b9fa00f1c12cf!2sPraiamar%20Corporate!5e0!3m2!1spt-BR!2sbr!4v1679933174750!5m2!1spt-BR!2sbr';$('#map').appendChild(f)});
 
-// formulário: valida e prepara mensagem para WhatsApp e e-mail
-$('#form').addEventListener('submit',e=>{e.preventDefault();const ok=$('#ok');const v=id=>$(id).value.trim();
+// formulário integrado ao CRM NexusReply + Seção 5F (botão wa.me com #LD-XXXX)
+$('#form').addEventListener('submit',async e=>{e.preventDefault();const ok=$('#ok');const v=id=>$(id).value.trim();
 const req=[['#fn','Nome'],['#fe','E-mail'],['#fi','Interesse']].filter(([id])=>!v(id));
 if(req.length||!$('#fl').checked){ok.style.display='block';ok.textContent='Preencha '+(req.length?req.map(x=>x[1]).join(', '):'')+(req.length&&!$('#fl').checked?' e ':'')+(!$('#fl').checked?'o aceite da LGPD':'')+' para continuar.';(req[0]?$(req[0][0]):$('#fl')).focus();return}
+const btn=$('#form button[type="submit"]');if(btn)btn.disabled=true;
 const msg=`Olá! Sou ${v('#fn')}${v('#fc')?' ('+v('#fc')+')':''}. Interesse: ${v('#fi')} · Área: ${v('#fa')}. ${v('#fm')} Contato: ${v('#fe')}${v('#ft')?' / '+v('#ft'):''}`;
 const wa='https://wa.me/5513988117878?text='+encodeURIComponent(msg),ml='mailto:concierge@praiamarcorporate.com.br?subject='+encodeURIComponent('Praiamar Corporate — '+v('#fi'))+'&body='+encodeURIComponent(msg);
-ok.style.display='block';ok.innerHTML=`Sua mensagem está pronta. <a href="${esc(wa)}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a> ou <a href="${esc(ml)}">enviar por e-mail</a> (concierge@praiamarcorporate.com.br).`;});
+try{
+ if(typeof window.NEXUS_SEND_LEAD==='function'){
+  const res=await window.NEXUS_SEND_LEAD({
+   name:v('#fn'),
+   email:v('#fe'),
+   phone:v('#ft'),
+   company:v('#fc'),
+   interest:[v('#fi'),v('#fa'),v('#fm')].filter(Boolean).join(' — '),
+   unit:'Praiamar Corporate',
+   empreendimento_slug:'praiamarcorporate-shopping',
+   source:'lp_praiamarcorporate_comercial'
+  });
+  if(res&&res.ok!==false&&!res.skipped){
+   $('#form').reset();
+   if(typeof window.NEXUS_SHOW_WHATSAPP_CONFIRMATION==='function'){
+    window.NEXUS_SHOW_WHATSAPP_CONFIRMATION(ok,{
+     nomeEmpreendimento:res.nome_empreendimento||'Praiamar Corporate',
+     leadCodigo:res.lead_codigo||'',
+     whatsappNumber:res.whatsapp_number||'5513988117878',
+     whatsappUrl:res.whatsapp_url||'',
+     whatsappMessage:res.whatsapp_message||'',
+     fallbackEmail:'concierge@praiamarcorporate.com.br',
+     fallbackPhone:'(13) 3207-1500'
+    });
+    return;
+   }
+  }
+ }
+ ok.style.display='block';ok.innerHTML=`Sua mensagem está pronta. <a href="${esc(wa)}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a> ou <a href="${esc(ml)}">enviar por e-mail</a> (concierge@praiamarcorporate.com.br).`;
+}catch(_){
+ ok.style.display='block';ok.innerHTML=`Sua mensagem está pronta. <a href="${esc(wa)}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a> ou <a href="${esc(ml)}">enviar por e-mail</a> (concierge@praiamarcorporate.com.br).`;
+}finally{if(btn)btn.disabled=false}
+});
 }
 </script>
 
 
 
 
-<!-- ===== Chatbot de demonstração (NexusCRM) ===== -->
+<!-- ===== Tema do Widget Unificado NexusReply (/widget/nexus-chat.js) ===== -->
 <style>
 :root{--cb-a:linear-gradient(120deg,#a88a4d,#ebc46a 60%,#c9a85c);--cb-on:#14110b;--cb-glow:rgba(235,196,106,.7);--cb-link:#8a6a2a;--cb-line:#e6d9bb;--cb-soft:rgba(235,196,106,.18)}
 .fab{bottom:94px!important}
 #cb-panel.open~.fab,body:has(#cb-panel.open) .fab{opacity:0;pointer-events:none}
-#cb-launch{position:fixed;right:20px;bottom:20px;z-index:80;width:62px;height:62px;border:0;border-radius:50%;cursor:pointer;background:var(--cb-a);color:var(--cb-on);box-shadow:0 14px 40px -10px var(--cb-glow);display:grid;place-items:center;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
-#cb-launch:hover{transform:scale(1.08) rotate(-4deg)}
-#cb-launch svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#cb-launch::before{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 0 var(--cb-glow);animation:cbping 2.4s infinite}
-#cb-launch .dot{position:absolute;top:4px;right:4px;width:14px;height:14px;border-radius:50%;background:#22c55e;border:2px solid #fff}
-#cb-launch .bubble{position:absolute;right:74px;bottom:12px;white-space:nowrap;padding:9px 14px;border-radius:14px 14px 4px 14px;background:#fff;color:#14171f;font:600 13px/1.2 system-ui,sans-serif;box-shadow:0 10px 30px -10px rgba(0,0,0,.35);animation:cbin .5s 1.2s both}
-#cb-launch.open .bubble,#cb-launch.seen .bubble{display:none}
-@keyframes cbping{70%{box-shadow:0 0 0 16px transparent}100%{box-shadow:0 0 0 0 transparent}}
-@keyframes cbin{from{opacity:0;transform:translateY(8px)}}
-#cb-panel{position:fixed;right:20px;bottom:94px;z-index:81;width:min(390px,calc(100vw - 24px));height:min(620px,calc(100svh - 120px));display:flex;flex-direction:column;border-radius:22px;overflow:hidden;background:#fff;color:#14171f;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 30px 80px -20px rgba(0,0,0,.55);transform-origin:100% 100%;transform:scale(.85) translateY(20px);opacity:0;pointer-events:none;transition:transform .4s cubic-bezier(.2,.8,.2,1),opacity .3s}
-#cb-panel.open{transform:none;opacity:1;pointer-events:auto}
-#cb-panel *{box-sizing:border-box}
-.cb-head{display:flex;align-items:center;gap:12px;padding:16px 18px;background:var(--cb-a);color:var(--cb-on)}
-.cb-av{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);font:700 16px system-ui}
-.cb-head b{display:block;font-size:15px}
-.cb-head small{display:flex;align-items:center;gap:6px;font-size:12px;opacity:.9}
-.cb-head small::before{content:"";width:8px;height:8px;border-radius:50%;background:#22c55e}
-.cb-x{margin-left:auto;width:40px;height:40px;border:0;border-radius:12px;background:rgba(255,255,255,.15);color:inherit;font-size:22px;cursor:pointer}
-.cb-x:hover{background:rgba(255,255,255,.28)}
-.cb-demo{padding:6px 14px;font-size:11.5px;text-align:center;background:#fff8e1;color:#6b5512;border-bottom:1px solid #f1e3b5}
-.cb-log{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;background:#f4f6fa;scroll-behavior:smooth}
-.cb-m{max-width:86%;padding:10px 14px;border-radius:16px;animation:cbin .35s both;white-space:pre-line;overflow-wrap:anywhere}
-.cb-b{align-self:flex-start;background:#fff;border:1px solid #e4e8f0;border-bottom-left-radius:4px}
-.cb-u{align-self:flex-end;background:var(--cb-a);color:var(--cb-on);border-bottom-right-radius:4px}
-.cb-m a{color:var(--cb-link);font-weight:600}
-.cb-typing{display:flex;gap:4px;padding:14px}
-.cb-typing i{width:7px;height:7px;border-radius:50%;background:#9aa3b5;animation:cbdot 1s infinite}
-.cb-typing i:nth-child(2){animation-delay:.15s}.cb-typing i:nth-child(3){animation-delay:.3s}
-@keyframes cbdot{50%{transform:translateY(-5px);opacity:.5}}
-.cb-chips{display:flex;flex-wrap:wrap;gap:7px;align-self:stretch;animation:cbin .4s both}
-.cb-chips button{min-height:36px;padding:7px 12px;border-radius:999px;border:1px solid var(--cb-line);background:#fff;color:#1d2433;font:500 13px/1.25 system-ui,sans-serif;text-align:left;cursor:pointer;transition:background .2s,border-color .2s,transform .2s}
-.cb-chips button:hover{border-color:var(--cb-link);background:var(--cb-soft);transform:translateY(-2px)}
-.cb-form{display:flex;gap:8px;padding:12px;border-top:1px solid #e4e8f0;background:#fff}
-.cb-form input{flex:1;min-height:46px;padding:0 16px;border-radius:999px;border:1px solid #d6dbe6;font:16px system-ui,sans-serif;color:#14171f;background:#fff}
-.cb-form input:focus{outline:none;border-color:var(--cb-link);box-shadow:0 0 0 3px var(--cb-soft)}
-.cb-form button{flex:none;width:46px;height:46px;border:0;border-radius:50%;background:var(--cb-a);color:var(--cb-on);cursor:pointer;display:grid;place-items:center}
-.cb-form button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.cb-foot{padding:0 12px 10px;font-size:11px;text-align:center;color:#8a93a6;background:#fff}
-@media(max-width:520px){#cb-panel{right:12px;bottom:88px;height:calc(100svh - 110px)}#cb-launch .bubble{display:none}}
 </style>
-<button id="cb-launch" type="button" aria-label="Abrir assistente virtual" aria-expanded="false" aria-controls="cb-panel"><span class="bubble">Dúvidas sobre salas e lajes? Fale comigo</span><svg viewBox="0 0 32 32"><path d="M6 8a3 3 0 013-3h14a3 3 0 013 3v10a3 3 0 01-3 3h-8l-6 5v-5H9a3 3 0 01-3-3z"/><path d="M11 12h10M11 16h6"/></svg><span class="dot" aria-hidden="true"></span></button>
-<section id="cb-panel" role="dialog" aria-modal="false" aria-label="Assistente virtual Praiamar Corporate">
-<div class="cb-head"><span class="cb-av" aria-hidden="true">PC</span><div><b>Concierge Digital Praiamar</b><small>Online agora · responde em segundos</small></div><button class="cb-x" type="button" aria-label="Fechar assistente">×</button></div>
-<div class="cb-demo">Demonstração · respostas simuladas para apresentação</div>
-<div class="cb-log" id="cb-log" aria-live="polite"></div>
-<form class="cb-form" id="cb-form" autocomplete="off"><label for="cb-in" style="position:absolute;left:-9999px">Digite sua pergunta</label><input id="cb-in" placeholder="Digite sua dúvida…" maxlength="400"><button type="submit" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg></button></form>
-<div class="cb-foot">Assistente com IA · NexusCRM</div>
-</section>
-<script>
-{
-const CFG={"name": "Praiamar Corporate", "welcome": "Olá! Sou o Concierge Digital do Praiamar Corporate. 👋\nEstou aqui para ajudar sua empresa a encontrar a sala ou laje ideal no maior empreendimento multiuso do Litoral Paulista.", "human": "Ótimo! Vou encaminhar você para um consultor da comercialização. Se preferir, fale agora pelo [WhatsApp (13) 98811-7878](https://wa.me/5513988117878).", "fallback": "Ainda não tenho essa resposta, mas um consultor pode ajudar. Escreva \"consultor\" para deixar seu contato, ou escolha uma das dúvidas abaixo:", "faq": [{"q": "Quais metragens estão disponíveis?", "k": ["metragem", "tamanho", "m2", "m²", "area", "laje", "sala", "andar inteiro"], "a": "São 400 salas e lajes corporativas, de 31,10 m² a 1.790,75 m² — do consultório individual à sede regional com andar inteiro.\n\nNa simulação de hoje há unidades disponíveis em três faixas: até 60 m², de 60 a 300 m² e lajes acima de 500 m²."}, {"q": "Qual o valor de locação e condomínio?", "k": ["valor", "preco", "preço", "aluguel", "locacao", "locação", "condominio", "condomínio", "custo", "quanto"], "a": "Os valores variam conforme andar, metragem e posição da unidade. (Simulação) Um consultor envia a tabela atualizada, com locação, condomínio e IPTU, em até 1 dia útil.\n\nEscreva \"consultor\" que eu registro seu pedido."}, {"q": "Posso comprar uma sala para investir?", "k": ["comprar", "compra", "investir", "investimento", "venda", "aquisicao", "aquisição"], "a": "Sim. Além da locação, há unidades para aquisição, procuradas tanto para uso próprio quanto como ativo para renda. (Simulação) A equipe comercial apresenta as unidades disponíveis e as condições de pagamento em uma reunião de 30 minutos."}, {"q": "Como agendar uma visita?", "k": ["visita", "visitar", "agendar", "conhecer", "agenda", "horario de visita"], "a": "As visitas são acompanhadas por um consultor. (Simulação) Horários de segunda a sexta, das 9h às 18h, e sábados, das 9h às 13h.\n\nAgende agora pelo [WhatsApp (13) 98811-7878](https://wa.me/5513988117878?text=Quero%20agendar%20uma%20visita%20ao%20Praiamar%20Corporate) ou escreva \"consultor\"."}, {"q": "Como funciona o heliponto?", "k": ["heliponto", "helicoptero", "helicóptero", "hangar", "pouso", "aeronave"], "a": "O Praiamar Corporate é o único da região com hangar para 4 helicópteros, sala de espera VIP e 3 pistas de pouso e decolagem, com acompanhamento de bombeiro civil. (Simulação) O uso é agendado com a administração, com antecedência mínima de 24 horas."}, {"q": "Quais serviços existem no complexo?", "k": ["servico", "serviço", "academia", "restaurante", "comer", "almoco", "bio ritmo", "comodidade"], "a": "No próprio complexo você encontra a academia Bio Ritmo (piso L4), o Laticínio Marcelo (sala 402), o Outback (térreo), 4 pontos de recarga para carros elétricos (piso S1), lavagem de carros e o Praiamar Shopping integrado."}, {"q": "Como é a segurança e o controle de acesso?", "k": ["seguranca", "segurança", "acesso", "catraca", "cftv", "camera", "câmera", "portaria"], "a": "O edifício tem circuito fechado de TV, pré-identificação de visitantes, catracas, sensores de aproximação e elevadores inteligentes. A recepção conta com concierge bilíngue e funciona 24 horas."}, {"q": "Posso reservar o auditório ou salas de reunião?", "k": ["auditorio", "auditório", "reuniao", "reunião", "business center", "evento", "treinamento", "coworking"], "a": "Sim. O Business Center tem recepção, lobby, auditório e salas de reunião. (Simulação) Empresas instaladas reservam pela administração com prioridade; empresas externas também podem locar por período."}, {"q": "Tem estacionamento para colaboradores e clientes?", "k": ["estacionamento", "vaga", "garagem", "carro", "parar", "mensalista"], "a": "(Simulação) O complexo oferece estacionamento com vagas rotativas para visitantes e planos mensalistas para colaboradores das empresas instaladas. Um consultor informa a disponibilidade de vagas vinculadas à unidade de interesse."}, {"q": "Onde fica o Praiamar Corporate?", "k": ["onde", "endereco", "endereço", "localizacao", "localização", "chegar", "mapa", "fica"], "a": "Alameda Armenio Mendes, 66 — Aparecida, Santos (SP), CEP 11035-260. Veja a rota no [Google Maps](https://www.google.com/maps/search/?api=1&query=Praiamar+Corporate+Santos).\n\nCentral de atendimento: (13) 3207-1500."}]};window.cbConfig=CFG;
-const L=document.getElementById('cb-launch'),P=document.getElementById('cb-panel'),log=document.getElementById('cb-log'),F=document.getElementById('cb-form'),I=document.getElementById('cb-in');
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=s=>esc(s).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,'<a href="$2">$1</a>');
-const norm=s=>s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'');
-let started=false,asked=new Set(),mode=null,lead={};
-const scroll=()=>{log.scrollTop=log.scrollHeight};
-const add=(txt,who)=>{const d=document.createElement('div');d.className='cb-m '+(who==='u'?'cb-u':'cb-b');if(who==='u')d.textContent=txt;else d.innerHTML=fmt(txt).replace(/<a href="(https?:)/g,'<a target="_blank" rel="noopener" href="$1');log.appendChild(d);scroll();return d};
-const bot=(txt,after)=>{const t=document.createElement('div');t.className='cb-m cb-b cb-typing';t.innerHTML='<i></i><i></i><i></i>';log.appendChild(t);scroll();setTimeout(()=>{t.remove();add(txt,'b');after&&after()},Math.min(1600,500+txt.length*6))};
-const chips=(list)=>{log.querySelectorAll('.cb-chips').forEach(c=>c.remove());const w=document.createElement('div');w.className='cb-chips';w.innerHTML=list.map(i=>`<button type="button">${esc(CFG.faq[i].q)}</button>`).join('')+(list.length<CFG.faq.length?'<button type="button">Ver todas as perguntas</button>':'')+'<button type="button">Falar com um consultor</button>';log.appendChild(w);scroll()};
-const next=()=>{const rest=CFG.faq.map((_,i)=>i).filter(i=>!asked.has(i));chips((rest.length?rest:CFG.faq.map((_,i)=>i)).slice(0,4))};
-const answer=i=>{asked.add(i);add(CFG.faq[i].q,'u');bot(CFG.faq[i].a,()=>bot('Posso ajudar com mais alguma dúvida?',next))};
-const human=()=>{add('Falar com um consultor','u');mode='nome';bot(CFG.human+'\n\nPara agilizar, qual é o seu nome?')};
-log.addEventListener('click',e=>{const b=e.target.closest('.cb-chips button');if(!b)return;b.parentElement.remove();const v=b.dataset.i;if(v==='all'){add('Ver todas as perguntas','u');bot('Estas são as dúvidas mais comuns:',()=>chips(CFG.faq.map((_,i)=>i)))}else if(v==='human')human();else answer(+v)});
-const match=t=>{const n=norm(t);let best=-1,sc=0;CFG.faq.forEach((f,i)=>{let s=0;[...new Set(f.k.map(norm))].forEach(k=>{if(n.includes(k))s+=k.length>5?2:1});if(s>sc){sc=s;best=i}});return sc?best:-1};
-F.addEventListener('submit',e=>{e.preventDefault();const t=I.value.trim();if(!t)return;I.value='';
-if(mode==='nome'){add(t,'u');lead.nome=t.slice(0,60);mode='contato';bot(`Prazer, ${lead.nome.split(' ')[0]}! Qual o melhor WhatsApp ou e-mail para contato?`);return}
-if(mode==='contato'){add(t,'u');mode=null;bot(`Perfeito! Registrei seu contato e um consultor de ${CFG.name} vai falar com você em breve. (Simulação: nesta demonstração nenhum dado é enviado.)`,()=>bot('Enquanto isso, posso tirar outras dúvidas:',next));return}
-add(t,'u');if(/consultor|atendente|humano|pessoa|corretor|vendedor|whats/i.test(t)){mode='nome';bot(CFG.human+'\n\nPara agilizar, qual é o seu nome?');return}
-const LK=w=>{const r=window.cbLookup&&window.cbLookup(t,w);if(r){bot(r,()=>bot('Posso ajudar com mais alguma dúvida?',next));return true}};
-if(LK(false))return;
-const i=match(t);if(i<0&&LK(true))return;if(i>=0){asked.add(i);bot(CFG.faq[i].a,()=>bot('Posso ajudar com mais alguma dúvida?',next))}else bot(CFG.fallback,()=>chips(CFG.faq.map((_,i)=>i).slice(0,5)))});
-const toggle=o=>{P.classList.toggle('open',o);L.classList.toggle('open',o);L.classList.add('seen');L.setAttribute('aria-expanded',o);if(o){if(!started){started=true;bot(CFG.welcome,()=>bot('Escolha uma das dúvidas mais comuns ou escreva a sua:',()=>chips(CFG.faq.map((_,i)=>i))))}setTimeout(()=>I.focus({preventScroll:true}),350)}};
-L.addEventListener('click',()=>toggle(!P.classList.contains('open')));
-P.querySelector('.cb-x').addEventListener('click',()=>{toggle(false);L.focus()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&P.classList.contains('open')){toggle(false);L.focus()}});
-}
-</script>
-<!-- ===== fim do chatbot ===== -->
 
 </body>
 </html>

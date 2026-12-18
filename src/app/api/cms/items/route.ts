@@ -1,15 +1,35 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
-import { invalidateLinkedEmpreendimentos, requireCmsApiAuth } from "@/lib/cms-v2/server";
+import {
+  assertCmsSitesAccess,
+  getAllowedCmsSiteSlugs,
+  invalidateLinkedEmpreendimentos,
+  requireCmsApiAuth,
+  resolveCmsSiteSlug,
+} from "@/lib/cms-v2/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function filterItemsByAllowedSlugs<T extends { sites?: unknown; collection?: unknown }>(
+  items: T[],
+  allowedSlugs: string[] | null,
+): T[] {
+  if (allowedSlugs === null) return items;
+  const allowedSet = new Set(allowedSlugs.map((s) => resolveCmsSiteSlug(s)));
+  return items.filter((item) => {
+    if (item.collection === "categorias") return true;
+    const itemSites = Array.isArray(item.sites) ? (item.sites as string[]) : [];
+    return itemSites.some((s) => allowedSet.has(resolveCmsSiteSlug(String(s))));
+  });
+}
+
 export async function GET(req: NextRequest) {
-  const { error } = await requireCmsApiAuth();
+  const { auth, error } = await requireCmsApiAuth();
   if (error) return error;
 
   const db = admin();
+  const allowedSlugs = await getAllowedCmsSiteSlugs(auth);
   const counts = req.nextUrl.searchParams.get("counts");
   if (counts === "1" || counts === "true") {
     const { data, error: dbErr } = await db
@@ -17,7 +37,7 @@ export async function GET(req: NextRequest) {
       .select("id,collection,status,sites")
       .range(0, 9999);
     if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
-    return NextResponse.json(data ?? []);
+    return NextResponse.json(filterItemsByAllowedSlugs(data ?? [], allowedSlugs));
   }
 
   const collection = req.nextUrl.searchParams.get("collection")?.trim();
@@ -33,7 +53,7 @@ export async function GET(req: NextRequest) {
     .order("title", { ascending: true })
     .range(0, 4999);
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
-  return NextResponse.json(data ?? []);
+  return NextResponse.json(filterItemsByAllowedSlugs(data ?? [], allowedSlugs));
 }
 
 export async function POST(req: NextRequest) {
@@ -55,7 +75,26 @@ export async function POST(req: NextRequest) {
     delete payload.id;
   }
 
-  const { data, error: dbErr } = await admin()
+  const db = admin();
+  if (!auth.isUnrestricted) {
+    if (payload.id) {
+      const { data: existing } = await db
+        .from("cms_items")
+        .select("sites")
+        .eq("id", String(payload.id))
+        .maybeSingle();
+      if (existing) {
+        const existingSites = Array.isArray(existing.sites) ? (existing.sites as string[]) : [];
+        const deniedExisting = await assertCmsSitesAccess(auth, existingSites);
+        if (deniedExisting) return deniedExisting;
+      }
+    }
+    const targetSites = Array.isArray(payload.sites) ? (payload.sites as string[]) : [];
+    const deniedTarget = await assertCmsSitesAccess(auth, targetSites);
+    if (deniedTarget) return deniedTarget;
+  }
+
+  const { data, error: dbErr } = await db
     .from("cms_items")
     .upsert(payload)
     .select("*")
@@ -86,20 +125,30 @@ export async function PATCH(req: NextRequest) {
 
   const db = admin();
   const { data: before } = await db.from("cms_items").select("sites").in("id", ids);
+  const beforeSites = (before ?? []).flatMap((r) => (Array.isArray(r.sites) ? (r.sites as string[]) : []));
+  if (!auth.isUnrestricted) {
+    const deniedBefore = await assertCmsSitesAccess(auth, beforeSites);
+    if (deniedBefore) return deniedBefore;
+    if (Array.isArray(patch.sites)) {
+      const deniedPatch = await assertCmsSitesAccess(auth, patch.sites as string[]);
+      if (deniedPatch) return deniedPatch;
+    }
+  }
+
   const { error: dbErr } = await db
     .from("cms_items")
     .update({ ...patch, updated_by: auth.email || "admin" })
     .in("id", ids);
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
 
-  const affectedSites = (before ?? []).flatMap((r) => (Array.isArray(r.sites) ? (r.sites as string[]) : []));
+  const affectedSites = [...beforeSites];
   if (Array.isArray(patch.sites)) affectedSites.push(...(patch.sites as string[]));
   await invalidateLinkedEmpreendimentos(affectedSites);
   return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(req: NextRequest) {
-  const { error } = await requireCmsApiAuth({ write: true });
+  const { auth, error } = await requireCmsApiAuth({ write: true });
   if (error) return error;
 
   let body: { ids?: string[] };
@@ -116,10 +165,15 @@ export async function DELETE(req: NextRequest) {
 
   const db = admin();
   const { data: before } = await db.from("cms_items").select("sites").in("id", ids);
+  const affectedSites = (before ?? []).flatMap((r) => (Array.isArray(r.sites) ? (r.sites as string[]) : []));
+  if (!auth.isUnrestricted) {
+    const denied = await assertCmsSitesAccess(auth, affectedSites);
+    if (denied) return denied;
+  }
+
   const { error: dbErr } = await db.from("cms_items").delete().in("id", ids);
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
 
-  const affectedSites = (before ?? []).flatMap((r) => (Array.isArray(r.sites) ? (r.sites as string[]) : []));
   await invalidateLinkedEmpreendimentos(affectedSites);
   return NextResponse.json({ ok: true });
 }

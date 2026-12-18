@@ -13,6 +13,10 @@ export interface CalendarEmailDeliveryResult {
   error?: string;
 }
 
+export function isCalendarEmailConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim() || process.env.SMTP_HOST?.trim());
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -41,12 +45,17 @@ async function deliverCalendarEmail(opts: {
 }): Promise<CalendarEmailDeliveryResult> {
   const recipients = Array.from(new Set(opts.to.filter(isSendableEmail).map((e) => e.trim().toLowerCase())));
   if (recipients.length === 0) {
+    console.warn("[calendar/email] Nenhum destinatário válido para envio de convite.");
     return { sent: false, provider: "none", recipients: [], error: "Nenhum destinatário válido." };
   }
+
+  let lastError: string | undefined;
+  let lastProvider: "resend" | "smtp" | "none" = "none";
 
   // 1) Resend API
   const resendKey = process.env.RESEND_API_KEY?.trim();
   if (resendKey) {
+    lastProvider = "resend";
     const from =
       process.env.EMAIL_FROM?.trim() ||
       process.env.SMTP_FROM?.trim() ||
@@ -81,22 +90,27 @@ async function deliverCalendarEmail(opts: {
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10_000),
       });
-      if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        console.error("[calendar/email] Resend falhou:", res.status, body.slice(0, 200));
-        return { sent: false, provider: "resend", recipients, error: `Resend HTTP ${res.status}` };
+      if (res.ok) {
+        return { sent: true, provider: "resend", recipients };
       }
-      return { sent: true, provider: "resend", recipients };
+      const body = await res.text().catch(() => "");
+      const domainHint =
+        res.status === 403 && from.includes("onboarding@resend.dev")
+          ? " (configure EMAIL_FROM com um domínio verificado no Resend)"
+          : "";
+      lastError = `Resend HTTP ${res.status}${domainHint}`;
+      console.error("[calendar/email] Resend falhou:", res.status, body.slice(0, 300));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      lastError = `Resend erro: ${msg}`;
       console.error("[calendar/email] Erro ao enviar via Resend:", msg);
-      return { sent: false, provider: "resend", recipients, error: msg };
     }
   }
 
-  // 2) SMTP via Nodemailer
+  // 2) SMTP via Nodemailer (também atua como fallback se Resend falhar)
   const smtpHost = process.env.SMTP_HOST?.trim();
   if (smtpHost) {
+    lastProvider = "smtp";
     const smtpPort = Number(process.env.SMTP_PORT || 587);
     const smtpSecure = process.env.SMTP_SECURE === "true" || smtpPort === 465;
     const smtpUser = process.env.SMTP_USER?.trim();
@@ -138,12 +152,16 @@ async function deliverCalendarEmail(opts: {
       return { sent: true, provider: "smtp", recipients };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      lastError = `SMTP erro: ${msg}`;
       console.error("[calendar/email] Erro ao enviar via SMTP:", msg);
-      return { sent: false, provider: "smtp", recipients, error: msg };
     }
   }
 
-  return { sent: false, provider: "none", recipients, error: "Provedor de e-mail não configurado." };
+  if (lastProvider === "none") {
+    lastError = "Provedor de e-mail não configurado (defina RESEND_API_KEY + EMAIL_FROM ou SMTP_HOST/SMTP_USER/SMTP_PASS no servidor).";
+    console.error("[calendar/email] Convite NÃO enviado para", recipients.join(", "), "—", lastError);
+  }
+  return { sent: false, provider: lastProvider, recipients, error: lastError };
 }
 
 export async function sendAppointmentInviteEmail(input: {

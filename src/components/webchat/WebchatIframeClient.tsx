@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  ImagePlus,
   Mail,
   MapPin,
   MessageCircle,
   MessageSquare,
   Phone,
   Send,
+  X,
 } from "lucide-react";
 import {
   buildMailtoHref,
@@ -17,13 +19,20 @@ import {
   type WebchatFallbackContact,
 } from "@/lib/webchat/fallback-helpers";
 import { FormattedChatText } from "@/components/chat/FormattedChatText";
-
-interface ChatMsg {
-  id: string;
-  direction: "in" | "out";
-  text: string;
-  isFallback?: boolean;
-}
+import {
+  buildWelcomeBackText,
+  extractLeadFromMessages,
+  getWebchatStorageKey,
+  isRatingPromptMessage,
+  isValidIdentifiedLead,
+  isWelcomeBackText,
+  loadPersistedWebchatState,
+  savePersistedWebchatState,
+  type ChatMsg,
+  type IdentifiedLead,
+  type QuickActionChip,
+} from "./webchat-helpers";
+import { AgentAvatarLightbox, StarRatingBar, WhatsAppIcon } from "./WebchatUiExtras";
 
 interface WidgetCfg {
   enabled: boolean;
@@ -74,13 +83,23 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
   const [cfg, setCfg] = useState<WidgetCfg | null>(null);
   const [visitorId, setVisitorId] = useState<string>("");
   const [contactName, setContactName] = useState<string | null>(null);
+  const [identifiedLead, setIdentifiedLead] = useState<IdentifiedLead | null>(null);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showContactForm, setShowContactForm] = useState(false);
   const [lastUserMessage, setLastUserMessage] = useState("");
+  const [pendingPhoto, setPendingPhoto] = useState<{
+    dataUrl: string;
+    name: string;
+    mime: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const storageHydratedRef = useRef(false);
+  const restoredLocalCountRef = useRef(0);
 
   // Estado do formulário de contato de contingência
   const [formName, setFormName] = useState("");
@@ -95,8 +114,52 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
 
   useEffect(() => {
     if (!publicKey) return;
-    const vid = createVisitorId(publicKey);
+    storageHydratedRef.current = false;
+    restoredLocalCountRef.current = 0;
+
+    const storageKey = getWebchatStorageKey(publicKey);
+    const saved = loadPersistedWebchatState(storageKey);
+
+    let vid: string;
+    if (saved?.sessionId) {
+      vid = saved.sessionId;
+      try {
+        window.localStorage.setItem(`nx_webchat_vid_${publicKey}`, vid);
+      } catch {
+        // ignore
+      }
+    } else {
+      vid = createVisitorId(publicKey);
+    }
     setVisitorId(vid);
+
+    let restoredLead: IdentifiedLead | null = saved?.identifiedLead ?? null;
+    if (saved) {
+      const restoredMessages: ChatMsg[] = [...saved.messages];
+      if (!restoredLead && restoredMessages.length > 0) {
+        restoredLead = extractLeadFromMessages(restoredMessages, null, null);
+      }
+      if (restoredLead) {
+        setIdentifiedLead(restoredLead);
+        setContactName(restoredLead.name);
+      }
+      if (restoredMessages.length > 0 && restoredLead?.name) {
+        const lastMsg = restoredMessages[restoredMessages.length - 1];
+        if (!lastMsg?.isWelcomeBack && !isWelcomeBackText(lastMsg?.text || "")) {
+          restoredMessages.push({
+            id: `welcome-back-${Date.now()}`,
+            direction: "out",
+            text: buildWelcomeBackText(restoredLead.name),
+            isWelcomeBack: true,
+          });
+        }
+      }
+      if (restoredMessages.length > 0) {
+        restoredLocalCountRef.current = saved.messages.length;
+        setMsgs(restoredMessages);
+      }
+    }
+    storageHydratedRef.current = true;
 
     fetch(`/api/public/webchat/config?key=${encodeURIComponent(publicKey)}`)
       .then((r) => parseJsonSafe<WidgetCfg>(r))
@@ -138,21 +201,82 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       .then((r) =>
         parseJsonSafe<{
           contactName?: string | null;
+          identifiedLead?: { name?: string | null; email?: string | null } | null;
           messages?: Array<{ id: string; direction: "in" | "out"; text?: string | null }>;
         }>(r),
       )
       .then((data) => {
         if (data?.contactName) setContactName(data.contactName);
-        if (Array.isArray(data?.messages)) {
-          setMsgs(
-            data.messages
-              .filter((m) => m.text)
-              .map((m) => ({ id: m.id, direction: m.direction, text: String(m.text) })),
+        if (isValidIdentifiedLead(data?.identifiedLead)) {
+          const validLead = {
+            name: data.identifiedLead.name.trim(),
+            email: data.identifiedLead.email.trim().toLowerCase(),
+          };
+          setIdentifiedLead(validLead);
+          setContactName(validLead.name);
+        }
+        if (Array.isArray(data?.messages) && data.messages.length > 0) {
+          const serverMsgs: ChatMsg[] = data.messages
+            .filter((m) => m.text)
+            .map((m) => ({
+              id: m.id,
+              direction: m.direction,
+              text: String(m.text),
+              isRatingPrompt: m.direction === "out" ? isRatingPromptMessage({ text: String(m.text) }) : undefined,
+            }));
+
+          const detectedLead = extractLeadFromMessages(
+            serverMsgs,
+            isValidIdentifiedLead(data?.identifiedLead)
+              ? { name: data.identifiedLead.name.trim(), email: data.identifiedLead.email.trim().toLowerCase() }
+              : restoredLead,
+            data?.contactName ?? restoredLead?.name ?? null,
           );
+          if (detectedLead) {
+            setIdentifiedLead(detectedLead);
+            setContactName(detectedLead.name);
+          }
+
+          if (restoredLocalCountRef.current === 0) {
+            const finalMsgs = [...serverMsgs];
+            const leadName = detectedLead?.name || restoredLead?.name;
+            if (leadName && finalMsgs.length > 0) {
+              const last = finalMsgs[finalMsgs.length - 1];
+              if (!last?.isWelcomeBack && !isWelcomeBackText(last?.text || "")) {
+                finalMsgs.push({
+                  id: `welcome-back-${Date.now()}`,
+                  direction: "out",
+                  text: buildWelcomeBackText(leadName),
+                  isWelcomeBack: true,
+                });
+              }
+            }
+            setMsgs(finalMsgs);
+          }
         }
       })
       .catch(() => {});
   }, [publicKey]);
+
+  useEffect(() => {
+    if (!publicKey || !storageHydratedRef.current || !visitorId) return;
+    const detected = extractLeadFromMessages(msgs, identifiedLead, contactName);
+    if (
+      detected &&
+      (!identifiedLead ||
+        identifiedLead.name !== detected.name ||
+        identifiedLead.email !== detected.email)
+    ) {
+      setIdentifiedLead(detected);
+      if (!contactName) setContactName(detected.name);
+    }
+    savePersistedWebchatState(getWebchatStorageKey(publicKey), {
+      sessionId: visitorId,
+      messages: msgs,
+      identifiedLead: detected ?? identifiedLead,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [publicKey, visitorId, msgs, identifiedLead, contactName]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -167,30 +291,110 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
     setShowContactForm(true);
   }
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    const text = draft.trim();
-    if (!text || sending || !publicKey) return;
+  const isLeadIdentified = isValidIdentifiedLead(identifiedLead);
+
+  function processImageFile(file: File) {
+    if (!file.type.startsWith("image/")) {
+      setError("Apenas arquivos de imagem são suportados.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError("A foto deve ter no máximo 5 MB.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPendingPhoto({
+        dataUrl: String(reader.result || ""),
+        name: file.name || "imagem-colada.png",
+        mime: file.type || "image/png",
+      });
+      setError(null);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!isLeadIdentified) return;
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processImageFile(file);
+  }
+
+  function handlePaste(e: React.ClipboardEvent) {
+    if (!isLeadIdentified || sending) return;
+    const items = e.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item && item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          processImageFile(file);
+          return;
+        }
+      }
+    }
+  }
+
+  function handleStarRating(messageId: string, rating: number) {
+    if (sending) return;
+    setMsgs((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, selectedRating: rating } : m)),
+    );
+    void sendPayload(`${rating} ⭐`);
+  }
+
+  async function sendPayload(rawText: string) {
+    const text = rawText.trim();
+    const photo = pendingPhoto;
+    if ((!text && !photo) || sending || !publicKey) return;
     const activeVisitorId = visitorId || createVisitorId(publicKey);
     if (!visitorId) setVisitorId(activeVisitorId);
 
     setDraft("");
+    setPendingPhoto(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
     setError(null);
-    setLastUserMessage(text);
+    if (text) setLastUserMessage(text);
     setSending(true);
-    setMsgs((prev) => [...prev, { id: `tmp-${Date.now()}`, direction: "in", text }]);
+    setMsgs((prev) => [
+      ...prev.map((m) => (m.quickActions ? { ...m, quickActions: undefined } : m)),
+      {
+        id: `tmp-${Date.now()}`,
+        direction: "in",
+        text: text || "Foto anexada",
+        attachmentUrl: photo?.dataUrl ?? null,
+      },
+    ]);
 
     try {
       const res = await fetch("/api/public/webchat/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: publicKey, visitorId: activeVisitorId, text }),
+        body: JSON.stringify({
+          key: publicKey,
+          visitorId: activeVisitorId,
+          text: text || "Enviei uma foto.",
+          ...(photo
+            ? {
+                attachmentDataUrl: photo.dataUrl,
+                attachmentName: photo.name,
+                attachmentMime: photo.mime,
+              }
+            : {}),
+        }),
       });
       const json = await parseJsonSafe<{
         ok?: boolean;
         reply?: string | null;
+        quickActions?: QuickActionChip[];
         visitorId?: string;
         contactName?: string | null;
+        identifiedLead?: { name?: string | null; email?: string | null } | null;
+        isRatingPrompt?: boolean;
         error?: string;
         aiFallback?: boolean;
         aiUnavailable?: boolean;
@@ -205,6 +409,14 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       } else {
         if (json?.visitorId) setVisitorId(json.visitorId);
         if (json?.contactName) setContactName(json.contactName);
+        if (isValidIdentifiedLead(json?.identifiedLead)) {
+          const validLead = {
+            name: json.identifiedLead.name.trim(),
+            email: json.identifiedLead.email.trim().toLowerCase(),
+          };
+          setIdentifiedLead(validLead);
+          setContactName(validLead.name);
+        }
         if (json?.fallbackContact) {
           setCfg((prev) =>
             prev
@@ -221,6 +433,7 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
           );
         }
         if (json?.reply) {
+          const ratingPrompt = Boolean(json.isRatingPrompt) || isRatingPromptMessage({ text: json.reply });
           setMsgs((prev) => [
             ...prev,
             {
@@ -228,6 +441,8 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
               direction: "out",
               text: json.reply!,
               isFallback: Boolean(json.aiFallback || json.aiUnavailable),
+              quickActions: Array.isArray(json.quickActions) ? json.quickActions : undefined,
+              isRatingPrompt: ratingPrompt || undefined,
             },
           ]);
         }
@@ -239,6 +454,11 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
     } finally {
       setSending(false);
     }
+  }
+
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    await sendPayload(draft);
   }
 
   async function handleWhatsappBridge() {
@@ -341,6 +561,10 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       }
 
       if (json.visitorId) setVisitorId(json.visitorId);
+      if (isValidIdentifiedLead({ name, email })) {
+        setIdentifiedLead({ name, email: email.toLowerCase() });
+        setContactName(name);
+      }
       setFormSent({
         emailed: Boolean(json.emailed),
         recipientEmail: json.recipientEmail ?? cfg?.fallbackContact?.email ?? null,
@@ -377,26 +601,42 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
     subject: `Contato pelo site — ${fallback?.unitName || cfg?.title || "Atendimento"}`,
   });
 
+  const agentTitle = cfg?.title || "Atendimento Online";
+  const agentSubtitle =
+    fallback?.unitName && fallback.unitName.trim().toLowerCase() !== agentTitle.trim().toLowerCase()
+      ? fallback.unitName
+      : showContactForm || cfg?.aiAvailable === false
+        ? "Central de Atendimento"
+        : "Atendimento Oficial";
+
   return (
-    <div className="flex h-screen flex-col bg-white">
-      <header className="flex items-center justify-between gap-2 px-4 py-3 text-white" style={{ backgroundColor: color }}>
-        <div className="flex items-center gap-2.5 min-w-0">
-          {cfg?.avatarUrl && !avatarBroken ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={cfg.avatarUrl}
-              alt={cfg.title || "Avatar do atendimento"}
-              onError={() => setAvatarBroken(true)}
-              className="h-9 w-9 shrink-0 aspect-square rounded-full bg-white/15 object-cover ring-2 ring-white/30"
-            />
-          ) : (
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20">
-              <MessageSquare className="h-4 w-4" />
-            </span>
-          )}
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-bold">{cfg?.title || "Atendimento Online"}</h1>
-            <p className="text-[11px] text-white/85">
+    <div className="flex h-screen flex-col bg-white" onPaste={handlePaste}>
+      <header className="flex items-center justify-between gap-2.5 px-4 py-3 text-white" style={{ backgroundColor: color }}>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowAvatarModal(true)}
+            aria-label="Ver foto do agente"
+            title="Ver foto do agente"
+            className="group relative shrink-0 cursor-pointer rounded-full focus:outline-none focus:ring-2 focus:ring-white/75"
+          >
+            {cfg?.avatarUrl && !avatarBroken ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={cfg.avatarUrl}
+                alt={agentTitle}
+                onError={() => setAvatarBroken(true)}
+                className="h-9 w-9 aspect-square rounded-full bg-white/15 object-cover ring-2 ring-white/35 transition-transform duration-150 group-hover:scale-105 group-hover:ring-white/80"
+              />
+            ) : (
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 ring-2 ring-white/25 transition-transform duration-150 group-hover:scale-105 group-hover:ring-white/70">
+                <MessageSquare className="h-4 w-4" />
+              </span>
+            )}
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-bold leading-tight">{agentTitle}</h1>
+            <p className="truncate text-[11px] text-white/85">
               {showContactForm || cfg?.aiAvailable === false ? "Central de Atendimento" : "Online agora"}
             </p>
           </div>
@@ -405,12 +645,24 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
           <button
             type="button"
             onClick={handleWhatsappBridge}
-            className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
+            title="Continuar no WhatsApp"
+            aria-label="Continuar no WhatsApp"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#25D366] text-white shadow-xs transition hover:scale-105 hover:bg-[#1ebe5d] focus:outline-none focus:ring-2 focus:ring-white/75"
           >
-            Continuar no WhatsApp
+            <WhatsAppIcon className="h-5 w-5" />
           </button>
         )}
       </header>
+
+      <AgentAvatarLightbox
+        open={showAvatarModal}
+        onClose={() => setShowAvatarModal(false)}
+        avatarUrl={cfg?.avatarUrl ?? null}
+        avatarBroken={avatarBroken}
+        title={agentTitle}
+        subtitle={agentSubtitle}
+        primaryColor={color}
+      />
 
       {showContactForm ? (
         <div className="flex-1 space-y-3 overflow-y-auto bg-zinc-50 p-3.5 text-xs">
@@ -628,29 +880,79 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
                   />
                 </div>
               )}
-            {msgs.map((m) => (
-              <div key={m.id} className="space-y-2">
-                <div className={`flex ${m.direction === "in" ? "justify-end" : "justify-start"}`}>
-                  <div
-                    className={`max-w-[85%] rounded-2xl px-3 py-2 shadow-xs ${
-                      m.direction === "in"
-                        ? "whitespace-pre-wrap rounded-tr-sm text-white"
-                        : "rounded-tl-sm bg-white text-zinc-800"
-                    }`}
-                    style={m.direction === "in" ? { backgroundColor: color } : undefined}
-                  >
-                    {m.direction === "in" ? (
-                      m.text
-                    ) : (
-                      <FormattedChatText
-                        text={m.text}
-                        contactName={contactName}
-                        highlightKeywords={cfg?.highlightKeywords}
-                        variant="light"
-                      />
-                    )}
+            {msgs.map((m, msgIdx) => {
+              const showRatingBar =
+                m.direction === "out" &&
+                (isRatingPromptMessage(m) || typeof m.selectedRating === "number");
+              let inferredRating: number | null =
+                typeof m.selectedRating === "number" ? m.selectedRating : null;
+              let answeredAfter = false;
+              if (showRatingBar && inferredRating === null) {
+                const nextUserMsg = msgs.slice(msgIdx + 1).find((next) => next.direction === "in");
+                if (nextUserMsg) {
+                  answeredAfter = true;
+                  const match = nextUserMsg.text.trim().match(/^([1-5])(?:\s*(?:⭐|estrelas?))?$/i);
+                  if (match) inferredRating = Number(match[1]);
+                }
+              }
+
+              return (
+                <div key={m.id} className="space-y-2">
+                  <div className={`flex ${m.direction === "in" ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3 py-2 shadow-xs ${
+                        m.direction === "in"
+                          ? "whitespace-pre-wrap rounded-tr-sm text-white"
+                          : "rounded-tl-sm bg-white text-zinc-800"
+                      }`}
+                      style={m.direction === "in" ? { backgroundColor: color } : undefined}
+                    >
+                      {m.direction === "in" ? (
+                        <>
+                          {m.text}
+                          {m.attachmentUrl && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={m.attachmentUrl}
+                              alt="Foto anexada"
+                              className="mt-1.5 max-h-40 max-w-[200px] rounded-lg object-cover"
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <FormattedChatText
+                            text={m.text}
+                            contactName={contactName}
+                            highlightKeywords={cfg?.highlightKeywords}
+                            variant="light"
+                          />
+                          {showRatingBar && (
+                            <StarRatingBar
+                              selectedRating={inferredRating}
+                              disabled={sending || answeredAfter}
+                              onSelect={(rating) => handleStarRating(m.id, rating)}
+                            />
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
+                {m.direction === "out" && m.quickActions && m.quickActions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {m.quickActions.map((qa, idx) => (
+                      <button
+                        key={`${m.id}-qa-${idx}`}
+                        type="button"
+                        disabled={sending}
+                        onClick={() => sendPayload(qa.payload)}
+                        className="rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-400 hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        {qa.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {m.isFallback && (
                   <div className="max-w-[92%] space-y-2 rounded-xl border border-amber-200 bg-white p-2.5 shadow-2xs">
                     <div className="flex flex-wrap gap-1.5">
@@ -693,8 +995,9 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
                     </button>
                   </div>
                 )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
             {sending && (
               <div className="flex justify-start">
                 <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-zinc-400 shadow-xs">
@@ -717,17 +1020,65 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
             <div ref={endRef} />
           </div>
 
+          {pendingPhoto && (
+            <div className="flex items-center gap-2 border-t border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11px] text-zinc-700">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={pendingPhoto.dataUrl}
+                alt="Prévia da foto"
+                className="h-8 w-8 rounded-md border border-zinc-200 object-cover"
+              />
+              <span className="min-w-0 flex-1 truncate">{pendingPhoto.name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingPhoto(null);
+                  if (fileInputRef.current) fileInputRef.current.value = "";
+                }}
+                aria-label="Remover foto"
+                className="rounded p-1 text-zinc-500 hover:bg-zinc-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-zinc-200 bg-white p-2.5">
+            {isLeadIdentified && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={handlePhotoSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-600 transition hover:bg-zinc-100 disabled:opacity-50"
+                  aria-label="Anexar foto"
+                  title="Anexar foto (ou cole com Ctrl+V)"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                </button>
+              </>
+            )}
             <input
               className="flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-400"
-              placeholder="Digite sua mensagem..."
+              placeholder={
+                isLeadIdentified
+                  ? "Digite sua mensagem ou cole uma imagem..."
+                  : "Digite sua mensagem..."
+              }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               disabled={sending}
             />
             <button
               type="submit"
-              disabled={sending || !draft.trim()}
+              disabled={sending || (!draft.trim() && !pendingPhoto)}
               className="flex h-9 w-9 items-center justify-center rounded-xl text-white disabled:opacity-50"
               style={{ backgroundColor: color }}
               aria-label="Enviar mensagem"

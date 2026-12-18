@@ -6,8 +6,12 @@ import { runAutomations } from "@/lib/crm/automation-runner";
 import { applyAreaTag } from "@/lib/crm/areas";
 import { loadWorkspaceSettingsCached } from "@/lib/workspace/features";
 import { isMissingMetaAdsSchemaError } from "@/lib/marketing/meta-ads";
+import { resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 import {
   buildPublicCorsHeaders,
+  buildSection5FWhatsappMessage,
+  buildSection5FWhatsappUrl,
+  generateLeadCode,
   PublicLeadPayloadSchema,
   resolveCorsOrigin,
   verifyRecaptchaV3,
@@ -42,34 +46,69 @@ export async function POST(req: NextRequest) {
   }
 
   const publicKey = headerKey || (typeof rawBody.publicKey === "string" ? rawBody.publicKey.trim() : "");
-  if (!publicKey) {
+  const rawEmpSlug =
+    typeof rawBody.empreendimento_slug === "string"
+      ? rawBody.empreendimento_slug.trim()
+      : typeof rawBody.unit === "string"
+        ? rawBody.unit.trim()
+        : "";
+
+  const db = admin();
+  let wsId: string | null = null;
+  let allowedOrigins: string[] = [];
+
+  if (publicKey) {
+    const { data: keyRow } = await db
+      .from("workspace_public_keys")
+      .select("workspace_id, allowed_origins, is_active")
+      .eq("public_key", publicKey)
+      .eq("is_active", true)
+      .maybeSingle();
+
+    if (!keyRow?.workspace_id) {
+      return NextResponse.json({ error: "Chave pública inválida ou inativa." }, { status: 401 });
+    }
+    wsId = String(keyRow.workspace_id);
+    allowedOrigins = (keyRow.allowed_origins as string[] | null) ?? [];
+  } else if (rawEmpSlug) {
+    const cands = resolvePublicLpSlugCandidates(rawEmpSlug);
+    const { data: empLookup } = await db
+      .from("empreendimentos")
+      .select("workspace_id")
+      .in("slug", cands)
+      .eq("ativo", true)
+      .limit(1)
+      .maybeSingle();
+    if (empLookup?.workspace_id) {
+      wsId = String(empLookup.workspace_id);
+    } else {
+      const { data: siteLookup } = await db
+        .from("cms_sites")
+        .select("workspace_id")
+        .in("slug", cands)
+        .limit(1)
+        .maybeSingle();
+      if (siteLookup?.workspace_id) {
+        wsId = String(siteLookup.workspace_id);
+      }
+    }
+  }
+
+  if (!wsId) {
     return NextResponse.json({ error: "Chave pública do workspace obrigatória." }, { status: 401 });
   }
 
-  const db = admin();
-  const { data: keyRow } = await db
-    .from("workspace_public_keys")
-    .select("workspace_id, allowed_origins, is_active")
-    .eq("public_key", publicKey)
-    .eq("is_active", true)
-    .maybeSingle();
-
-  if (!keyRow?.workspace_id) {
-    return NextResponse.json({ error: "Chave pública inválida ou inativa." }, { status: 401 });
-  }
-
-  const allowedOrigins = (keyRow.allowed_origins as string[] | null) ?? [];
   const corsOrigin = origin ? resolveCorsOrigin(origin, allowedOrigins) : null;
   if (origin && allowedOrigins.length > 0 && !corsOrigin) {
     return NextResponse.json({ error: "Origem não autorizada para esta empresa." }, { status: 403 });
   }
-  const corsHeaders = buildPublicCorsHeaders(corsOrigin);
+  const corsHeaders = buildPublicCorsHeaders(corsOrigin || origin || null);
 
   // Rate limit por IP e por workspace via consume_public_rate (sem tocar rate_buckets/ig_accounts)
   const ip = extractClientIp(req);
   const [ipRate, wsRate] = await Promise.all([
     db.rpc("consume_public_rate", { p_bucket_key: `leads:ip:${ip}`, p_max_per_hour: 30 }),
-    db.rpc("consume_public_rate", { p_bucket_key: `leads:ws:${keyRow.workspace_id}`, p_max_per_hour: 300 }),
+    db.rpc("consume_public_rate", { p_bucket_key: `leads:ws:${wsId}`, p_max_per_hour: 300 }),
   ]);
   if (ipRate.data === false || wsRate.data === false) {
     return NextResponse.json(
@@ -94,9 +133,58 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const wsId = String(keyRow.workspace_id);
-  const cleanPhone = parsed.data.phone.replace(/\D/g, "");
+  const cleanPhone = (parsed.data.phone || "").replace(/\D/g, "");
+  const empresa = (parsed.data.empresa || parsed.data.company || "").trim() || null;
   const nowIso = new Date().toISOString();
+
+  // Resolve empreendimento para vincular em leads_publicos e montar copy Seção 5F
+  let empreendimentoId: string | null = parsed.data.empreendimento_id || null;
+  let nomeEmpreendimento = parsed.data.unit || "Atendimento";
+  let empreendimentoWhatsapp: string | null = null;
+
+  if (empreendimentoId) {
+    const { data: empRow } = await db
+      .from("empreendimentos")
+      .select("id, nome, contatos")
+      .eq("id", empreendimentoId)
+      .eq("workspace_id", wsId)
+      .maybeSingle();
+    if (empRow) {
+      empreendimentoId = String(empRow.id);
+      nomeEmpreendimento = String(empRow.nome);
+      empreendimentoWhatsapp =
+        ((empRow.contatos as Record<string, unknown> | null)?.whatsapp as string | null) ?? null;
+    }
+  } else {
+    const slugHint = parsed.data.empreendimento_slug || parsed.data.unit || "";
+    const candidates = resolvePublicLpSlugCandidates(slugHint);
+    if (candidates.length > 0) {
+      const { data: empRows } = await db
+        .from("empreendimentos")
+        .select("id, nome, slug, contatos")
+        .eq("workspace_id", wsId)
+        .in("slug", candidates)
+        .limit(1);
+      const hit = empRows?.[0];
+      if (hit) {
+        empreendimentoId = String(hit.id);
+        nomeEmpreendimento = String(hit.nome);
+        empreendimentoWhatsapp =
+          ((hit.contatos as Record<string, unknown> | null)?.whatsapp as string | null) ?? null;
+      }
+    }
+  }
+
+  if (!empreendimentoWhatsapp) {
+    const { data: wcRow } = await db
+      .from("webchat_configs")
+      .select("whatsapp_number")
+      .eq("workspace_id", wsId)
+      .maybeSingle();
+    if (wcRow?.whatsapp_number) {
+      empreendimentoWhatsapp = String(wcRow.whatsapp_number);
+    }
+  }
 
   const utmColumns: Record<string, string> = {
     ...(parsed.data.utm_source ? { utm_source: parsed.data.utm_source } : {}),
@@ -147,20 +235,35 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  if (!contactId && parsed.data.email) {
+    const { data: existingByEmail } = await db
+      .from("contacts")
+      .select("id, fields")
+      .eq("workspace_id", wsId)
+      .ilike("email", parsed.data.email)
+      .limit(1)
+      .maybeSingle();
+    if (existingByEmail?.id) {
+      contactId = String(existingByEmail.id);
+    }
+  }
+
   if (!contactId) {
     const baseInsert = {
       workspace_id: wsId,
       channel: "site",
       origin: "site",
       name: parsed.data.name,
-      phone_number: cleanPhone || parsed.data.phone,
+      phone_number: cleanPhone || parsed.data.phone || null,
       email: parsed.data.email || null,
+      ...(empresa ? { company: empresa } : {}),
       interest: parsed.data.interest,
       lead_source: parsed.data.source || "site",
       consent_marketing: true,
       tags: parsed.data.unit ? [`unidade:${parsed.data.unit}`] : [],
       fields: {
         ...(parsed.data.unit ? { unit: parsed.data.unit } : {}),
+        ...(empresa ? { empresa } : {}),
         ...utmColumns,
       },
       last_interaction_at: nowIso,
@@ -282,8 +385,62 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Persiste em leads_publicos com código curto único #LD-XXXX e aceite LGPD auditável
+  let leadCodigo = generateLeadCode();
+  let leadPublicoId: string | null = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidateCode = attempt === 0 ? leadCodigo : generateLeadCode();
+    const { data: insertedLead, error: lpErr } = await db
+      .from("leads_publicos")
+      .insert({
+        workspace_id: wsId,
+        empreendimento_id: empreendimentoId,
+        lead_codigo: candidateCode,
+        nome: parsed.data.name,
+        email: parsed.data.email || null,
+        telefone: cleanPhone || parsed.data.phone || null,
+        empresa,
+        interesse: parsed.data.interest,
+        origem: parsed.data.source || "site",
+        utm_source: parsed.data.utm_source || null,
+        utm_medium: parsed.data.utm_medium || null,
+        utm_campaign: parsed.data.utm_campaign || null,
+        lgpd_aceito: true,
+        lgpd_consent_at: nowIso,
+        contact_id: contactId,
+        conversation_id: conversationId,
+        deal_id: dealId,
+      })
+      .select("id, lead_codigo")
+      .single();
+
+    if (!lpErr && insertedLead) {
+      leadCodigo = String(insertedLead.lead_codigo);
+      leadPublicoId = String(insertedLead.id);
+      break;
+    }
+    if (lpErr && lpErr.code !== "23505") {
+      console.warn("[api/public/leads] falha ao gravar em leads_publicos:", lpErr.message);
+      break;
+    }
+  }
+
+  const whatsappMessage = buildSection5FWhatsappMessage(nomeEmpreendimento, leadCodigo);
+  const whatsappUrl = buildSection5FWhatsappUrl(empreendimentoWhatsapp, whatsappMessage);
+
   return NextResponse.json(
-    { ok: true, contactId, conversationId, dealId },
+    {
+      ok: true,
+      contactId,
+      conversationId,
+      dealId,
+      lead_publico_id: leadPublicoId,
+      lead_codigo: leadCodigo,
+      nome_empreendimento: nomeEmpreendimento,
+      whatsapp_number: empreendimentoWhatsapp,
+      whatsapp_message: whatsappMessage,
+      whatsapp_url: whatsappUrl,
+    },
     { status: 201, headers: corsHeaders },
   );
 }

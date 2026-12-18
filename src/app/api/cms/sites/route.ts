@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { canAccessEmpreendimento } from "@/lib/cms/permissions";
 import { invalidateLinkedEmpreendimentos, requireCmsApiAuth } from "@/lib/cms-v2/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { error } = await requireCmsApiAuth();
+  const { auth, error } = await requireCmsApiAuth();
   if (error) return error;
 
   const { data, error: dbErr } = await admin()
@@ -14,7 +15,17 @@ export async function GET() {
     .select("*")
     .order("name", { ascending: true });
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
-  return NextResponse.json(data ?? []);
+
+  const rows = data ?? [];
+  if (!auth.isUnrestricted) {
+    return NextResponse.json(
+      rows.filter(
+        (site) =>
+          site.empreendimento_id && canAccessEmpreendimento(auth, String(site.empreendimento_id)),
+      ),
+    );
+  }
+  return NextResponse.json(rows);
 }
 
 export async function POST(req: NextRequest) {
@@ -34,9 +45,32 @@ export async function POST(req: NextRequest) {
   }
 
   const db = admin();
-  const { data: existing } = await db.from("cms_sites").select("slug").eq("slug", slug).maybeSingle();
+  const { data: existing } = await db
+    .from("cms_sites")
+    .select("slug, empreendimento_id")
+    .eq("slug", slug)
+    .maybeSingle();
   if (!existing && !auth.isOwner) {
     return NextResponse.json({ error: "Apenas Administradores podem criar novas landing pages." }, { status: 403 });
+  }
+  if (!auth.isUnrestricted) {
+    const existingEmpId = existing?.empreendimento_id ? String(existing.empreendimento_id) : null;
+    if (!existingEmpId || !canAccessEmpreendimento(auth, existingEmpId)) {
+      return NextResponse.json(
+        { error: "Você não tem permissão para editar este empreendimento." },
+        { status: 403 },
+      );
+    }
+    if (
+      body.empreendimento_id !== undefined &&
+      String(body.empreendimento_id) !== existingEmpId &&
+      !canAccessEmpreendimento(auth, String(body.empreendimento_id))
+    ) {
+      return NextResponse.json(
+        { error: "Você não tem permissão para vincular este empreendimento." },
+        { status: 403 },
+      );
+    }
   }
 
   const payload: Record<string, unknown> = {

@@ -2,6 +2,7 @@ import { after } from "next/server";
 import Link from "next/link";
 import { BellRing, Ticket } from "lucide-react";
 import { getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { canAccessTicketEmpreendimento, getTicketEmpreendimentoScope } from "@/lib/crm/tickets-server";
 import { canMutateCompany } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
@@ -21,15 +22,34 @@ export default async function TicketsPage() {
     void checkWorkspaceSlas(ctx.workspaceId);
   });
   const db = admin();
+  const empScope = await getTicketEmpreendimentoScope(ctx.workspaceId, ctx.userId, {
+    isSuperAdmin: ctx.isSuperAdmin,
+    accessProfile: ctx.profile,
+    isReadOnlyGroupViewer: ctx.isReadOnlyGroupViewer,
+  });
+
+  let ticketsQuery = db
+    .from("tickets")
+    .select(
+      "id, workspace_id, empreendimento_id, number, subject, category, type, priority, status, channel, impact, urgency, contact_id, company_id, queue_id, assignee_user_id, resolution_due_at, first_response_due_at, first_response_at, sla_breached, sla_paused_at, sla_paused_minutes, resolved_at, created_at, contacts(name, username, phone_number), companies(name, trade_name)",
+    )
+    .in("workspace_id", scopeIds)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(150);
+
+  if (!empScope.isUnrestricted) {
+    if (empScope.empreendimentosPermitidos.length > 0) {
+      ticketsQuery = ticketsQuery.or(
+        `empreendimento_id.is.null,empreendimento_id.in.(${empScope.empreendimentosPermitidos.join(",")})`,
+      );
+    } else {
+      ticketsQuery = ticketsQuery.is("empreendimento_id", null);
+    }
+  }
 
   const [ticketsRes, contactsRes, companiesRes, productsRes, queuesRes, members, categories] = await Promise.all([
-    db
-      .from("tickets")
-      .select("id, workspace_id, number, subject, category, type, priority, status, channel, impact, urgency, contact_id, company_id, queue_id, assignee_user_id, resolution_due_at, first_response_due_at, first_response_at, sla_breached, sla_paused_at, sla_paused_minutes, resolved_at, created_at, contacts(name, username, phone_number), companies(name, trade_name)")
-      .in("workspace_id", scopeIds)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .limit(150),
+    ticketsQuery,
     db.from("contacts").select("id, name, username, phone_number").in("workspace_id", scopeIds).order("name").limit(200),
     db.from("companies").select("id, name, trade_name").in("workspace_id", scopeIds).is("deleted_at", null).order("name").limit(200),
     db.from("products").select("id, name").in("workspace_id", scopeIds).eq("status", "active").order("name"),
@@ -42,7 +62,10 @@ export default async function TicketsPage() {
     .filter((c) => canMutateCompany(c.accessLevel))
     .map((c) => ({ id: c.workspaceId, label: c.tradeName || c.name }));
 
-  const tickets = (ticketsRes.data ?? []) as unknown as TicketRow[];
+  const tickets = ((ticketsRes.data ?? []) as Array<Record<string, unknown>>)
+    .filter((t) =>
+      canAccessTicketEmpreendimento(empScope, (t.empreendimento_id as string | null | undefined) ?? null),
+    ) as unknown as TicketRow[];
   const queueNameMap = new Map((queuesRes.data ?? []).map((q) => [q.id as string, q.name as string]));
   const newDemands = tickets.filter((t) => t.status === "new");
 

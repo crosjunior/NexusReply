@@ -226,24 +226,38 @@ export interface TrackedLinkCategoryStat {
   ctrPercent: number;
 }
 
+export interface TrackedLinkTopItem {
+  id: string;
+  codigo_curto: string;
+  url_destino_original: string;
+  origem_tipo: LinkOrigemTipo;
+  total_envios: number;
+  total_cliques: number;
+}
+
 export interface TrackedLinkStats30d {
   totalEnvios: number;
   totalCliques: number;
   ctrPercent: number;
   byCategory: TrackedLinkCategoryStat[];
-  topLinks: Array<{
-    id: string;
-    codigo_curto: string;
-    url_destino_original: string;
-    origem_tipo: LinkOrigemTipo;
-    total_envios: number;
-    total_cliques: number;
-  }>;
+  topLinks: TrackedLinkTopItem[];
 }
 
-export async function getTrackedLinksStats30d(
-  workspaceId: string,
-  empreendimentoId: string,
+export interface TrackedLinkStatsParams {
+  workspaceId: string;
+  empreendimentoId?: string | "todos";
+  allowedEmpreendimentoIds?: string[] | null;
+  startDate: string;
+  endDate: string;
+  topLimit?: number;
+}
+
+/**
+ * Estatísticas generalizadas de links rastreáveis por período e empreendimento
+ * (ou "todos" do grupo, respeitando `allowedEmpreendimentoIds`).
+ */
+export async function getTrackedLinksStats(
+  params: TrackedLinkStatsParams,
 ): Promise<TrackedLinkStats30d> {
   const empty: TrackedLinkStats30d = {
     totalEnvios: 0,
@@ -253,45 +267,96 @@ export async function getTrackedLinksStats30d(
     topLinks: [],
   };
 
+  const { workspaceId, empreendimentoId = "todos", allowedEmpreendimentoIds, startDate, endDate, topLimit = 3 } = params;
+
+  if (Array.isArray(allowedEmpreendimentoIds) && allowedEmpreendimentoIds.length === 0) {
+    return empty;
+  }
+
   try {
     const db = admin();
-    const sinceDate = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const startDay = startDate.slice(0, 10);
+    const endDay = endDate.slice(0, 10);
+    const startIso = `${startDay}T00:00:00.000Z`;
+    const endIso = `${endDay}T23:59:59.999Z`;
 
-    const [dailyRes, topRes] = await Promise.all([
-      db
-        .from("links_metricas_diarias")
-        .select("origem_tipo, envios, cliques")
-        .eq("workspace_id", workspaceId)
-        .eq("empreendimento_id", empreendimentoId)
-        .gte("dia", sinceDate),
-      db
-        .from("links_rastreaveis")
-        .select("id, codigo_curto, url_destino_original, origem_tipo, total_envios, total_cliques")
-        .eq("workspace_id", workspaceId)
-        .eq("empreendimento_id", empreendimentoId)
-        .order("total_cliques", { ascending: false })
-        .limit(10),
-    ]);
+    let dailyQuery = db
+      .from("links_metricas_diarias")
+      .select("link_rastreavel_id, origem_tipo, envios, cliques")
+      .eq("workspace_id", workspaceId)
+      .gte("dia", startDay)
+      .lte("dia", endDay);
 
-    if (dailyRes.error && topRes.error) return empty;
+    let eventsQuery = db
+      .from("eventos_cliques_links")
+      .select("link_rastreavel_id")
+      .eq("workspace_id", workspaceId)
+      .gte("clicado_em", startIso)
+      .lte("clicado_em", endIso);
 
-    const map = new Map<LinkOrigemTipo, { envios: number; cliques: number }>();
+    let linksQuery = db
+      .from("links_rastreaveis")
+      .select("id, codigo_curto, url_destino_original, origem_tipo, total_envios, total_cliques")
+      .eq("workspace_id", workspaceId)
+      .order("total_cliques", { ascending: false })
+      .limit(50);
+
+    if (empreendimentoId && empreendimentoId !== "todos") {
+      dailyQuery = dailyQuery.eq("empreendimento_id", empreendimentoId);
+      eventsQuery = eventsQuery.eq("empreendimento_id", empreendimentoId);
+      linksQuery = linksQuery.eq("empreendimento_id", empreendimentoId);
+    } else if (Array.isArray(allowedEmpreendimentoIds) && allowedEmpreendimentoIds.length > 0) {
+      dailyQuery = dailyQuery.in("empreendimento_id", allowedEmpreendimentoIds);
+      eventsQuery = eventsQuery.in("empreendimento_id", allowedEmpreendimentoIds);
+      linksQuery = linksQuery.in("empreendimento_id", allowedEmpreendimentoIds);
+    }
+
+    const [dailyRes, eventsRes, linksRes] = await Promise.all([dailyQuery, eventsQuery, linksQuery]);
+    if (dailyRes.error && eventsRes.error && linksRes.error) return empty;
+
+    const catMap = new Map<LinkOrigemTipo, { envios: number; cliques: number }>();
+    const periodClicksByLink = new Map<string, number>();
+    const periodEnviosByLink = new Map<string, number>();
+
     let totalEnvios = 0;
     let totalCliques = 0;
 
     for (const row of dailyRes.data ?? []) {
       const cat = (row.origem_tipo || "faq") as LinkOrigemTipo;
+      const linkId = String(row.link_rastreavel_id ?? "");
       const envios = Number(row.envios ?? 0);
       const cliques = Number(row.cliques ?? 0);
       totalEnvios += envios;
       totalCliques += cliques;
-      const cur = map.get(cat) ?? { envios: 0, cliques: 0 };
+      if (linkId) {
+        periodEnviosByLink.set(linkId, (periodEnviosByLink.get(linkId) ?? 0) + envios);
+        periodClicksByLink.set(linkId, (periodClicksByLink.get(linkId) ?? 0) + cliques);
+      }
+      const cur = catMap.get(cat) ?? { envios: 0, cliques: 0 };
       cur.envios += envios;
       cur.cliques += cliques;
-      map.set(cat, cur);
+      catMap.set(cat, cur);
     }
 
-    const byCategory = Array.from(map.entries())
+    // Se `links_metricas_diarias` não tiver cliques registrados, usa `eventos_cliques_links` do período
+    if (totalCliques === 0 && (eventsRes.data?.length ?? 0) > 0) {
+      for (const ev of eventsRes.data ?? []) {
+        const linkId = String(ev.link_rastreavel_id ?? "");
+        totalCliques++;
+        if (linkId) {
+          periodClicksByLink.set(linkId, (periodClicksByLink.get(linkId) ?? 0) + 1);
+        }
+      }
+    }
+
+    const linksData = (linksRes.data ?? []) as TrackedLinkTopItem[];
+
+    // Fallback de envios caso links_metricas_diarias ainda não tenha sido populada
+    if (totalEnvios === 0 && linksData.length > 0) {
+      totalEnvios = linksData.reduce((acc, l) => acc + Number(l.total_envios ?? 0), 0);
+    }
+
+    const byCategory = Array.from(catMap.entries())
       .map(([origemTipo, vals]) => ({
         origemTipo,
         envios: vals.envios,
@@ -302,14 +367,38 @@ export async function getTrackedLinksStats30d(
 
     const ctrPercent = totalEnvios > 0 ? Math.round((totalCliques / totalEnvios) * 1000) / 10 : 0;
 
+    const topLinks = linksData
+      .map((l) => ({
+        ...l,
+        total_envios: periodEnviosByLink.get(l.id) ?? Number(l.total_envios ?? 0),
+        total_cliques: periodClicksByLink.get(l.id) ?? Number(l.total_cliques ?? 0),
+      }))
+      .sort((a, b) => b.total_cliques - a.total_cliques || b.total_envios - a.total_envios)
+      .slice(0, topLimit);
+
     return {
       totalEnvios,
       totalCliques,
       ctrPercent,
       byCategory,
-      topLinks: (topRes.data ?? []) as TrackedLinkStats30d["topLinks"],
+      topLinks,
     };
   } catch {
     return empty;
   }
+}
+
+export async function getTrackedLinksStats30d(
+  workspaceId: string,
+  empreendimentoId: string,
+): Promise<TrackedLinkStats30d> {
+  const endDate = new Date().toISOString().slice(0, 10);
+  const startDate = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  return getTrackedLinksStats({
+    workspaceId,
+    empreendimentoId,
+    startDate,
+    endDate,
+    topLimit: 10,
+  });
 }

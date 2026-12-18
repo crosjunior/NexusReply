@@ -5,6 +5,8 @@ import { recordAiTokenUsage } from "./usage";
 
 const MAX_AUDIO_BASE64_CHARS = 14_000_000;
 const TRANSCRIBE_TIMEOUT_MS = 15_000;
+/** Modelo econômico fixo para transcrição de áudio (evita uso de modelo caro global). */
+export const PINNED_GEMINI_TRANSCRIPTION_MODEL = "gemini-2.5-flash-lite";
 
 export interface TranscribeAudioInput {
   base64: string;
@@ -48,9 +50,9 @@ async function transcribeWithGemini(
   provider: ResolvedAiProvider,
   cleanBase64: string,
   mimeType: string,
-): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+): Promise<{ text: string; model: string; inputTokens: number; outputTokens: number }> {
   const base = (provider.baseUrl?.trim() || AI_PROVIDER_MAP.gemini.defaultBaseUrl).replace(/\/+$/, "");
-  const model = provider.model || AI_PROVIDER_MAP.gemini.defaultModel;
+  const model = PINNED_GEMINI_TRANSCRIPTION_MODEL;
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
 
   const res = await fetch(url, {
@@ -89,7 +91,7 @@ async function transcribeWithGemini(
   const um = json?.usageMetadata;
   const inputTokens = Number(um?.promptTokenCount) || Math.max(1, Math.ceil(cleanBase64.length / 40));
   const outputTokens = Number(um?.candidatesTokenCount) || Math.max(1, Math.ceil(text.length / 4));
-  return { text, inputTokens, outputTokens };
+  return { text, model, inputTokens, outputTokens };
 }
 
 async function transcribeWithOpenAi(
@@ -173,14 +175,14 @@ export async function transcribeAudio(input: TranscribeAudioInput): Promise<Tran
     await recordAiTokenUsage({
       workspaceId: input.workspaceId,
       provider: "gemini",
-      model: provider.model,
+      model: out.model,
       inputTokens: out.inputTokens,
       outputTokens: out.outputTokens,
       source: "audio_transcription",
       channel: input.channel ?? "whatsapp",
       latencyMs: Date.now() - started,
     });
-    return { ok: true, text: out.text, provider: "gemini", model: provider.model };
+    return { ok: true, text: out.text, provider: "gemini", model: out.model };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn("[transcribeAudio] falha na transcrição:", msg);

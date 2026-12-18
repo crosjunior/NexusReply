@@ -7,8 +7,11 @@ import { assertCan, getCrmContext } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import {
   normalizeAgentAreas,
+  normalizeAgentModoOperacao,
   normalizeAgentPapel,
+  validateLinkedChannels,
   type AgentGuardrails,
+  type AgentModoOperacao,
   type AgentPapel,
   type AgentVersion,
 } from "@/lib/agents/types";
@@ -38,10 +41,18 @@ export async function createAgentFromWizard(data: {
   calendarConnectionId?: string | null;
   areas?: string[];
   papel?: AgentPapel;
+  empreendimentosAtendidos?: string[];
+  modoOperacao?: AgentModoOperacao;
+  exigeAutenticacaoChamados?: boolean;
+  canaisVinculados?: string[];
   guardrails?: Record<string, unknown>;
 }) {
   if ((data.knowledgeBaseIds?.length ?? 0) > 5) {
     return { ok: false, error: "Cada agente pode ter no máximo 5 bases de conhecimento vinculadas." };
+  }
+  const linkedChannelsCheck = validateLinkedChannels(data.canaisVinculados);
+  if (!linkedChannelsCheck.ok) {
+    return { ok: false, error: linkedChannelsCheck.error };
   }
 
   const ctx = await getCrmContext();
@@ -53,6 +64,12 @@ export async function createAgentFromWizard(data: {
 
   const areas = normalizeAgentAreas(data.areas, data.guardrails?.area);
   const papel = normalizeAgentPapel(data.papel);
+  const modoOperacao = normalizeAgentModoOperacao(data.modoOperacao);
+  const empreendimentosAtendidos = Array.from(
+    new Set((data.empreendimentosAtendidos ?? []).map((id) => String(id).trim()).filter(Boolean)),
+  );
+  const exigeAutenticacaoChamados = Boolean(data.exigeAutenticacaoChamados);
+  const canaisVinculados = linkedChannelsCheck.channels;
 
   // Se o novo agente for do tipo orquestrador e ainda não existir orquestrador padrão na empresa,
   // assume automaticamente como orquestrador padrão; caso contrário nasce como orquestrador adicional.
@@ -84,6 +101,10 @@ export async function createAgentFromWizard(data: {
     calendar_connection_id: data.calendarConnectionId ?? null,
     areas,
     papel,
+    empreendimentos_atendidos: empreendimentosAtendidos,
+    modo_operacao: modoOperacao,
+    exige_autenticacao_chamados: exigeAutenticacaoChamados,
+    canais_vinculados: canaisVinculados,
     guardrails: {
       handoff_keywords: ["falar com humano", "especialista", "atendente humano"],
       conversation_policy: DEFAULT_CONVERSATION_POLICY,
@@ -129,6 +150,10 @@ export async function createAgentFromWizard(data: {
       areas,
       papel,
       is_default_orchestrator: isDefaultOrchestrator,
+      empreendimentos_atendidos: empreendimentosAtendidos,
+      modo_operacao: modoOperacao,
+      exige_autenticacao_chamados: exigeAutenticacaoChamados,
+      canais_vinculados: canaisVinculados,
       guardrails: guardrailsData,
       status: "active",
     })
@@ -205,12 +230,20 @@ export async function publishAgentVersionAction(
     calendarConnectionId?: string | null;
     areas?: string[];
     papel?: AgentPapel;
+    empreendimentosAtendidos?: string[];
+    modoOperacao?: AgentModoOperacao;
+    exigeAutenticacaoChamados?: boolean;
+    canaisVinculados?: string[];
     guardrails?: Record<string, unknown>;
     changeSummary?: string;
   },
 ) {
   if ((data.knowledgeBaseIds?.length ?? 0) > 5) {
     return { ok: false, error: "Cada agente pode ter no máximo 5 bases de conhecimento vinculadas." };
+  }
+  const linkedChannelsCheck = validateLinkedChannels(data.canaisVinculados);
+  if (!linkedChannelsCheck.ok) {
+    return { ok: false, error: linkedChannelsCheck.error };
   }
 
   const ctx = await getCrmContext();
@@ -234,6 +267,23 @@ export async function publishAgentVersionAction(
   const nextPapel: AgentPapel = isDefaultOrch
     ? "orquestrador"
     : normalizeAgentPapel(data.papel ?? agent.papel);
+  const nextModoOperacao = normalizeAgentModoOperacao(data.modoOperacao ?? agent.modo_operacao);
+  const nextEmpreendimentosAtendidos =
+    data.empreendimentosAtendidos !== undefined
+      ? Array.from(new Set(data.empreendimentosAtendidos.map((id) => String(id).trim()).filter(Boolean)))
+      : Array.isArray(agent.empreendimentos_atendidos)
+        ? (agent.empreendimentos_atendidos as string[])
+        : [];
+  const nextExigeAutenticacaoChamados =
+    data.exigeAutenticacaoChamados !== undefined
+      ? Boolean(data.exigeAutenticacaoChamados)
+      : Boolean(agent.exige_autenticacao_chamados);
+  const nextCanaisVinculados =
+    data.canaisVinculados !== undefined
+      ? linkedChannelsCheck.channels
+      : Array.isArray(agent.canais_vinculados)
+        ? (agent.canais_vinculados as string[]).slice(0, 5)
+        : [];
 
   const currentGuardrails = (agent.guardrails || {}) as AgentGuardrails;
   let versions: AgentVersion[] = Array.isArray(currentGuardrails.versions)
@@ -290,6 +340,10 @@ export async function publishAgentVersionAction(
       calendar_connection_id: data.calendarConnectionId ?? null,
       areas: nextAreas,
       papel: "orquestrador",
+      empreendimentos_atendidos: nextEmpreendimentosAtendidos,
+      modo_operacao: nextModoOperacao,
+      exige_autenticacao_chamados: nextExigeAutenticacaoChamados,
+      canais_vinculados: nextCanaisVinculados,
       guardrails: {
         ...(data.guardrails ?? {}),
         area: nextAreas[0],
@@ -365,6 +419,10 @@ export async function publishAgentVersionAction(
     calendar_connection_id: data.calendarConnectionId ?? null,
     areas: nextAreas,
     papel: nextPapel,
+    empreendimentos_atendidos: nextEmpreendimentosAtendidos,
+    modo_operacao: nextModoOperacao,
+    exige_autenticacao_chamados: nextExigeAutenticacaoChamados,
+    canais_vinculados: nextCanaisVinculados,
     guardrails: {
       ...(data.guardrails ?? {}),
       area: nextAreas[0],
@@ -407,6 +465,10 @@ export async function publishAgentVersionAction(
       area: nextAreas[0],
       areas: nextAreas,
       papel: nextPapel,
+      empreendimentos_atendidos: nextEmpreendimentosAtendidos,
+      modo_operacao: nextModoOperacao,
+      exige_autenticacao_chamados: nextExigeAutenticacaoChamados,
+      canais_vinculados: nextCanaisVinculados,
       guardrails: updatedGuardrails,
       updated_at: nowIso,
     })
@@ -516,6 +578,18 @@ export async function publishPendingAgentVersionAction(agentId: string, versionN
       area: nextAreas[0],
       areas: nextAreas,
       papel: nextPapel,
+      ...(target.empreendimentos_atendidos !== undefined
+        ? { empreendimentos_atendidos: target.empreendimentos_atendidos }
+        : {}),
+      ...(target.modo_operacao !== undefined
+        ? { modo_operacao: normalizeAgentModoOperacao(target.modo_operacao) }
+        : {}),
+      ...(target.exige_autenticacao_chamados !== undefined
+        ? { exige_autenticacao_chamados: Boolean(target.exige_autenticacao_chamados) }
+        : {}),
+      ...(target.canais_vinculados !== undefined
+        ? { canais_vinculados: target.canais_vinculados.slice(0, 5) }
+        : {}),
       status: agent.is_default_orchestrator ? "active" : agent.status,
       guardrails: updatedGuardrails,
       updated_at: nowIso,
@@ -740,6 +814,18 @@ export async function rollbackAgentVersionAction(agentId: string, targetVersion:
       area: restoredAreas[0],
       areas: restoredAreas,
       papel: restoredPapel,
+      ...(found.empreendimentos_atendidos !== undefined
+        ? { empreendimentos_atendidos: found.empreendimentos_atendidos }
+        : {}),
+      ...(found.modo_operacao !== undefined
+        ? { modo_operacao: normalizeAgentModoOperacao(found.modo_operacao) }
+        : {}),
+      ...(found.exige_autenticacao_chamados !== undefined
+        ? { exige_autenticacao_chamados: Boolean(found.exige_autenticacao_chamados) }
+        : {}),
+      ...(found.canais_vinculados !== undefined
+        ? { canais_vinculados: found.canais_vinculados.slice(0, 5) }
+        : {}),
       guardrails: updatedGuardrails,
       updated_at: nowIso,
     })

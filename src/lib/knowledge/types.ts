@@ -10,6 +10,8 @@ export type DocumentSourceType =
   | "onedrive"
   | "image";
 
+export type KnowledgeBaseTipo = "global" | "empresa_assunto" | "sazonal";
+
 export interface KnowledgeBase {
   id: string;
   workspace_id: string;
@@ -17,6 +19,11 @@ export interface KnowledgeBase {
   category: string;
   description: string | null;
   objective: string | null;
+  escopo?: string | null;
+  empreendimento_id?: string | null;
+  tipo_base?: KnowledgeBaseTipo | null;
+  data_inicio_vigencia?: string | null;
+  data_fim_vigencia?: string | null;
   created_at: string;
   updated_at: string;
   documents_count?: number;
@@ -34,6 +41,8 @@ export interface KnowledgeDocument {
   status: "pending" | "processing" | "ready" | "failed";
   error_message: string | null;
   chunks_count: number;
+  data_inicio_vigencia?: string | null;
+  data_fim_vigencia?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -307,6 +307,7 @@ export async function runCmsUnifiedAttendance(opts: {
   };
   forceEmpreendimentoId?: string | null;
   lastAssistantAt?: string | null;
+  extraSystemContext?: string | null;
   simulacao?: boolean;
 }): Promise<UnifiedAttendanceResult> {
   const started = Date.now();
@@ -760,6 +761,85 @@ export async function runCmsUnifiedAttendance(opts: {
     }
   }
 
+  // Patrocinados / Anúncios ativos para recomendações abertas de categoria (Seção 1)
+  if (
+    intent === "busca_diretorio" ||
+    intent === "eventos" ||
+    intent === "campanhas" ||
+    intent === "institucional_faq"
+  ) {
+    try {
+      const todayIso = dateParts.todayIso;
+      const isWithinSponsorshipWindow = (start?: string | null, end?: string | null) => {
+        if (start && start > todayIso) return false;
+        if (end && end < todayIso) return false;
+        return true;
+      };
+
+      const sponsoredLines: string[] = [];
+
+      // 1) Itens patrocinados do diretório (ordenados por ordem_patrocinio)
+      const sponsoredDir = (bundle.diretorio as Array<
+        (typeof bundle.diretorio)[number] & {
+          patrocinado?: boolean;
+          patrocinio_inicio?: string | null;
+          patrocinio_fim?: string | null;
+          ordem_patrocinio?: number | null;
+        }
+      >)
+        .filter((d) => d.patrocinado && isWithinSponsorshipWindow(d.patrocinio_inicio, d.patrocinio_fim))
+        .sort((a, b) => Number(a.ordem_patrocinio ?? 100) - Number(b.ordem_patrocinio ?? 100))
+        .slice(0, 5);
+
+      for (const d of sponsoredDir) {
+        sponsoredLines.push(
+          `- [Destaque Patrocinado] *${d.nome}* (${d.categoria || "Loja"})${d.localizacao ? ` | ${d.localizacao}` : ""}${d.descricao_curta ? ` — ${d.descricao_curta}` : ""}`,
+        );
+      }
+
+      // 2) Anúncios ativos em `cms_items` (collection = 'anuncios')
+      const { data: cmsAds } = await db
+        .from("cms_items")
+        .select("title, data, sites, status")
+        .eq("collection", "anuncios")
+        .eq("status", "published")
+        .limit(10);
+
+      if (Array.isArray(cmsAds) && cmsAds.length > 0) {
+        const unitSlugCompact = unit.slug.replace(/[^a-z0-9]/gi, "").toLowerCase();
+        for (const ad of cmsAds) {
+          const sites = Array.isArray(ad.sites) ? ad.sites.map((s) => String(s).toLowerCase()) : [];
+          const matchesSite =
+            sites.length === 0 ||
+            sites.includes(unit.slug.toLowerCase()) ||
+            sites.some((s) => s.replace(/[^a-z0-9]/g, "") === unitSlugCompact);
+          if (!matchesSite) continue;
+          const adData = (ad.data && typeof ad.data === "object" ? ad.data : {}) as Record<string, unknown>;
+          const inicio = typeof adData.patrocinio_inicio === "string" ? adData.patrocinio_inicio : null;
+          const fim = typeof adData.patrocinio_fim === "string" ? adData.patrocinio_fim : null;
+          if (!isWithinSponsorshipWindow(inicio, fim)) continue;
+          const desc = typeof adData.descricao === "string" ? adData.descricao : typeof adData.subtitulo === "string" ? adData.subtitulo : "";
+          sponsoredLines.push(`- [Anúncio Ativo] *${String(ad.title ?? "Destaque")}*${desc ? ` — ${desc}` : ""}`);
+        }
+      }
+
+      if (sponsoredLines.length > 0) {
+        colecoesConsultadas.add("patrocinados");
+        contextSections.push(
+          `[DESTAQUES E PATROCINADOS ATIVOS EM ${unit.nome.toUpperCase()}]\n` +
+            `Quando o cliente fizer perguntas abertas de recomendação por categoria (ex.: "onde comer?", "indicação de loja"), priorize mencionar com naturalidade os destaques ativos compatíveis abaixo:\n` +
+            sponsoredLines.slice(0, 6).join("\n"),
+        );
+      }
+    } catch {
+      // fallback silencioso se colunas/tabelas de patrocínio ainda não estiverem presentes
+    }
+  }
+
+  if (opts.extraSystemContext?.trim()) {
+    contextSections.push(opts.extraSystemContext.trim());
+  }
+
   // Flag explícita KB_EMPTY para impedir alucinações quando nenhuma base/trecho for retornado
   if (intent !== "fora_escopo" && kbLookupFoundChunks === 0) {
     contextSections.push(buildKbEmptyPromptSection(conversationPolicy));
@@ -897,7 +977,16 @@ export async function runCmsUnifiedAttendance(opts: {
         ? `parágrafos curtos, claros e objetivos (máx. ${turnPolicyEval.maxChars} caracteres); use **termo** para destaques importantes (renderizados em azul) e tópicos com "• " quando houver várias opções`
         : `sem markdown pesado, adequado para Direct do Instagram (máx. ${Math.min(turnPolicyEval.maxChars, 900)} caracteres)`;
 
-  const systemPrompt = `Você é ${activeAgent?.name || "a assistente virtual"} do empreendimento *${unit.nome}* (${unit.tipo_negocio}).
+  const agentDisplayName = activeAgent?.name?.trim() || "";
+  const agentBoldSyntax = opts.channel === "whatsapp" ? `*${agentDisplayName}*` : `**${agentDisplayName}**`;
+  const styleIconsAndNameRule = [
+    `10. ÍCONES CONTEXTUAIS MODERADOS: Use ícones/emojis de forma sutil e moderada, SOMENTE quando fizerem sentido no contexto da resposta (ex.: 📅 agenda/reunião, ⭐ avaliação, 🏪 loja, 🏬 shopping, 🤝 ou 🙏 agradecimento). NUNCA exagere — no máximo 1 a 2 ícones por mensagem e nenhum quando não couber.`,
+    agentDisplayName
+      ? `11. NOME DO AGENTE EM NEGRITO: Sempre que citar o seu próprio nome, escreva-o em negrito como ${agentBoldSyntax} (ex.: "Sou a ${agentBoldSyntax}" ou "Aqui é ${agentBoldSyntax}").`
+      : `11. NOME DO AGENTE EM NEGRITO: Caso se apresente usando um nome próprio, destaque-o em negrito (${opts.channel === "whatsapp" ? "*Nome*" : "**Nome**"}).`,
+  ].join("\n");
+
+  const systemPrompt = `Você é ${agentDisplayName ? agentBoldSyntax : "a assistente virtual"} do empreendimento *${unit.nome}* (${unit.tipo_negocio}).
 Data/hora atual em Brasília (America/Sao_Paulo): ${dateParts.formattedFullPtBr} (ISO hoje: ${dateParts.todayIso}).
 Tom de voz: ${activeAgent?.tone_of_voice || "Acolhedor, claro, natural e objetivo"}.
 ${contactMem ? `Memória do cliente: ${contactMem}\n` : ""}
@@ -930,7 +1019,8 @@ Regras obrigatórias:
         ? `\n8. ABERTURA DE CHAMADO: Somente se o cliente pedir explicitamente para abrir um NOVO chamado técnico e informar assunto e descrição, use [[OPEN_TICKET:Assunto curto|Descrição detalhada|individual|medium]] ou sugira o portal ${opts.contactContext.portalUrl}.`
         : ""
   }
-9. FORMATO: ${channelRule}.`;
+9. FORMATO: ${channelRule}.
+${styleIconsAndNameRule}`;
 
   let llmRes: Awaited<ReturnType<typeof callLlmWithUsage>> | null = null;
   let lastLlmError: unknown = null;

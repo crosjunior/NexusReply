@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { saveChannelRoutingAction } from "@/app/app/settings/routing-actions";
 import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
+import { agentSupportsChannel } from "@/lib/agents/types";
 import type {
   RoutingAgentOption,
   RoutingEmpreendimentoOption,
@@ -63,7 +64,14 @@ function SingleChannelRoutingCard({
   const [pending, start] = useTransition();
 
   const isMultiArea = row.areas.length > 1;
-  const matchingSpecialists = agents.filter((a) => {
+  const channelCompatibleAgents = agents.filter((a) =>
+    agentSupportsChannel(a.channels, row.channel),
+  );
+  const selectedIncompatibleAgent =
+    row.agentId && !channelCompatibleAgents.some((a) => a.id === row.agentId)
+      ? agents.find((a) => a.id === row.agentId) ?? null
+      : null;
+  const matchingSpecialists = channelCompatibleAgents.filter((a) => {
     if (a.status !== "active") return false;
     if (a.is_default_orchestrator || a.papel === "orquestrador") return false;
     const agentAreas = a.areas && a.areas.length > 0 ? a.areas : [];
@@ -224,20 +232,36 @@ function SingleChannelRoutingCard({
               </span>
             </div>
           ) : (
-            <select
-              value={row.agentId ?? ""}
-              onChange={(e) => setRow((cur) => ({ ...cur, agentId: e.target.value || null }))}
-              className="input w-full py-2 text-xs"
-            >
-              <option value="">Automático por canal</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                  {a.is_default_orchestrator ? " (Orquestrador Padrão)" : ""}
-                  {a.status !== "active" ? " (pausado)" : ""}
-                </option>
-              ))}
-            </select>
+            <>
+              <select
+                value={row.agentId ?? ""}
+                onChange={(e) => setRow((cur) => ({ ...cur, agentId: e.target.value || null }))}
+                className="input w-full py-2 text-xs"
+              >
+                <option value="">Automático por canal</option>
+                {selectedIncompatibleAgent && (
+                  <option value={selectedIncompatibleAgent.id} disabled>
+                    {selectedIncompatibleAgent.name} (não habilitado para este canal)
+                  </option>
+                )}
+                {channelCompatibleAgents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                    {a.is_default_orchestrator ? " (Orquestrador Padrão)" : ""}
+                    {a.status !== "active" ? " (pausado)" : ""}
+                  </option>
+                ))}
+              </select>
+              {selectedIncompatibleAgent ? (
+                <p className="mt-1 text-[11px] font-medium text-amber-700">
+                  O agente &ldquo;{selectedIncompatibleAgent.name}&rdquo; não está habilitado para {badgeLabel}. Selecione outro agente ou ative este canal no cadastro do agente.
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  Exibindo apenas agentes habilitados para {badgeLabel}.
+                </p>
+              )}
+            </>
           )}
         </div>
 

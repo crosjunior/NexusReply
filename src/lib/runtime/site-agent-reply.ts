@@ -4,9 +4,19 @@ import { buildAgentPrompt, findActiveAgentForChannel, matchesHandoffKeyword } fr
 import { createAppointment } from "../calendar/service";
 import { processScheduleTagsInReply } from "../calendar/invite";
 import { runCmsUnifiedAttendance } from "../cms/orchestrator";
+import { formatMessageForChannel } from "../cms/channel-format";
 import { resolveChannelRouting } from "../crm/areas";
 import { extractQualifyTags } from "../crm/qualification";
 import { runAutomations } from "../crm/automation-runner";
+import { parseOpenTicketTag } from "../crm/ticket-routing";
+import { createTicketRecord } from "../crm/tickets-server";
+import {
+  detectSlaRuleForTicket,
+  formatTicketConfirmationCopy,
+  slaPrioridadeToTicketPriority,
+  slaPrioridadeToUrgency,
+} from "../crm/sla-regras";
+import { decrypt } from "../crypto";
 import { env } from "../env";
 import { isFeatureEnabled } from "../workspace/feature-keys";
 import { loadWorkspaceSettingsCached } from "../workspace/features";
@@ -22,11 +32,60 @@ import {
   resolveAgentConversationPolicy,
   type LeadIdentityState,
 } from "../agents/conversation-policy";
+import {
+  buildOtpEmailRequestCopy,
+  buildOtpRevokedMessage,
+  extractOtpCodeFromText,
+} from "../security/otp-core";
+import {
+  checkContactWhatsappTicketAccess,
+  issueContactOtp,
+  requestWhatsappAccessLiberation,
+  verifyContactOtp,
+} from "../security/otp-service";
+import { createAccessRequest } from "../security/access-approval";
+import {
+  formatIsolatedTicketsReply,
+  isMyTicketsLookupIntent,
+  listIsolatedTicketsForRequester,
+} from "../security/ticket-isolation";
+import { isEvolutionAccount, waSendText } from "./wa-send";
+import type { ContactRow, ConversationRow, RunContext, WaAccountRow } from "./types";
 import { generateReply } from "./ai";
 import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
 import { isUnansweredAgentReply, recordUnansweredDemand } from "../security/demand-radar";
+
+const VALID_LEAD_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export interface IdentifiedLeadInfo {
+  name: string;
+  email: string;
+}
+
+export function buildIdentifiedLead(
+  name?: string | null,
+  email?: string | null,
+): IdentifiedLeadInfo | null {
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!cleanName || isGenericLeadName(cleanName)) return null;
+  if (!cleanEmail || !VALID_LEAD_EMAIL_RE.test(cleanEmail)) return null;
+  return { name: cleanName, email: cleanEmail };
+}
+
+export function isRatingPromptReply(reply: string | null | undefined): boolean {
+  if (!reply) return false;
+  const text = reply.trim();
+  if (!text) return false;
+  return (
+    /(?:avalia[cç][aã]o|avalie|avaliar|nota)\b.{0,80}\b(?:1\s*(?:a|at[eé]|-|–)\s*5|estrelas?)/i.test(text) ||
+    /\b(?:1\s*(?:a|at[eé]|-|–)\s*5)\b.{0,50}\b(?:estrelas?|avalia|atendimento|nota)/i.test(text) ||
+    /como voc[eê] avalia(?:ria)? (?:este|o|nosso) atendimento/i.test(text) ||
+    /de\s*1\s*a\s*5.{0,40}(?:estrelas?|atendimento|nota)/i.test(text)
+  );
+}
 
 export async function handleSiteAgentReply(opts: {
   workspaceId: string;
@@ -38,6 +97,9 @@ export async function handleSiteAgentReply(opts: {
   reply: string | null;
   handoff: boolean;
   contactName?: string | null;
+  contactEmail?: string | null;
+  identifiedLead?: IdentifiedLeadInfo | null;
+  isRatingPrompt?: boolean;
   aiUnavailable?: boolean;
   fallbackContact?: WebchatFallbackContact;
 }> {
@@ -210,6 +272,174 @@ export async function handleSiteAgentReply(opts: {
   const resolvedContactPhone = (contact as { phone_number?: string | null } | null)?.phone_number ?? null;
   const resolvedContactEmail = leadState.email;
   const resolvedCompanyName = leadState.companyOrSegment;
+  const activeEmpId =
+    (conv as { empreendimento_id?: string | null }).empreendimento_id ??
+    webchatRouting.empreendimento_id ??
+    null;
+  const agentRequiresAuth = Boolean(
+    (agent as ({ exige_autenticacao_chamados?: boolean } & Record<string, unknown>) | null)
+      ?.exige_autenticacao_chamados,
+  );
+
+  const persistWebchatReply = async (text: string) => {
+    const formatted = formatMessageForChannel("webchat", text);
+    const nowIso = new Date().toISOString();
+    await db.from("messages").insert({
+      workspace_id: opts.workspaceId,
+      conversation_id: opts.conversationId,
+      direction: "out",
+      source: "bot",
+      kind: "text",
+      text: formatted,
+    });
+    await db
+      .from("conversations")
+      .update({ last_message_at: nowIso, last_message_preview: formatted.slice(0, 140) })
+      .eq("id", opts.conversationId)
+      .eq("workspace_id", opts.workspaceId);
+    return formatted;
+  };
+
+  // 0. Fluxos determinísticos Webchat: Solicitar liberação, OTP (envio exclusivo via WhatsApp cadastrado) e consulta isolada de chamados
+  const trimmedMsg = opts.userMessage.trim();
+  const normMsg = trimmedMsg
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  if (/\bsolicitar\s+liberacao\b/.test(normMsg)) {
+    const emailInMsg = trimmedMsg.match(/([^\s@]+@[^\s@]+\.[^\s@]+)/i)?.[1] ?? resolvedContactEmail ?? null;
+    let libMsg = "";
+    if (activeEmpId && emailInMsg && resolvedContactPhone) {
+      try {
+        const reqRes = await createAccessRequest({
+          workspaceId: opts.workspaceId,
+          empreendimentoId: activeEmpId,
+          nome: resolvedContactName || "Solicitante Webchat",
+          email: emailInMsg,
+          telefone: resolvedContactPhone,
+          unidadeIdentificacao: resolvedCompanyName || "Unidade não informada",
+          sessaoChatId: opts.conversationId,
+          canalOrigem: "webchat",
+        });
+        libMsg = reqRes.publicMessage;
+      } catch (err) {
+        console.warn("[site-agent-reply] fallback em createAccessRequest:", err);
+      }
+    }
+    if (!libMsg) {
+      libMsg = await requestWhatsappAccessLiberation({
+        workspaceId: opts.workspaceId,
+        contactId: opts.contactId,
+        contactLabel: resolvedContactName || resolvedContactEmail || "Visitante Webchat",
+        email: emailInMsg,
+      });
+    }
+    const out = await persistWebchatReply(libMsg);
+    return { reply: out, handoff: false, contactName: leadState.name };
+  }
+
+  const verifyEmailMatch = trimmedMsg.match(/^(?:verificar|codigo|c[óo]digo|validar)\s+([^\s@]+@[^\s@]+\.[^\s@]+)$/i);
+  const askedForOtpEmail =
+    Boolean(lastAssistantMsg) &&
+    /informe o \*?e-mail|confirmar sua identidade|envie novamente o seu e-mail/i.test(lastAssistantMsg ?? "");
+  const bareEmailMatch = askedForOtpEmail ? trimmedMsg.match(/^([^\s@]+@[^\s@]+\.[^\s@]+)$/i) : null;
+  const otpEmailTarget = verifyEmailMatch?.[1] ?? bareEmailMatch?.[1] ?? null;
+
+  if (otpEmailTarget) {
+    const otpRes = await issueContactOtp({
+      workspaceId: opts.workspaceId,
+      requesterContactId: opts.contactId,
+      email: otpEmailTarget,
+      empreendimentoId: activeEmpId,
+      sessaoChatId: opts.conversationId,
+      canalOrigem: "webchat",
+    });
+
+    if (otpRes.ok && otpRes.dispatchedCode && otpRes.authorizedPhone) {
+      try {
+        const digits = otpRes.authorizedPhone.replace(/\D/g, "");
+        const { data: waAcc } = await db
+          .from("whatsapp_accounts")
+          .select(
+            "id, workspace_id, phone_number_id, waba_id, display_phone_number, name, access_token_enc, status, provider, instance_name, api_url",
+          )
+          .eq("workspace_id", opts.workspaceId)
+          .eq("status", "active")
+          .limit(1)
+          .maybeSingle<WaAccountRow>();
+
+        if (digits && waAcc?.access_token_enc) {
+          const codeMsg =
+            (isEvolutionAccount(waAcc) ? otpRes.dispatchMessageEvolution : otpRes.dispatchMessageMeta) ??
+            `Seu código de verificação é: *${otpRes.dispatchedCode}*\nVálido por 10 minutos (até 3 tentativas).`;
+          const waCtx: RunContext = {
+            channel: "whatsapp",
+            account: waAcc,
+            contact: {
+              id: opts.contactId,
+              workspace_id: opts.workspaceId,
+              phone_number: digits,
+              wa_jid: `${digits}@s.whatsapp.net`,
+              name: resolvedContactName,
+            } as unknown as ContactRow,
+            conversation: {
+              id: opts.conversationId,
+              workspace_id: opts.workspaceId,
+              contact_id: opts.contactId,
+              status: "bot",
+            } as ConversationRow,
+            token: decrypt(waAcc.access_token_enc),
+          };
+          await waSendText(waCtx, codeMsg);
+        }
+      } catch (err) {
+        console.warn("[site-agent-reply] falha ao enviar OTP para WhatsApp cadastrado:", err);
+      }
+    }
+
+    const out = await persistWebchatReply(otpRes.publicMessage);
+    return { reply: out, handoff: false, contactName: leadState.name };
+  }
+
+  const extractedOtp = extractOtpCodeFromText(trimmedMsg);
+  if (extractedOtp) {
+    const vRes = await verifyContactOtp({
+      workspaceId: opts.workspaceId,
+      contactId: opts.contactId,
+      code: extractedOtp,
+      sessaoChatId: opts.conversationId,
+      canalOrigem: "webchat",
+    });
+    const out = await persistWebchatReply(vRes.message);
+    return { reply: out, handoff: false, contactName: leadState.name };
+  }
+
+  const accessStatus = await checkContactWhatsappTicketAccess(
+    opts.workspaceId,
+    opts.contactId,
+    activeEmpId,
+  );
+
+  if (isMyTicketsLookupIntent(trimmedMsg)) {
+    if (!accessStatus.allowed) {
+      const out = await persistWebchatReply(buildOtpRevokedMessage());
+      return { reply: out, handoff: false, contactName: leadState.name };
+    }
+    if (agentRequiresAuth && !accessStatus.trusted) {
+      const out = await persistWebchatReply(buildOtpEmailRequestCopy());
+      return { reply: out, handoff: false, contactName: leadState.name };
+    }
+
+    const isolatedTickets = await listIsolatedTicketsForRequester({
+      workspaceId: opts.workspaceId,
+      solicitanteId: opts.contactId,
+      contatoAutenticadoId: accessStatus.contatoAutenticadoId ?? null,
+      empreendimentoId: accessStatus.empreendimentoId ?? activeEmpId,
+    });
+    const out = await persistWebchatReply(formatIsolatedTicketsReply(isolatedTickets));
+    return { reply: out, handoff: false, contactName: leadState.name };
+  }
 
   const turnPolicyEval = evaluateTurnPolicy({
     policy: conversationPolicy,
@@ -284,7 +514,7 @@ export async function handleSiteAgentReply(opts: {
     }
   } else if (agent) {
     try {
-      const prompt = await buildAgentPrompt(agent, opts.userMessage, {
+      const basePrompt = await buildAgentPrompt(agent, opts.userMessage, {
         contactId: opts.contactId,
         conversationId: opts.conversationId,
         contactName: resolvedContactName,
@@ -297,6 +527,8 @@ export async function handleSiteAgentReply(opts: {
           .map((h) => h.content)
           .join(" "),
       });
+      const siteAgentName = agent.name?.trim();
+      const prompt = `${basePrompt}\n\n[ESTILO DE COMUNICAÇÃO — ÍCONES E ASSINATURA]\n- Use ícones/emojis de forma sutil e moderada, SOMENTE quando estiverem dentro do contexto (ex.: 📅 agenda/reunião, ⭐ avaliação, 🏪 loja, 🏬 shopping, 🤝 ou 🙏 agradecimento). NUNCA exagere (máx. 1 a 2 por mensagem).\n- ${siteAgentName ? `Sempre que mencionar o seu próprio nome, destaque-o em negrito: **${siteAgentName}**.` : "Sempre que mencionar o seu próprio nome, destaque-o em negrito (**Nome**)."}`;
 
       rawReply = await generateReply({
         systemPrompt: prompt,
@@ -349,11 +581,80 @@ export async function handleSiteAgentReply(opts: {
     createAppointmentFn: createAppointment,
   });
   rawReply = scheduleProcessed.reply;
+  if (scheduleProcessed.resolvedEmail) {
+    await persistLeadIdentity({ email: scheduleProcessed.resolvedEmail });
+  }
 
   // Extrai dados silenciosos [[LEAD_INFO:...]] emitidos pelo agente e remove marcações ocultas
   const leadTagParsed = extractLeadInfoTag(rawReply);
   rawReply = leadTagParsed.cleanText;
   await persistLeadIdentity(leadTagParsed.extracted);
+
+  // Abertura de chamado via IA no Webchat [[OPEN_TICKET:...]] com `sla_regras` e Seção 5E
+  const openTicketCmd = parseOpenTicketTag(rawReply);
+  if (openTicketCmd) {
+    if (!accessStatus.allowed) {
+      rawReply = buildOtpRevokedMessage();
+    } else if (agentRequiresAuth && !accessStatus.trusted) {
+      rawReply = buildOtpEmailRequestCopy();
+    } else {
+      const resolvedTicketEmpId =
+        (cmsResult.handled ? cmsResult.selectedEmpreendimentoId : null) ??
+        accessStatus.empreendimentoId ??
+        activeEmpId;
+      const slaDetected = await detectSlaRuleForTicket(
+        resolvedTicketEmpId,
+        `${openTicketCmd.subject} ${openTicketCmd.description || ""}`,
+      );
+      try {
+        const createdTicket = await createTicketRecord(
+          opts.workspaceId,
+          {
+            subject: openTicketCmd.subject,
+            description: openTicketCmd.description || null,
+            category: slaDetected.matched ? slaDetected.categoria : "Geral",
+            impact: openTicketCmd.impact,
+            urgency: slaDetected.matched ? slaPrioridadeToUrgency(slaDetected.prioridade) : openTicketCmd.urgency,
+            priority: slaDetected.matched ? slaPrioridadeToTicketPriority(slaDetected.prioridade) : undefined,
+            channel: "webchat",
+            contactId: opts.contactId,
+            conversationId: opts.conversationId,
+            requesterName: accessStatus.nome || resolvedContactName || resolvedContactEmail || "Solicitante Webchat",
+            requesterEmail: resolvedContactEmail,
+            type: "incident",
+          },
+          { source: "ai" },
+        );
+
+        await db
+          .from("tickets")
+          .update({
+            empreendimento_id: resolvedTicketEmpId,
+            solicitante_id: accessStatus.contatoAutenticadoId ?? null,
+            sla_regra_id: slaDetected.regra?.id ?? null,
+            origem_ia: true,
+            prazo_sla_horas: slaDetected.prazoHorasSla,
+          })
+          .eq("id", createdTicket.id);
+
+        const ticketNotice = formatTicketConfirmationCopy({
+          ticketNumber: createdTicket.number,
+          categoria: slaDetected.categoria,
+          slaMatched: slaDetected.matched,
+          prazoTexto: slaDetected.prazoTexto,
+          prioridade: slaDetected.prioridade,
+          empreendimentoNome: cmsResult.handled ? cmsResult.telemetry?.empreendimento_nome : null,
+          unidadeIdentificacao: accessStatus.unidadeIdentificacao ?? resolvedCompanyName ?? null,
+        });
+        rawReply = openTicketCmd.cleanReply
+          ? `${openTicketCmd.cleanReply}\n\n${ticketNotice}`
+          : ticketNotice;
+      } catch (err) {
+        console.error("[site-agent-reply] Falha ao abrir chamado via webchat:", err);
+        rawReply = openTicketCmd.cleanReply;
+      }
+    }
+  }
 
   rawReply = extractQualifyTags(rawReply).cleanText;
   rawReply = rawReply
@@ -365,9 +666,13 @@ export async function handleSiteAgentReply(opts: {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  if (!aiUnavailable && rawReply && !scheduleProcessed.scheduled) {
+  if (!aiUnavailable && rawReply && !scheduleProcessed.scheduled && !openTicketCmd) {
     const budget = cmsResult.appliedMaxChars ?? turnPolicyEval.maxChars;
     rawReply = enforceCharacterBudget(rawReply, budget);
+  }
+
+  if (rawReply) {
+    rawReply = formatMessageForChannel("webchat", rawReply);
   }
 
   if (rawReply) {
@@ -413,10 +718,16 @@ export async function handleSiteAgentReply(opts: {
     }
   }
 
+  const identifiedLead = buildIdentifiedLead(leadState.name, leadState.email);
+  const isRatingPrompt = !aiUnavailable && isRatingPromptReply(rawReply);
+
   return {
     reply: rawReply || null,
     handoff: aiUnavailable,
     contactName: leadState.name,
+    contactEmail: leadState.email,
+    identifiedLead,
+    isRatingPrompt,
     ...(aiUnavailable ? { aiUnavailable: true, fallbackContact } : {}),
   };
 }

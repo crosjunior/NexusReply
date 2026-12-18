@@ -177,6 +177,8 @@ async function ensureKnowledgeBase(opts: {
     .eq("name", opts.name)
     .maybeSingle();
 
+  const tipoBase = opts.escopo === "empreendimento" ? "empresa_assunto" : opts.escopo;
+
   if (existing?.id) {
     await db
       .from("knowledge_bases")
@@ -184,6 +186,7 @@ async function ensureKnowledgeBase(opts: {
         category: opts.category,
         objective: opts.objective,
         escopo: opts.escopo,
+        tipo_base: tipoBase,
         empreendimento_id: opts.empreendimentoId,
         max_documentos: 30,
         updated_at: new Date().toISOString(),
@@ -200,6 +203,7 @@ async function ensureKnowledgeBase(opts: {
       category: opts.category,
       objective: opts.objective,
       escopo: opts.escopo,
+      tipo_base: tipoBase,
       empreendimento_id: opts.empreendimentoId,
       max_documentos: 30,
     })
@@ -335,6 +339,10 @@ async function upsertAiAgent(spec: {
   instructions: string;
   knowledgeBaseIds: string[];
   channels: string[];
+  empreendimentosAtendidos?: string[];
+  modoOperacao?: "visitante" | "comercial_agendamento" | "suporte_chamados" | "hibrido";
+  exigeAutenticacaoChamados?: boolean;
+  canaisVinculados?: Array<{ canal: string; ativo: boolean }>;
   areaGuardrail?: string;
   modeloIa?: string | null;
   changeSummary: string;
@@ -391,6 +399,10 @@ async function upsertAiAgent(spec: {
     draft: null,
   };
 
+  const canaisVinculados = (
+    spec.canaisVinculados ?? spec.channels.map((canal) => ({ canal, ativo: true }))
+  ).slice(0, 5);
+
   const payload = {
     workspace_id: WORKSPACE_ID,
     name: spec.name,
@@ -405,6 +417,10 @@ async function upsertAiAgent(spec: {
     instructions: spec.instructions,
     knowledge_base_ids: spec.knowledgeBaseIds.slice(0, 5),
     channels: spec.channels,
+    empreendimentos_atendidos: spec.empreendimentosAtendidos ?? [],
+    modo_operacao: spec.modoOperacao ?? "visitante",
+    exige_autenticacao_chamados: spec.exigeAutenticacaoChamados ?? false,
+    canais_vinculados: canaisVinculados,
     guardrails: nextGuardrails,
     status: "active",
     updated_at: nowIso,
@@ -434,6 +450,198 @@ async function replaceImportedCmsCollection(
   if (rows.length > 0) {
     const { error } = await db.from(table).insert(rows);
     if (error) throw new Error(`Erro ao inserir em ${table}: ${error.message}`);
+  }
+}
+
+interface SlaRegraTemplate {
+  categoria: string;
+  palavras_chave: string[];
+  prioridade: "critica" | "alta" | "media" | "baixa";
+  prazo_texto: string;
+  prazo_horas_sla: number;
+  regime_atendimento: "24h" | "horario_comercial";
+}
+
+const SLA_SHOPPING_TEMPLATE: SlaRegraTemplate[] = [
+  {
+    categoria: "Emergência / Segurança / Incêndio",
+    palavras_chave: ["incendio", "incêndio", "fogo", "fumaca", "fumaça", "gas", "gás", "vazamento de gas", "curto-circuito", "curto circuito", "alarme", "brigada", "bombeiro", "seguranca", "segurança", "emergencia", "emergência", "evacuacao", "evacuação", "sprinkler"],
+    prioridade: "critica",
+    prazo_texto: "atendimento imediato (até 30 minutos)",
+    prazo_horas_sla: 0.5,
+    regime_atendimento: "24h",
+  },
+  {
+    categoria: "Elétrica / Falta de Energia",
+    palavras_chave: ["eletrica", "elétrica", "energia", "sem luz", "falta de luz", "apagao", "apagão", "disjuntor", "quadro eletrico", "quadro elétrico", "tomada", "lampada", "lâmpada", "iluminacao", "iluminação", "voltagem", "220v", "110v"],
+    prioridade: "alta",
+    prazo_texto: "até 2 horas",
+    prazo_horas_sla: 2,
+    regime_atendimento: "horario_comercial",
+  },
+  {
+    categoria: "Hidráulica / Vazamentos",
+    palavras_chave: ["hidraulica", "hidráulica", "vazamento", "vazando", "agua", "água", "cano", "esgoto", "entupimento", "entupido", "infiltracao", "infiltração", "goteira", "torneira", "ralo", "banheiro", "pia"],
+    prioridade: "alta",
+    prazo_texto: "até 2 horas",
+    prazo_horas_sla: 2,
+    regime_atendimento: "horario_comercial",
+  },
+  {
+    categoria: "Ar-Condicionado / Climatização",
+    palavras_chave: ["ar-condicionado", "ar condicionado", "climatizacao", "climatização", "calor", "frio", "temperatura", "gelando", "ventilacao", "ventilação", "exaustao", "exaustão", "fancoil", "chiller"],
+    prioridade: "media",
+    prazo_texto: "até 4 horas",
+    prazo_horas_sla: 4,
+    regime_atendimento: "horario_comercial",
+  },
+  {
+    categoria: "Manutenção Predial / Limpeza / Infraestrutura",
+    palavras_chave: ["manutencao", "manutenção", "predial", "limpeza", "piso", "porta", "fechadura", "vidro", "parede", "teto", "gesso", "pintura", "elevador", "escada rolante", "infraestrutura", "reparo", "conserto"],
+    prioridade: "media",
+    prazo_texto: "até 24 horas",
+    prazo_horas_sla: 24,
+    regime_atendimento: "horario_comercial",
+  },
+  {
+    categoria: "Logística / Docas / Administrativo",
+    palavras_chave: ["logistica", "logística", "doca", "docas", "carga", "descarga", "entrega", "fornecedor", "autorizacao", "autorização", "obra", "reforma", "administracao", "administração", "cracha", "crachá", "estacionamento", "boleto", "contrato"],
+    prioridade: "baixa",
+    prazo_texto: "até 48 horas",
+    prazo_horas_sla: 48,
+    regime_atendimento: "horario_comercial",
+  },
+];
+
+const SLA_CORPORATE_24H_TEMPLATE: SlaRegraTemplate[] = [
+  {
+    categoria: "Emergência Predial / Segurança 24h",
+    palavras_chave: ["emergencia", "emergência", "incendio", "incêndio", "fogo", "fumaca", "fumaça", "gas", "gás", "alarme", "brigada", "seguranca", "segurança", "invasao", "invasão", "socorro", "sprinkler", "curto"],
+    prioridade: "critica",
+    prazo_texto: "atendimento imediato (até 15 minutos)",
+    prazo_horas_sla: 0.25,
+    regime_atendimento: "24h",
+  },
+  {
+    categoria: "Elevadores / Controle de Acesso / Catracas",
+    palavras_chave: ["elevador", "elevadores", "preso no elevador", "catraca", "catracas", "acesso", "portaria", "cracha", "crachá", "biometria", "reconhecimento facial", "cancelas", "garagem", "heliponto"],
+    prioridade: "critica",
+    prazo_texto: "até 1 hora",
+    prazo_horas_sla: 1,
+    regime_atendimento: "24h",
+  },
+  {
+    categoria: "Elétrica / Gerador / Nobreak",
+    palavras_chave: ["eletrica", "elétrica", "energia", "gerador", "nobreak", "sem luz", "falta de energia", "disjuntor", "quadro", "tomada", "iluminacao", "iluminação", "apagao", "apagão"],
+    prioridade: "alta",
+    prazo_texto: "até 1 hora",
+    prazo_horas_sla: 1,
+    regime_atendimento: "24h",
+  },
+  {
+    categoria: "Hidráulica / Vazamentos / Infiltração",
+    palavras_chave: ["hidraulica", "hidráulica", "vazamento", "vazando", "agua", "água", "infiltracao", "infiltração", "cano", "esgoto", "entupimento", "entupido", "goteira", "copa", "banheiro"],
+    prioridade: "alta",
+    prazo_texto: "até 2 horas",
+    prazo_horas_sla: 2,
+    regime_atendimento: "24h",
+  },
+  {
+    categoria: "Climatização / Ar-Condicionado Central",
+    palavras_chave: ["ar-condicionado", "ar condicionado", "climatizacao", "climatização", "temperatura", "calor", "frio", "chiller", "fancoil", "vrf", "ventilacao", "ventilação"],
+    prioridade: "media",
+    prazo_texto: "até 4 horas",
+    prazo_horas_sla: 4,
+    regime_atendimento: "24h",
+  },
+  {
+    categoria: "Manutenção Predial / Limpeza / Concierge",
+    palavras_chave: ["manutencao", "manutenção", "limpeza", "concierge", "sala", "laje", "porta", "vidro", "piso", "reparo", "pintura", "auditorio", "auditório", "business center", "mudanca", "mudança", "entrega", "administrativo"],
+    prioridade: "baixa",
+    prazo_texto: "até 24 horas",
+    prazo_horas_sla: 24,
+    regime_atendimento: "horario_comercial",
+  },
+];
+
+async function seedSlaRegras(empreendimentoId: string, template: "shopping" | "corporate_24h") {
+  const rules = template === "corporate_24h" ? SLA_CORPORATE_24H_TEMPLATE : SLA_SHOPPING_TEMPLATE;
+  const { data: existing } = await db
+    .from("sla_regras")
+    .select("categoria")
+    .eq("empreendimento_id", empreendimentoId);
+
+  const existingKeys = new Set(
+    (existing ?? []).map((row) => String(row.categoria ?? "").trim().toLowerCase()),
+  );
+
+  const toInsert = rules
+    .filter((r) => !existingKeys.has(r.categoria.trim().toLowerCase()))
+    .map((r) => ({
+      workspace_id: WORKSPACE_ID,
+      empreendimento_id: empreendimentoId,
+      categoria: r.categoria,
+      palavras_chave: r.palavras_chave,
+      prioridade: r.prioridade,
+      prazo_texto: r.prazo_texto,
+      prazo_horas_sla: r.prazo_horas_sla,
+      regime_atendimento: r.regime_atendimento,
+      ativo: true,
+    }));
+
+  if (toInsert.length > 0) {
+    const { error } = await db.from("sla_regras").insert(toInsert);
+    if (error) throw new Error(`Erro ao semear sla_regras (${empreendimentoId}): ${error.message}`);
+  }
+}
+
+async function seedConfigCustosAtendimento(empreendimentoId: string) {
+  const defaults = [
+    {
+      cargo: "Atendente SAC / Visitante",
+      tipo_atendimento: "sac_visitante",
+      custo_hora: 25,
+      minutos_poupados: 4,
+    },
+    {
+      cargo: "Analista Comercial / Vendas",
+      tipo_atendimento: "comercial_vendas",
+      custo_hora: 45,
+      minutos_poupados: 8,
+    },
+    {
+      cargo: "Assistente de Manutenção / Operações",
+      tipo_atendimento: "manutencao_operacoes",
+      custo_hora: 35,
+      minutos_poupados: 6,
+    },
+  ] as const;
+
+  const { data: existing } = await db
+    .from("config_custos_atendimento")
+    .select("tipo_atendimento")
+    .eq("workspace_id", WORKSPACE_ID)
+    .eq("empreendimento_id", empreendimentoId);
+
+  const existingTypes = new Set((existing ?? []).map((row) => String(row.tipo_atendimento ?? "")));
+
+  const toInsert = defaults
+    .filter((d) => !existingTypes.has(d.tipo_atendimento))
+    .map((d) => ({
+      workspace_id: WORKSPACE_ID,
+      empreendimento_id: empreendimentoId,
+      cargo: d.cargo,
+      tipo_atendimento: d.tipo_atendimento,
+      custo_hora: d.custo_hora,
+      minutos_poupados: d.minutos_poupados,
+      ativo: true,
+    }));
+
+  if (toInsert.length > 0) {
+    const { error } = await db.from("config_custos_atendimento").insert(toInsert);
+    if (error) {
+      throw new Error(`Erro ao semear config_custos_atendimento (${empreendimentoId}): ${error.message}`);
+    }
   }
 }
 
@@ -1333,6 +1541,14 @@ O **Grupo Mendes** possui mais de 50 anos de história na Baixada Santista e Lit
     objectiveDescription: "Responder com agilidade e simpatia sobre lojas, gastronomia, horários, cinema, Praça Pet, eventos e serviços do Praiamar Shopping.",
     knowledgeBaseIds: [GLOBAL_KB_ID, praiamarKbId],
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [praiamarId],
+    modoOperacao: "hibrido",
+    exigeAutenticacaoChamados: true,
+    canaisVinculados: [
+      { canal: "whatsapp", ativo: true },
+      { canal: "instagram", ativo: true },
+      { canal: "webchat", ativo: true },
+    ],
     areaGuardrail: "public",
     changeSummary: "Criação inicial — Concierge Praiamar Shopping",
     instructions: `Você é a Marina, concierge digital oficial do Praiamar Shopping (Rua Alexandre Martins, 80 — Aparecida, Santos/SP).
@@ -1359,6 +1575,14 @@ Diretrizes de Atendimento:
     objectiveDescription: "Orientar sobre os 4 pisos de lojas, horários, estacionamento/passarela, Cine Roxy e campanhas promocionais do Brisamar Shopping.",
     knowledgeBaseIds: [GLOBAL_KB_ID, brisamarKbId],
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [brisamarId],
+    modoOperacao: "hibrido",
+    exigeAutenticacaoChamados: true,
+    canaisVinculados: [
+      { canal: "whatsapp", ativo: true },
+      { canal: "instagram", ativo: true },
+      { canal: "webchat", ativo: true },
+    ],
     areaGuardrail: "public",
     changeSummary: "Criação inicial — Concierge Brisamar Shopping",
     instructions: `Você é a Clara, concierge digital oficial do Brisamar Shopping (Rua Frei Gaspar, 365 — Centro, São Vicente/SP).
@@ -1384,6 +1608,14 @@ Diretrizes de Atendimento:
     objectiveDescription: "Apresentar os 42.000 m² de ABL, mix confirmado em 3 pavimentos na Av. Pres. Kennedy 9001 e conduzir interessados em lojas.",
     knowledgeBaseIds: [GLOBAL_KB_ID, villamarKbId],
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [villamarId],
+    modoOperacao: "comercial_agendamento",
+    exigeAutenticacaoChamados: false,
+    canaisVinculados: [
+      { canal: "whatsapp", ativo: true },
+      { canal: "instagram", ativo: true },
+      { canal: "webchat", ativo: true },
+    ],
     areaGuardrail: "commercial",
     changeSummary: "Criação inicial — Especialista Shopping Villamar",
     instructions: `Você é a Helena, especialista oficial do Shopping Villamar (Av. Presidente Kennedy, 9001 — Vila Mirim, Praia Grande/SP), novo empreendimento do Grupo Mendes.
@@ -1405,6 +1637,14 @@ Diretrizes de Atendimento:
     objectiveDescription: "Orientar visitantes e executivos sobre acesso 24h, heliponto, Business Center, salas de 31,10 m² a 1.790,75 m² e abrir chamados prediais.",
     knowledgeBaseIds: [GLOBAL_KB_ID, corporateKbId],
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [corporateId],
+    modoOperacao: "suporte_chamados",
+    exigeAutenticacaoChamados: true,
+    canaisVinculados: [
+      { canal: "whatsapp", ativo: true },
+      { canal: "instagram", ativo: true },
+      { canal: "webchat", ativo: true },
+    ],
     areaGuardrail: "relationship",
     changeSummary: "Criação inicial — Concierge Praiamar Corporate",
     instructions: `Você é o Lucas, concierge digital do Praiamar Corporate (Alameda Armênio Mendes, 66 — Aparecida, Santos/SP).
@@ -1427,6 +1667,9 @@ Diretrizes de Atendimento:
     objectiveDescription: "Atender demandas comerciais e de expansão com explicação clara de CDU, Custo de Ocupação e agendamento na agenda corporativa.",
     knowledgeBaseIds: fiveBases,
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [praiamarId, brisamarId, villamarId, corporateId],
+    modoOperacao: "comercial_agendamento",
+    exigeAutenticacaoChamados: false,
     areaGuardrail: "commercial",
     changeSummary: "Criação inicial — Especialista Comercial Multi-Unidade",
     instructions: `Você é o Ricardo, consultor especialista em expansão comercial do Grupo Mendes (Shopping Villamar, Praiamar Shopping, Brisamar Shopping e Praiamar Corporate).
@@ -1448,6 +1691,9 @@ Diretrizes Comerciais:
     objectiveDescription: "Triar ocorrências de elétrica, hidráulica, bombeiros/segurança, manutenção predial e logística abrindo chamado oficial.",
     knowledgeBaseIds: fiveBases,
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [praiamarId, brisamarId, villamarId, corporateId],
+    modoOperacao: "suporte_chamados",
+    exigeAutenticacaoChamados: true,
     areaGuardrail: "relationship",
     changeSummary: "Criação inicial — Suporte Operacional & Chamados B2B",
     instructions: `Você é o Bruno, especialista de relacionamento B2B e suporte operacional do Grupo Mendes.
@@ -1471,6 +1717,9 @@ Diretrizes para Ocorrências e Chamados:
     objectiveDescription: "Atender 24/7 com memória contínua entre os 4 empreendimentos (Praiamar, Brisamar, Villamar e Praiamar Corporate) usando a fonte única do CMS.",
     knowledgeBaseIds: fiveBases,
     channels: ["whatsapp", "instagram", "webchat"],
+    empreendimentosAtendidos: [praiamarId, brisamarId, villamarId, corporateId],
+    modoOperacao: "hibrido",
+    exigeAutenticacaoChamados: true,
     changeSummary: "v3 — Orquestradora Multi-Unidade com bases isoladas e delegação inteligente",
     instructions: `Você é a Sofia, assistente virtual inteligente e orquestradora oficial do Grupo Mendes (Praiamar Shopping, Brisamar Shopping, Shopping Villamar e Praiamar Corporate).
 
@@ -1487,6 +1736,17 @@ Regras Essenciais:
     db.from("empreendimentos").update({ base_conhecimento_padrao_id: brisamarKbId, agente_customizado_id: claraId }).eq("id", brisamarId),
     db.from("empreendimentos").update({ base_conhecimento_padrao_id: villamarKbId, agente_customizado_id: helenaId }).eq("id", villamarId),
     db.from("empreendimentos").update({ base_conhecimento_padrao_id: corporateKbId, agente_customizado_id: lucasId }).eq("id", corporateId),
+  ]);
+
+  // 5b. Seeds idempotentes de sla_regras (Shopping + Corporate 24h) e config_custos_atendimento
+  await Promise.all([
+    seedSlaRegras(praiamarId, "shopping"),
+    seedSlaRegras(brisamarId, "shopping"),
+    seedSlaRegras(corporateId, "corporate_24h"),
+    seedConfigCustosAtendimento(praiamarId),
+    seedConfigCustosAtendimento(brisamarId),
+    seedConfigCustosAtendimento(villamarId),
+    seedConfigCustosAtendimento(corporateId),
   ]);
 
   // 6. Fixa Sofia como agente padrão no canal WhatsApp Evolution ativo para não alterar a entrada atual

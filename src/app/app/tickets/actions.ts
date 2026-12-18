@@ -5,7 +5,12 @@ import { admin } from "@/lib/supabase/admin";
 import { assertCan, fail, getCrmContext, type ActionResult, type CrmContext } from "@/lib/crm/context";
 import { canMutateCompany } from "@/lib/company/rules";
 import { logAudit, notify } from "@/lib/crm/audit";
-import { createTicketRecord, type NewTicketInput } from "@/lib/crm/tickets-server";
+import {
+  canAccessTicketEmpreendimento,
+  createTicketRecord,
+  getTicketEmpreendimentoScope,
+  type NewTicketInput,
+} from "@/lib/crm/tickets-server";
 import { runAutomations } from "@/lib/crm/automation-runner";
 import { businessHoursFrom } from "@/lib/crm/defaults";
 import {
@@ -36,6 +41,14 @@ function isWritableWorkspace(ctx: CrmContext, wsId: string): boolean {
   return wsId === ctx.workspaceId && !ctx.isReadOnlyGroupViewer;
 }
 
+async function resolveTicketEmpScope(ctx: CrmContext, workspaceId: string) {
+  return getTicketEmpreendimentoScope(workspaceId, ctx.userId, {
+    isSuperAdmin: ctx.isSuperAdmin,
+    accessProfile: ctx.profile,
+    isReadOnlyGroupViewer: ctx.isReadOnlyGroupViewer,
+  });
+}
+
 export async function createTicket(
   input: NewTicketInput & { workspaceId?: string },
 ): Promise<ActionResult<{ id: string; number: number }>> {
@@ -46,6 +59,10 @@ export async function createTicket(
     const targetWsId = input.workspaceId?.trim() || ctx.workspaceId;
     if (!isWritableWorkspace(ctx, targetWsId)) {
       return { ok: false, error: "Sem permissão para criar chamados nesta empresa." };
+    }
+    const empScope = await resolveTicketEmpScope(ctx, targetWsId);
+    if (input.empreendimentoId && !canAccessTicketEmpreendimento(empScope, input.empreendimentoId)) {
+      return { ok: false, error: "Sem permissão para criar chamados neste empreendimento." };
     }
     if (input.priority && !ctx.can("tickets", "A") && input.priority === "P1") {
       // atendentes podem abrir P1 pela matriz, mas não forçar manualmente sem permissão
@@ -84,6 +101,10 @@ export async function changeTicketStatus(input: { ticketId: string; status: Tick
     const ticketWsId = String(t.workspace_id || ctx.workspaceId);
     if (!isWritableWorkspace(ctx, ticketWsId)) {
       return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
+    const empScope = await resolveTicketEmpScope(ctx, ticketWsId);
+    if (!canAccessTicketEmpreendimento(empScope, (t as { empreendimento_id?: string | null }).empreendimento_id)) {
+      return { ok: false, error: "Sem permissão para alterar chamados deste empreendimento." };
     }
     const from = t.status as TicketStatus;
     const err = validateTransition(from, input.status, { solution: input.solution ?? t.solution, reason: input.reason });
@@ -153,6 +174,10 @@ export async function changeTicketPriority(input: { ticketId: string; priority: 
     if (!isWritableWorkspace(ctx, ticketWsId)) {
       return { ok: false, error: "Sem permissão de alteração nesta empresa." };
     }
+    const empScope = await resolveTicketEmpScope(ctx, ticketWsId);
+    if (!canAccessTicketEmpreendimento(empScope, (t as { empreendimento_id?: string | null }).empreendimento_id)) {
+      return { ok: false, error: "Sem permissão para alterar chamados deste empreendimento." };
+    }
     if (t.priority === input.priority) return { ok: true };
     const err = validatePriorityChange(t.priority as Priority, input.priority, input.reason);
     if (err) return { ok: false, error: err };
@@ -202,7 +227,7 @@ export async function updateTicketFields(input: { ticketId: string; assignee_use
     const db = admin();
     const { data: t } = await db
       .from("tickets")
-      .select("id, workspace_id, number, assignee_user_id, queue_id")
+      .select("id, workspace_id, number, assignee_user_id, queue_id, empreendimento_id")
       .eq("id", input.ticketId)
       .in("workspace_id", getTicketScopeIds(ctx))
       .maybeSingle();
@@ -210,6 +235,10 @@ export async function updateTicketFields(input: { ticketId: string; assignee_use
     const ticketWsId = String(t.workspace_id || ctx.workspaceId);
     if (!isWritableWorkspace(ctx, ticketWsId)) {
       return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
+    const empScope = await resolveTicketEmpScope(ctx, ticketWsId);
+    if (!canAccessTicketEmpreendimento(empScope, (t as { empreendimento_id?: string | null }).empreendimento_id)) {
+      return { ok: false, error: "Sem permissão para alterar chamados deste empreendimento." };
     }
     const { ticketId, ...rest } = input;
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -237,7 +266,7 @@ export async function addTicketComment(input: { ticketId: string; content: strin
     const db = admin();
     const { data: t } = await db
       .from("tickets")
-      .select("id, workspace_id, number, first_response_at, status, conversation_id")
+      .select("id, workspace_id, number, first_response_at, status, conversation_id, empreendimento_id")
       .eq("id", input.ticketId)
       .in("workspace_id", getTicketScopeIds(ctx))
       .maybeSingle();
@@ -245,6 +274,10 @@ export async function addTicketComment(input: { ticketId: string; content: strin
     const ticketWsId = String(t.workspace_id || ctx.workspaceId);
     if (!isWritableWorkspace(ctx, ticketWsId)) {
       return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
+    const empScope = await resolveTicketEmpScope(ctx, ticketWsId);
+    if (!canAccessTicketEmpreendimento(empScope, (t as { empreendimento_id?: string | null }).empreendimento_id)) {
+      return { ok: false, error: "Sem permissão para alterar chamados deste empreendimento." };
     }
 
     await db.from("ticket_events").insert({
@@ -283,7 +316,7 @@ export async function setTicketCsat(ticketId: string, csat: number): Promise<Act
     const db = admin();
     const { data: t } = await db
       .from("tickets")
-      .select("id, workspace_id")
+      .select("id, workspace_id, empreendimento_id")
       .eq("id", ticketId)
       .in("workspace_id", getTicketScopeIds(ctx))
       .maybeSingle();
@@ -291,6 +324,10 @@ export async function setTicketCsat(ticketId: string, csat: number): Promise<Act
     const ticketWsId = String(t.workspace_id || ctx.workspaceId);
     if (!isWritableWorkspace(ctx, ticketWsId)) {
       return { ok: false, error: "Sem permissão de alteração nesta empresa." };
+    }
+    const empScope = await resolveTicketEmpScope(ctx, ticketWsId);
+    if (!canAccessTicketEmpreendimento(empScope, (t as { empreendimento_id?: string | null }).empreendimento_id)) {
+      return { ok: false, error: "Sem permissão para alterar chamados deste empreendimento." };
     }
     await db.from("tickets").update({ csat }).eq("id", ticketId).eq("workspace_id", ticketWsId);
     revalidateTicket(ticketId);

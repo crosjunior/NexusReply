@@ -255,6 +255,7 @@ export default async function AgentsPage({
       name: String(a.name),
       status: String(a.status),
       areas: normalizeAgentAreas(a.areas, a.area, guardrails.area),
+      channels: Array.isArray(a.channels) ? a.channels.map(String) : [],
       papel: a.papel ? String(a.papel) : null,
       is_default_orchestrator: Boolean(a.is_default_orchestrator),
     };

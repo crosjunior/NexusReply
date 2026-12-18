@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
 import { assertCan, fail, getCrmContext, type ActionResult } from "@/lib/crm/context";
 import { normalizeArea, type ServiceArea } from "@/lib/crm/areas";
+import { AGENT_CHANNEL_LABELS, agentSupportsChannel } from "@/lib/agents/types";
 import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 
 export async function saveChannelRoutingAction(input: {
@@ -24,6 +25,28 @@ export async function saveChannelRoutingAction(input: {
     // Regra multi-área: quando o canal atende mais de 1 área, o Orquestrador Padrão
     // ("Automático por canal" → agent_id = null) é obrigatório e não pode ser alterado.
     const agentId = areas.length > 1 ? null : (input.agentId || null);
+    if (agentId) {
+      const { data: selectedAgent } = await db
+        .from("ai_agents")
+        .select("id, name, channels")
+        .eq("id", agentId)
+        .eq("workspace_id", ctx.workspaceId)
+        .maybeSingle();
+
+      if (!selectedAgent) {
+        return { ok: false, error: "Agente selecionado não encontrado." };
+      }
+
+      const agentChannels = Array.isArray(selectedAgent.channels)
+        ? selectedAgent.channels.map(String)
+        : [];
+      if (!agentSupportsChannel(agentChannels, input.channel)) {
+        return {
+          ok: false,
+          error: `O agente "${selectedAgent.name}" não está habilitado para atender o canal ${AGENT_CHANNEL_LABELS[input.channel]}. Ative este canal na página do agente primeiro.`,
+        };
+      }
+    }
     const empreendimentoId = input.empreendimentoId || null;
     const routingKey = input.channel === "webchat" ? "webchat" : input.accountId;
 

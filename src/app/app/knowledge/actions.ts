@@ -12,7 +12,7 @@ import {
 } from "@/lib/knowledge/parser";
 import { crawlWebsiteRecursive } from "@/lib/knowledge/web-crawler";
 import { knowledgeArchiveCutoff, knowledgeLimitMessage, KNOWLEDGE_RESTORE_DAYS } from "@/lib/knowledge/limits";
-import type { DocumentSourceType } from "@/lib/knowledge/types";
+import type { DocumentSourceType, KnowledgeBaseTipo } from "@/lib/knowledge/types";
 import { findTextMatches, type TextMatch } from "@/lib/knowledge/text-search";
 import {
   detectKnowledgeDivergences,
@@ -34,6 +34,14 @@ export async function createKnowledgeBase(formData: FormData): Promise<void> {
   const category = String(formData.get("category") ?? "Geral").trim() || "Geral";
   const description = String(formData.get("description") ?? "").trim() || null;
   const objective = String(formData.get("objective") ?? "").trim() || null;
+  const rawTipoBase = String(formData.get("tipo_base") ?? "").trim();
+  const tipoBase: KnowledgeBaseTipo =
+    rawTipoBase === "empresa_assunto" || rawTipoBase === "sazonal" ? rawTipoBase : "global";
+  const dataInicioVigencia = String(formData.get("data_inicio_vigencia") ?? "").trim() || null;
+  const dataFimVigencia = String(formData.get("data_fim_vigencia") ?? "").trim() || null;
+  const empreendimentoId = String(formData.get("empreendimento_id") ?? "").trim() || null;
+  const escopo: KnowledgeEscopo =
+    tipoBase === "sazonal" ? "sazonal" : tipoBase === "empresa_assunto" ? "empreendimento" : "global";
 
   if (!name) return;
 
@@ -46,6 +54,11 @@ export async function createKnowledgeBase(formData: FormData): Promise<void> {
       category,
       description,
       objective,
+      tipo_base: tipoBase,
+      escopo,
+      empreendimento_id: tipoBase === "global" ? null : empreendimentoId,
+      data_inicio_vigencia: dataInicioVigencia,
+      data_fim_vigencia: dataFimVigencia,
     })
     .select("id")
     .single();
@@ -77,6 +90,8 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
   const sourceType = (String(formData.get("sourceType") ?? "txt").trim()) as DocumentSourceType;
   const content = String(formData.get("content") ?? "").trim();
   const url = String(formData.get("url") ?? "").trim() || null;
+  const dataInicioVigencia = String(formData.get("data_inicio_vigencia") ?? "").trim() || null;
+  const dataFimVigencia = String(formData.get("data_fim_vigencia") ?? "").trim() || null;
 
   if (!baseId || !title) return;
 
@@ -125,6 +140,8 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
       content_json: parsed.contentJson,
       chunks_count: parsed.chunks.length,
       status: "ready",
+      data_inicio_vigencia: dataInicioVigencia,
+      data_fim_vigencia: dataFimVigencia,
     })
     .select("id")
     .single();
@@ -164,6 +181,8 @@ export async function importKnowledgeItemAction(data: {
     content?: string;
     url?: string;
     fileSize?: number;
+    dataInicioVigencia?: string | null;
+    dataFimVigencia?: string | null;
   };
 }): Promise<{ ok: boolean; count: number; error?: string; limitReached?: boolean }> {
   const ctx = await getCrmContext();
@@ -229,6 +248,8 @@ export async function importKnowledgeItemAction(data: {
         content_json: parsed.contentJson,
         chunks_count: parsed.chunks.length,
         status: "ready",
+        ...(item.dataInicioVigencia !== undefined ? { data_inicio_vigencia: item.dataInicioVigencia || null } : {}),
+        ...(item.dataFimVigencia !== undefined ? { data_fim_vigencia: item.dataFimVigencia || null } : {}),
       })
       .select("id")
       .single();
@@ -810,6 +831,8 @@ export async function updateKnowledgeDocument(input: {
   baseId: string;
   title: string;
   content: string;
+  dataInicioVigencia?: string | null;
+  dataFimVigencia?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const ctx = await getCrmContext();
   if (!ctx.can("knowledge", "U")) {
@@ -843,6 +866,8 @@ export async function updateKnowledgeDocument(input: {
       file_size: content.length,
       content_json: parsed.contentJson,
       chunks_count: parsed.chunks.length,
+      ...(input.dataInicioVigencia !== undefined ? { data_inicio_vigencia: input.dataInicioVigencia || null } : {}),
+      ...(input.dataFimVigencia !== undefined ? { data_fim_vigencia: input.dataFimVigencia || null } : {}),
       updated_at: new Date().toISOString(),
     })
     .eq("id", input.docId)
@@ -900,6 +925,8 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
   const title = String(formData.get("title") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const imageUrlInput = String(formData.get("imageUrl") ?? "").trim();
+  const dataInicioVigencia = String(formData.get("data_inicio_vigencia") ?? "").trim() || null;
+  const dataFimVigencia = String(formData.get("data_fim_vigencia") ?? "").trim() || null;
   const file = formData.get("file") as File | null;
 
   if (!baseId) return { ok: false, error: "Base inválida." };
@@ -953,6 +980,8 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
       content_json: parsed.contentJson,
       chunks_count: parsed.chunks.length,
       status: "ready",
+      data_inicio_vigencia: dataInicioVigencia,
+      data_fim_vigencia: dataFimVigencia,
     })
     .select("id")
     .single();
@@ -989,17 +1018,31 @@ export async function updateKnowledgeBaseScopeAction(input: {
   baseId: string;
   escopo: KnowledgeEscopo;
   empreendimentoId: string | null;
+  tipoBase?: KnowledgeBaseTipo;
+  dataInicioVigencia?: string | null;
+  dataFimVigencia?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const ctx = await getCrmContext();
   if (!ctx.can("knowledge", "U")) {
     return { ok: false, error: "Seu perfil de acesso não permite alterar o escopo da base." };
   }
   const { workspaceId } = await requireSession();
+  const resolvedTipoBase: KnowledgeBaseTipo =
+    input.tipoBase ??
+    (input.escopo === "sazonal"
+      ? "sazonal"
+      : input.escopo === "empreendimento"
+        ? "empresa_assunto"
+        : "global");
+
   const { error } = await admin()
     .from("knowledge_bases")
     .update({
       escopo: input.escopo,
+      tipo_base: resolvedTipoBase,
       empreendimento_id: input.escopo === "global" ? null : input.empreendimentoId || null,
+      ...(input.dataInicioVigencia !== undefined ? { data_inicio_vigencia: input.dataInicioVigencia || null } : {}),
+      ...(input.dataFimVigencia !== undefined ? { data_fim_vigencia: input.dataFimVigencia || null } : {}),
       updated_at: new Date().toISOString(),
     })
     .eq("id", input.baseId)

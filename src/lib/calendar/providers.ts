@@ -173,7 +173,10 @@ export async function ensureValidCalendarAccessToken(conn: StoredCalendarConn): 
       }),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.error("[calendar/providers] Google OAuth refresh_token falhou: HTTP", res.status);
+      return null;
+    }
     const json = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
     newAccessToken = json.access_token ?? null;
     newRefreshToken = json.refresh_token ?? null;
@@ -191,7 +194,10 @@ export async function ensureValidCalendarAccessToken(conn: StoredCalendarConn): 
       }),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.error("[calendar/providers] Google OAuth refresh_token falhou: HTTP", res.status);
+      return null;
+    }
     const json = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
     newAccessToken = json.access_token ?? null;
     newRefreshToken = json.refresh_token ?? null;
@@ -312,7 +318,11 @@ export async function createProviderEvent(
       body: JSON.stringify(body),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      console.error("[calendar/providers] Google Calendar createEvent falhou:", res.status, errBody.slice(0, 300));
+      return null;
+    }
     const data = (await res.json()) as {
       id: string;
       hangoutLink?: string;
@@ -343,7 +353,11 @@ export async function createProviderEvent(
     }),
     cache: "no-store",
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    console.error("[calendar/providers] Microsoft Graph createEvent falhou:", res.status, errBody.slice(0, 300));
+    return null;
+  }
   const data = (await res.json()) as {
     id: string;
     onlineMeeting?: { joinUrl?: string };

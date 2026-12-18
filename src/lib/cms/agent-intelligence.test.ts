@@ -677,6 +677,11 @@ describe("Inteligência do Agente — 4. Agendamento inteligente, anti-repetiç�
       appUrl: "https://app.example.com",
       createAppointmentFn: mockCreate,
       hasRecentAppointmentFn: async () => null,
+      sendInviteEmailFn: vi.fn().mockResolvedValue({
+        sent: true,
+        provider: "resend",
+        recipients: ["carlos@cliente.com"],
+      }),
     });
 
     expect(processed.scheduled).toBe(true);

@@ -1,21 +1,34 @@
 import { z } from "zod";
 
-export const PublicLeadPayloadSchema = z.object({
-  publicKey: z.string().trim().min(8).max(120).optional(),
-  name: z.string().trim().min(2, "Informe seu nome.").max(120),
-  phone: z.string().trim().min(8, "Informe um telefone válido.").max(30),
-  email: z.string().trim().email("E-mail inválido.").max(160).optional().or(z.literal("")),
-  interest: z.string().trim().min(2, "Informe seu interesse.").max(200),
-  unit: z.string().trim().max(120).optional().or(z.literal("")),
-  source: z.string().trim().min(2).max(60).default("site"),
-  lgpdConsent: z.literal(true, { message: "O consentimento LGPD é obrigatório." }),
-  recaptchaToken: z.string().trim().optional(),
-  utm_source: z.string().trim().max(120).optional(),
-  utm_medium: z.string().trim().max(120).optional(),
-  utm_campaign: z.string().trim().max(120).optional(),
-  utm_content: z.string().trim().max(120).optional(),
-  ad_id: z.string().trim().max(120).optional(),
-});
+export const PublicLeadPayloadSchema = z
+  .object({
+    publicKey: z.string().trim().min(8).max(120).optional(),
+    name: z.string().trim().min(2, "Informe seu nome.").max(120),
+    phone: z.string().trim().max(30).optional().or(z.literal("")),
+    email: z.string().trim().email("E-mail inválido.").max(160).optional().or(z.literal("")),
+    company: z.string().trim().max(160).optional().or(z.literal("")),
+    empresa: z.string().trim().max(160).optional().or(z.literal("")),
+    interest: z.string().trim().min(2, "Informe seu interesse.").max(200),
+    unit: z.string().trim().max(120).optional().or(z.literal("")),
+    empreendimento_slug: z.string().trim().max(120).optional().or(z.literal("")),
+    empreendimento_id: z.string().trim().max(64).optional().or(z.literal("")),
+    source: z.string().trim().min(2).max(60).default("site"),
+    lgpdConsent: z.literal(true, { message: "O consentimento LGPD é obrigatório." }),
+    recaptchaToken: z.string().trim().optional(),
+    utm_source: z.string().trim().max(120).optional(),
+    utm_medium: z.string().trim().max(120).optional(),
+    utm_campaign: z.string().trim().max(120).optional(),
+    utm_content: z.string().trim().max(120).optional(),
+    ad_id: z.string().trim().max(120).optional(),
+  })
+  .refine(
+    (data) => {
+      const cleanPhone = (data.phone || "").replace(/\D/g, "");
+      const hasEmail = Boolean(data.email && data.email.includes("@"));
+      return cleanPhone.length >= 8 || hasEmail;
+    },
+    { message: "Informe um telefone válido ou e-mail.", path: ["phone"] },
+  );
 
 export type PublicLeadPayload = z.infer<typeof PublicLeadPayloadSchema>;
 
@@ -95,6 +108,40 @@ export function generateBridgeCode(): string {
     out += chars[Math.floor(Math.random() * chars.length)];
   }
   return out;
+}
+
+/**
+ * Gera código curto único de lead no formato `LD-XXXX`
+ * (4 caracteres maiúsculos excluindo O, I e L para evitar ambiguidade visual).
+ */
+export function generateLeadCode(): string {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let suffix = "";
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `LD-${suffix}`;
+}
+
+/** Monta a mensagem exata da Seção 5F para o botão wa.me iniciado pelo próprio lead. */
+export function buildSection5FWhatsappMessage(
+  nomeEmpreendimento: string,
+  leadCodigo: string,
+): string {
+  const cleanName = (nomeEmpreendimento || "Empreendimento").trim();
+  const cleanCode = (leadCodigo || "").replace(/^#/, "").trim();
+  return `Olá! Acabei de enviar meus dados no site do ${cleanName} e gostaria de receber as informações solicitadas pelo WhatsApp. (Ref: #${cleanCode})`;
+}
+
+/** Formata número brasileiro de WhatsApp e gera URL `https://wa.me/...` com texto pré-preenchido. */
+export function buildSection5FWhatsappUrl(
+  whatsappNumber: string | null | undefined,
+  message: string,
+): string | null {
+  const digits = String(whatsappNumber || "").replace(/\D/g, "");
+  if (digits.length < 10) return null;
+  const full = digits.startsWith("55") ? digits : `55${digits}`;
+  return `https://wa.me/${full}?text=${encodeURIComponent(message)}`;
 }
 
 const INTERNAL_HOST_RE = /^(?:0\.0\.0\.0|127\.0\.0\.1|\[::1\]|::1|localhost)(?::\d+)?$/i;

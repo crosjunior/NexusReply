@@ -30,6 +30,7 @@ export async function GET(
     status: 200,
     headers: {
       ...CORS_HEADERS,
+      "X-Robots-Tag": payload.empreendimento.seo_indexavel ? "index, follow" : "noindex, nofollow",
       "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
     },
   });
