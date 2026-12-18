@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { canAccessEmpreendimento } from "@/lib/cms/permissions";
 import { findCmsSiteBySlug, type CmsApiAuth } from "@/lib/cms-v2/server";
+import { sanitizeStorageUrlsDeep } from "@/lib/supabase/storage-url";
 import { resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 import type { Site } from "@/lib/cms-v2/types";
 import type {
@@ -791,7 +792,7 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
     })
     .map(mapCmsAdItem);
 
-  return {
+  return sanitizeStorageUrlsDeep({
     brand,
     floors,
     nodes,
@@ -799,7 +800,7 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
     stores,
     totems,
     resolvedAds,
-  };
+  });
 }
 
 /** Popula um mapa demonstrativo realista de 2 pisos para testes imediatos no editor e no visitante. */
