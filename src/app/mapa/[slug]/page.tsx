@@ -4,7 +4,8 @@ import { Building2, Film, ImageIcon, Layers, MessageCircle } from "lucide-react"
 import { getPublicMapPayload } from "@/lib/maps/public-map";
 import { InteractiveMapLoader } from "@/components/maps/InteractiveMapLoader";
 import { loadPublicWayfindingPayload } from "@/lib/wayfinding/server";
-import { PublicWayfindingDirectory } from "@/components/wayfinding/PublicWayfindingDirectory";
+import EnterprisePortalHeader from "@/components/portal/EnterprisePortalHeader";
+import Map3DWayfindingViewer from "@/components/wayfinding/Map3DWayfindingViewer";
 
 export const dynamic = "force-dynamic";
 
@@ -46,24 +47,39 @@ export default async function PublicMapPage({
   };
 
   const hasWayfindingIntent = Boolean(
-    pick("origem") || pick("totem") || pick("destino") || pick("device") || pick("modo") === "diretorio",
+    pick("origem") ||
+      pick("totem") ||
+      pick("totem_id") ||
+      pick("destino") ||
+      pick("device") ||
+      pick("modo") === "diretorio" ||
+      pick("modo") === "totem",
   );
 
   if (hasWayfindingIntent) {
     const wfPayload = await loadPublicWayfindingPayload(slug);
     if (wfPayload) {
-      const deviceParam = pick("device");
-      const deviceType: "totem" | "mobile" =
-        deviceParam === "totem" || (Boolean(pick("totem")) && deviceParam !== "mobile") ? "totem" : "mobile";
+      const isTotem =
+        pick("device") === "totem" ||
+        pick("modo") === "totem" ||
+        Boolean(pick("totem_id")) ||
+        (Boolean(pick("totem")) && pick("device") !== "mobile");
 
       return (
-        <PublicWayfindingDirectory
-          payload={wfPayload}
-          initialOriginSlug={pick("origem")}
-          initialTotemCode={pick("totem")}
-          initialDestinationStoreId={pick("destino")}
-          deviceType={deviceType}
-        />
+        <div className="flex flex-col h-dvh w-full overflow-hidden bg-[#f9fafb]">
+          {!isTotem && <EnterprisePortalHeader portalSlug={slug} brand={wfPayload.brand} />}
+          <div className="flex-1 min-h-0 relative">
+            <Map3DWayfindingViewer
+              payload={wfPayload}
+              initialOriginSlug={pick("origem")}
+              initialTotemId={pick("totem_id")}
+              initialTotemCode={pick("totem")}
+              initialDestination={pick("destino")}
+              initialQuery={pick("q")}
+              initialDevice={isTotem ? "totem" : "mobile"}
+            />
+          </div>
+        </div>
       );
     }
   }
@@ -72,7 +88,14 @@ export default async function PublicMapPage({
   if (!payload) {
     const wfFallback = await loadPublicWayfindingPayload(slug);
     if (wfFallback) {
-      return <PublicWayfindingDirectory payload={wfFallback} deviceType="mobile" />;
+      return (
+        <div className="flex flex-col h-dvh w-full overflow-hidden bg-[#f9fafb]">
+          <EnterprisePortalHeader portalSlug={slug} brand={wfFallback.brand} />
+          <div className="flex-1 min-h-0 relative">
+            <Map3DWayfindingViewer payload={wfFallback} initialDevice="web" />
+          </div>
+        </div>
+      );
     }
     notFound();
   }

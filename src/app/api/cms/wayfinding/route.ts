@@ -4,6 +4,7 @@ import {
   loadEnterpriseWayfindingAdminBundle,
   resolveEnterpriseForCmsSite,
   seedDemoWayfindingGraph,
+  seedPraiamar3DFloor,
 } from "@/lib/wayfinding/server";
 
 export const runtime = "nodejs";
@@ -44,9 +45,13 @@ export async function POST(req: NextRequest) {
   const resolved = await resolveEnterpriseForCmsSite(body.site ?? "", auth);
   if (resolved.error) return resolved.error;
 
-  if (body.action === "seed_demo") {
+  if (body.action === "seed_demo" || body.action === "seed_praiamar_3d") {
     try {
-      await seedDemoWayfindingGraph(resolved.data.enterpriseId, resolved.data.brand.slug);
+      if (body.action === "seed_praiamar_3d") {
+        await seedPraiamar3DFloor(resolved.data.enterpriseId, resolved.data.brand.slug);
+      } else {
+        await seedDemoWayfindingGraph(resolved.data.enterpriseId, resolved.data.brand.slug);
+      }
       const bundle = await loadEnterpriseWayfindingAdminBundle(
         resolved.data.enterpriseId,
         resolved.data.brand.slug,

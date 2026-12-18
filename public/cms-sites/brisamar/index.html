@@ -79,7 +79,7 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
   <a class="lg" href="#inicio" aria-label="Brisamar Shopping — início"><img src="/cms-sites/brisamar/img/logo-brisamar-branco.webp" alt="Logo Brisamar Shopping" width="48" height="46"></a>
   <button class="mtg" id="mtg" aria-label="Abrir menu" aria-expanded="false" aria-controls="nav">☰</button>
   <nav class="nav" id="nav" aria-label="Navegação principal">
-   <a href="#sobre">O Brisamar</a><a href="#vantagens">Vantagens</a><a href="#mix">Lojas e Serviços</a><a href="#mapa-virtual">Mapa Virtual</a><a href="#campanhas">Campanhas</a><a href="#grupo">Grupo Mendes</a><a href="#noticias">Notícias</a><a href="#local">Localização</a><a href="#contato">Fale conosco</a>
+   <a href="#sobre">O Brisamar</a><a href="#vantagens">Vantagens</a><a href="/lp/brisamarshopping/lojas">Lojas e Serviços</a><a href="/lp/brisamarshopping/mapa">Mapa Virtual</a><a href="#campanhas">Campanhas</a><a href="#grupo">Grupo Mendes</a><a href="#noticias">Notícias</a><a href="#local">Localização</a><a href="#contato">Fale conosco</a>
   </nav>
   <a class="btn btn-or mg" href="#comercial">Seja nosso parceiro</a>
  </div>
@@ -121,7 +121,7 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
     <p class="lead" data-t="inicio.2">O Brisamar Shopping concentra varejo, serviços públicos, gastronomia e entretenimento em quatro pisos, a uma quadra da praia do Gonzaguinha. Um ativo consolidado com fluxo recorrente, âncoras fortes e o respaldo de 50 anos do Grupo Mendes.</p>
     <div class="cta">
      <a class="btn btn-or mg" href="#comercial" data-t="inicio.3">Quero uma loja ou quiosque →</a>
-     <a class="btn btn-gh mg" href="#mapa-virtual">🗺️ Mapa Virtual</a>
+     <a class="btn btn-gh mg" href="/lp/brisamarshopping/mapa">🗺️ Mapa Virtual</a>
      <a class="btn btn-gh mg" href="#vantagens" data-t="inicio.4">Ver vantagens do ponto</a>
     </div>
    </div>
@@ -214,81 +214,6 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
   <div class="rv"><h2 id="h-vt">Por que operar no Brisamar: <span class="hl" data-t="vantagens.1">vantagens que viram resultado</span></h2>
   <p class="lead" data-t="vantagens.2">Um ponto comercial com demanda cativa, geradores de fluxo permanentes e gestão de um dos grupos mais sólidos do litoral paulista.</p></div>
   <div class="vg" id="vg"></div>
- </div>
-</section>
-
-<style>
-.mx-h{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
-.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:28px 0 18px}
-.tab{min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:700 14px Sora;cursor:pointer;transition:all .25s}
-.tab:hover{border-color:var(--blue)}.tab[aria-selected=true]{background:var(--blue);color:#fff;border-color:var(--blue);box-shadow:0 10px 24px -12px var(--blue)}
-.tab small{opacity:.7;font-weight:600;margin-left:6px}
-.srch{position:relative;width:min(100%,360px)}
-.srch input{width:100%;min-height:48px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 18px 0 46px;font:500 16px Manrope}
-.srch svg{position:absolute;left:16px;top:14px;width:20px;height:20px;color:var(--mute)}
-.lg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:12px}
-.st{display:flex;flex-direction:column;gap:4px;padding:16px 18px;border-radius:16px;background:var(--card);border:1px solid var(--line);transition:transform .25s,box-shadow .25s,border-color .25s;animation:pop .45s both}
-.st:hover{transform:translateY(-4px);border-color:var(--or);box-shadow:0 18px 30px -20px rgba(7,26,77,.5)}
-.st b{font:700 16px Sora}.st .lu{font-size:13px;color:var(--mute)}.st a{font-size:13px;color:var(--blue);text-decoration:none;font-weight:700}
-.st .mv-go{align-self:flex-start;margin-top:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--blue);font:700 12px Manrope,sans-serif;cursor:pointer;transition:background .2s,color .2s,border-color .2s}
-.st .mv-go:hover{background:var(--blue);border-color:var(--blue);color:#fff}
-:root[data-theme=dark] .st .mv-go{color:#8FB0FF}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .st .mv-go{color:#8FB0FF}}
-:root[data-theme=dark] .st a{color:#8FB0FF}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .st a{color:#8FB0FF}}
-@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.98)}}
-.empty{padding:30px;text-align:center;color:var(--mute);border:1px dashed var(--line);border-radius:16px}
-.exp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:56px}
-.ex{position:relative;border-radius:22px;overflow:hidden;min-height:260px;color:#fff;display:flex;align-items:flex-end;text-decoration:none}
-.ex img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform 1s}
-.ex::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 30%,rgba(7,26,77,.92))}
-.ex:hover img{transform:scale(1.08)}
-.ex div{position:relative;z-index:1;padding:22px}.ex h3{color:#fff;margin-bottom:4px}.ex p{margin:0;font-size:14px;color:#d6e0ff}
-@media(max-width:820px){.exp{grid-template-columns:1fr}}
-</style>
-<section class="band" id="mix" aria-labelledby="h-mix">
- <div class="wrap">
-  <div class="mx-h rv">
-   <div><h2 id="h-mix" data-t="mix.1">Mix de lojas e serviços, piso a piso</h2><p class="lead" style="margin:0" data-t="mix.2">Magazines, moda, beleza, tecnologia, serviços públicos, gastronomia e lazer distribuídos para conduzir o fluxo por todo o empreendimento.</p></div>
-   <label class="srch"><span class="sr" style="position:absolute;left:-9999px" data-t="mix.3">Buscar loja</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Buscar loja ou serviço…" autocomplete="off"></label>
-  </div>
-  <div class="tabs" role="tablist" id="tabs" aria-label="Pisos"></div>
-  <div class="lg-grid" id="stores" role="tabpanel" aria-live="polite"></div>
-  <div class="exp">
-   <a class="ex rv" href="#mix"><img src="/cms-sites/brisamar/img/lojas-servicos.webp" alt="Corredores e escadas rolantes do Brisamar Shopping" loading="lazy" data-i="mix.i1"><div><h3 data-t="mix.4">Lojas e Serviços</h3><p data-t="mix.5">Grandes magazines, moda, óticas, telefonia e Poupatempo</p></div></a>
-   <a class="ex rv" href="#mix" data-f="4"><img src="/cms-sites/brisamar/img/praca-alimentacao.webp" alt="Praça de alimentação do Brisamar Shopping" loading="lazy" data-i="mix.i2"><div><h3 data-t="mix.6">Alimentação</h3><p data-t="mix.7">Praça com redes nacionais, restaurantes e palco para eventos</p></div></a>
-   <a class="ex rv" href="#mix" data-f="4"><img src="/cms-sites/brisamar/img/lazer-kart.webp" alt="Pista de kart indoor no Brisamar Shopping" loading="lazy" data-i="mix.i3"><div><h3 data-t="mix.8">Lazer</h3><p data-t="mix.9">Kart, games, Cine Roxy e o melhor entretenimento da Baixada</p></div></a>
-  </div>
- </div>
-</section>
-
-<style>
-.mv{background:linear-gradient(180deg,var(--deep),var(--deep2));color:#fff}
-.mv .lead{color:#c9d5f3}
-.mv-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.mv-shell{margin-top:28px;border-radius:26px;overflow:hidden;border:1px solid rgba(255,255,255,.18);background:#fff;box-shadow:0 32px 70px -28px rgba(0,0,0,.65)}
-.mv-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;background:rgba(7,26,77,.96);border-bottom:1px solid rgba(255,255,255,.12);font-size:13.5px;color:#d6e0ff}
-.mv-bar strong{color:var(--or2)}
-.mv-frame{display:block;width:100%;height:760px;border:0;background:#f8fafc}
-@media(max-width:760px){.mv-frame{height:680px}}
-</style>
-<section class="band mv" id="mapa-virtual" aria-labelledby="h-mv">
- <div class="wrap">
-  <div class="mx-h rv">
-   <div>
-    <h2 id="h-mv">Mapa Virtual e <span class="hl" data-t="mapa-virtual.1">Diretório Interativo</span></h2>
-    <p class="lead" style="margin:0" data-t="mapa-virtual.2">Pesquise lojas, serviços e alimentação nos quatro pisos do Brisamar Shopping e trace a menor rota até o seu destino — inclusive com opção de rota acessível por elevadores.</p>
-   </div>
-   <div class="mv-actions">
-    <a class="btn btn-or" href="/diretorio/brisamar" target="_blank" rel="noopener">Abrir em tela cheia ↗</a>
-    <a class="btn btn-gh" href="/diretorio/brisamar?device=totem" target="_blank" rel="noopener">Modo Totem</a>
-   </div>
-  </div>
-  <div class="mv-shell rv">
-   <div class="mv-bar">
-    <span>📍 <strong>Wayfinding Indoor Brisamar</strong> — informe onde você está e clique em qualquer loja para ver o trajeto passo a passo.</span>
-    <span>♿ Rota acessível disponível</span>
-   </div>
-   <iframe class="mv-frame" id="mv-frame" src="/diretorio/brisamar?embed=1" title="Mapa Virtual Interativo — Brisamar Shopping" loading="lazy" allow="geolocation"></iframe>
-  </div>
  </div>
 </section>
 
@@ -541,7 +466,7 @@ footer h4{color:#fff;font-size:15px}footer ul{list-style:none;padding:0;margin:0
     <a href="https://www.facebook.com/share/1AdL2zGzfE/?mibextid=wwXIfr" aria-label="Facebook"><svg viewBox="0 0 24 24"><path d="M14 8V6.3c0-.8.2-1.3 1.4-1.3H17V2h-2.6C11.4 2 10.4 3.5 10.4 6v2H8v3h2.4v11H14V11h2.7l.4-3z"/></svg></a>
     <a href="https://www.youtube.com/@brisamarshopping8820" aria-label="YouTube"><svg viewBox="0 0 24 24"><path d="M23 7.2a3 3 0 0 0-2.1-2.1C19 4.6 12 4.6 12 4.6s-7 0-8.9.5A3 3 0 0 0 1 7.2 31 31 0 0 0 .6 12 31 31 0 0 0 1 16.8a3 3 0 0 0 2.1 2.1c1.9.5 8.9.5 8.9.5s7 0 8.9-.5a3 3 0 0 0 2.1-2.1 31 31 0 0 0 .4-4.8 31 31 0 0 0-.4-4.8zM9.7 15V9l5.8 3z"/></svg></a>
    </div></div>
-  <div><h4>Navegação</h4><ul><li><a href="#inicio">Home</a></li><li><a href="#grupo">Grupo Mendes e o Brisamar</a></li><li><a href="#mix">Lojas e Serviços</a></li><li><a href="#mapa-virtual">Mapa Virtual</a></li><li><a href="#noticias">Notícias e informações</a></li><li><a href="#contato">Fale conosco</a></li><li><a href="https://brisamarshopping.com.br/trabalhe-conosco/">Trabalhe conosco</a></li><li><a href="https://brisamarshopping.com.br/lgpd/">LGPD – Política de Privacidade</a></li></ul></div>
+  <div><h4>Navegação</h4><ul><li><a href="#inicio">Home</a></li><li><a href="#grupo">Grupo Mendes e o Brisamar</a></li><li><a href="/lp/brisamarshopping/lojas">Lojas e Serviços</a></li><li><a href="/lp/brisamarshopping/mapa">Mapa Virtual</a></li><li><a href="#noticias">Notícias e informações</a></li><li><a href="#contato">Fale conosco</a></li><li><a href="https://brisamarshopping.com.br/trabalhe-conosco/">Trabalhe conosco</a></li><li><a href="https://brisamarshopping.com.br/lgpd/">LGPD – Política de Privacidade</a></li></ul></div>
   <div><h4>Grupo Mendes</h4><ul><li><a href="https://grupomendes.com.br/">grupomendes.com.br</a></li><li><a href="https://praiamarcorporate.com.br/">Praiamar Corporate</a></li><li><a href="https://grupomendes.com.br/praiamar-shopping/">Praiamar Shopping</a></li><li><a href="https://grupomendes.com.br/locacao-disponivel/">Imóveis disponíveis</a></li><li><a href="https://grupomendes.com.br/built-to-suit/">Built to Suit</a></li><li><a href="https://www.intranetmall.com/brisamarshopping/">Portal Brisamar Shopping</a></li></ul></div>
   <div><h4>Atendimento</h4><ul><li><a href="tel:+551335799800">(13) 3579-9800</a></li><li><a href="mailto:recepcao@brisamarshopping.com.br">recepcao@brisamarshopping.com.br</a></li><li>Seg. a sáb.: 10h às 22h</li><li>Domingos: 12h às 22h</li><li>Estacionamento: 07h às 22h</li></ul></div>
  </div>
@@ -577,31 +502,7 @@ const V=[
 ];
 $('#vg').innerHTML=V.map((v,i)=>`<article class="vc rv" style="transition-delay:${(i%4)*80}ms"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ic[v[0]]}</svg></div><h3>${esc(v[1])}</h3><p>${esc(v[2])}</p></article>`).join('');
 
-/* Lojas por piso — conteúdo do site oficial */
-let F=[
- ['1º piso',[['Americanas','101'],['Café Donuts','108','(13) 99183-7935'],['Claro','121'],['Degrau da Fortuna','105'],['Doutor do Sono','','(13) 3329-8233'],['Elephant Park','109'],['Flamy','120'],['Milk Shake Mix','107'],['Riachuelo','102','(13) 3325-3701'],['Santa Mooca Tattoo','118','(13) 99185-8629'],['Sóbrancelhas','119','(13) 99687-7996']]],
- ['2º piso',[['A Suíssa','212','(13) 3466-6376'],['Allyfutebol','239'],['Belliótica','240','(13) 3568-6262'],['Beverly Hill´s Perfumes','241','(13) 3466-1083'],['Black Fit','234','(13) 3304-7822'],['Cacau Show','226','(13) 3469-2742'],['Celestial','236','(13) 3304-8900'],['Club Men Salon','213'],['Commcenter','224'],['Dhemy Plus','242','(13) 3469-6072'],['Feminix','217','(13) 3037-5751'],['Inovathi','','(11) 97618-5576'],['Kallan','218','(13) 3466-7607'],['Kidstok','235','(13) 98155-2979'],['Mandala Bijoux','238','(13) 3329-8620'],['Morana','220'],['Natura','228'],['O Boticário','204','(13) 3468-6360'],['Pernambucanas','211','(13) 3569-9000'],['Pipelyne','229','(13) 3329-7731'],['Pontal','231','(13) 3466-9299'],['Ponto da Lingerie','210'],['Tim','233','(11) 94842-0547'],['Vim Vi Venci','245','(13) 99117-5334'],['Vivara Life','221'],['Viviane Puccinelli','243','(13) 97416-6832'],['Ótica Martins','223','(13) 3568-7000'],['Ótica Occhiali','207','(13) 3466-7000'],['Óticas Carol','225','(13) 3466-1822']]],
- ['3º piso',[['C&A','310','(13) 2102-0023'],['Cheirin Bão','343','(13) 97423-2913'],['Chilli Beans','324','(13) 3568-6200'],['Chocolates Brasil Cacau','332A','(13) 99194-3070'],['Clube Melissa','318','(13) 3323-9079'],['Crocs',''],["Dar'k Entertainment",'329','(13) 99615-6664'],['Dom Figueira','327','(13) 99734-3113'],['Espaçolaser','337','(13) 3466-8977'],['Espaço Facial','338'],['Filhos do Oriente','339','(13) 3466-3215'],['Hautt','326','(13) 3329-8900'],['Havaianas','328','(13) 99111-4958'],['Helo Macedo','344'],['Lupo','321','(13) 3326-9016'],['Pecado Íntimo','315','(13) 3466-9950'],['Poupatempo','301'],['Realme',''],['Refinatto','325','(13) 98103-8137'],['Rei do Mate','332','(13) 3043-1067'],['Ri Happy','302','(13) 3321-2298'],['Sthill','340','(13) 99637-9564'],['Stiletto','316','(13) 3469-7279'],['Zap Livros e Papelaria','345']]],
- ['4º piso',[['Andisports','402','(13) 3469-1736'],['Burger King','411'],['Chiquinho Sorvetes','417','(13) 3329-9424'],['Cine Roxy','401'],['Divino Fogão','414','(13) 3371-0315'],['Express Grill','415'],['Giraffas','409','(13) 3043-3130'],['KFC','418','(13) 3356-2606'],['Mania de Churrasco','419','(13) 3379-8881'],["McDonald's",'425','(13) 99695-2783'],['Nebuta Temakeria','408','(13) 99119-4139'],['Patroni','417A','(13) 3371-2548'],['Pizza Hut',''],['Popeyes','416'],['Rockabilly','404','(13) 3467-7007'],['Spoleto','413','(13) 3467-5870'],['Subway','413A','(13) 3467-5870'],['Suco Bagaço','407','(13) 3356-4428'],['Sucão','421A'],['The Grill','410','(13) 3467-5764'],['Vivo','423'],['Wave Poke',''],['World Tennis','422','(13) 3469-4461']]],
- ['Quiosques',[['Acium','23','(13) 3304-9880'],['Box Mania','17'],['Burger King','11'],['Fashion Mobile','33','(13) 99617-1325'],['Fire Truck','15'],['Fini','31'],['Fun Photo Booth','16'],['Grua Kombi','14'],['Jah Açaí','35','(13) 99684-5679'],['Mais Serviços','37'],['Magic Games','18'],['Massage Express','21'],["McDonald's",'13'],['Milk Moo','22'],['Pilotinhos','26','(11) 98882-8233'],['Piticas','34','(13) 99704-0930'],['Rommanel','20','(13) 98819-0076'],['Truck Grua','32'],['Zap Livros','10']]]
-];
-let cur=0;
-const tabs=$('#tabs'),out=$('#stores'),q=$('#q');
-tabs.innerHTML=F.map((f,i)=>`<button class="tab" role="tab" id="t${i}" aria-selected="${i===0}">${esc(f[0])}<small>${f[1].length}</small></button>`).join('');
-const card=(s,fl)=>`<div class="st"><b>${esc(s[0])}</b><span class="lu">${esc(fl)}${s[1]?' · Loja '+esc(s[1]):''}</span>${s[2]?`<a href="tel:+55${s[2].replace(/\D/g,'')}">${esc(s[2])}</a>`:''}<button class="mv-go" type="button" data-map-store="${esc(s[0])}">📍 Ver no mapa</button></div>`;
-function render(){
- const t=q.value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
- let list;
- if(t){list=F.flatMap(f=>f[1].filter(s=>s[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').includes(t)).map(s=>card(s,f[0])))}
- else list=F[cur][1].map(s=>card(s,F[cur][0]));
- out.innerHTML=list.length?list.join(''):'<div class="empty">Nenhuma loja encontrada. Tente outro nome.</div>';
- $$('.tab').forEach((b,i)=>b.setAttribute('aria-selected',!t&&i===cur));
-}
-tabs.addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;cur=+b.id.slice(1);q.value='';render()});
-out.addEventListener('click',e=>{const b=e.target.closest('[data-map-store]');if(!b)return;const f=$('#mv-frame');if(f){f.src='/diretorio/brisamar?embed=1&q='+encodeURIComponent(b.dataset.mapStore||'');$('#mapa-virtual').scrollIntoView({behavior:RM?'auto':'smooth'})}});
-q.addEventListener('input',render);
-$$('.ex[data-f]').forEach(a=>a.addEventListener('click',()=>{cur=+a.dataset.f-1;q.value='';render()}));
-render();
+/* Diretório de lojas disponível na página dedicada /lp/brisamarshopping/lojas */
 
 /* Marquee de marcas */
 const brands=['Riachuelo','C&A','Pernambucanas','Americanas','Cine Roxy','Poupatempo','Ri Happy','O Boticário','Natura','Cacau Show','Chilli Beans','Havaianas','Clube Melissa','Lupo','Espaçolaser','Vivara Life','McDonald\'s','Burger King','KFC','Giraffas','Spoleto','Subway','Popeyes','Pizza Hut','Vivo','Claro','Tim','Óticas Carol','Kallan','Crocs'];
@@ -613,7 +514,7 @@ const C=[
  ['natal.webp','Até 06/01/2027','Natal no Brisa','A cada R$ 300 em compras cadastradas, 1 número da sorte para concorrer a 5 motos Honda Biz 0 km (Sanmell Motos). A partir de R$ 600, caixa de sabonetes Natura de brinde (1 por CPF). Válida de 08/11/2026 a 06/01/2027.','https://brisamarshopping.com.br/sorteio-samell-motos/'],
  ['ballet.webp','11 de dezembro','Ballet Ana Rennó – Especial de Natal 2026','Apresentação na Praça de Alimentação, das 19h30 às 21h30, com participação especial da cantora mezzo soprano Cida Duarte.','https://brisamarshopping.com.br/news/'],
  ['recarga.webp','Novidade','Recarregue sua energia, e a do seu carro também','Carregamento gratuito de carros elétricos no estacionamento: Piso G2, 3 vagas.','#local'],
- ['institucional.webp','Institucional','Bora lá, bora pro Brisamar','Tudo o que você precisa em um só lugar: mais de 120 lojas e o melhor centro de entretenimento da Baixada Santista.','#mix']
+ ['institucional.webp','Institucional','Bora lá, bora pro Brisamar','Tudo o que você precisa em um só lugar: mais de 120 lojas e o melhor centro de entretenimento da Baixada Santista.','/lp/brisamarshopping/lojas']
 ];
 const car=$('#car');
 car.innerHTML=C.map(c=>`<article class="sl"><img src="/cms-sites/brisamar/img/${c[0]}" alt="${esc(c[2])}" loading="lazy"><div><span class="pl">${esc(c[1])}</span><h3>${esc(c[2])}</h3><p>${esc(c[3])}</p><a href="${c[4]}" style="display:inline-block;margin-top:10px;font-weight:700;color:var(--blue);text-decoration:none">Saiba mais →</a></div></article>`).join('');
@@ -633,9 +534,7 @@ $('#nl').innerHTML=N.map(n=>`<li><a href="https://brisamarshopping.com.br/${n[2]
 const IC=v=>ic[v]?`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ic[v]}</svg>`:`<span style="font-size:22px">${esc(v||'✦')}</span>`;
 window.CMS_HOOKS={
  diferenciais(list){if(!list.length)return;$('#vg').innerHTML=list.map(i=>{const d=i.data||{};const img=/^(https?:|\/|\.\/|\.\.\/|img\/|assets\/)/i.test(String(d.imagem||''))?esc(d.imagem):'';return `<article class="vc rv in">${img?`<div style="position:relative;margin-bottom:16px;height:120px;border-radius:14px;overflow:hidden;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;padding:8px"><img src="${img}" alt="${esc(i.title)}" loading="lazy" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:10px"></div>`:`<div class="ic">${IC(d.icone)}</div>`}<h3>${esc(i.title)}</h3><p>${esc(d.texto||'')}</p></article>`}).join('')},
- lojas(list){if(!list.length)return;const g={};list.forEach(i=>{const d=i.data||{},p=d.piso||'Outros';(g[p]=g[p]||[]).push([i.title,d.numero||'',d.telefone||''])});
-  F=Object.entries(g).map(([p,l])=>[p,l.sort((a,b)=>a[0].localeCompare(b[0],'pt'))]).sort((a,b)=>a[0].localeCompare(b[0],'pt',{numeric:true}));cur=0;
-  tabs.innerHTML=F.map((f,i)=>`<button class="tab" role="tab" id="t${i}" aria-selected="${i===0}">${esc(f[0])}<small>${f[1].length}</small></button>`).join('');render()},
+ lojas(){},
  marcas(list){if(!list.length)return;const r=list.map(i=>`<span>${esc(i.title)}</span>`).join('');$('#mqt').innerHTML=r+r},
  campanhas(list){if(!list.length)return;car.innerHTML=list.map(i=>{const d=i.data||{};return `<article class="sl">${d.imagem?`<img src="${esc(/[\/]/.test(d.imagem)?d.imagem:'/cms-sites/brisamar/img/'+d.imagem)}" alt="${esc(i.title)}" loading="lazy">`:''}<div><span class="pl">${esc(d.periodo||'')}</span><h3>${esc(i.title)}</h3><p>${esc(d.descricao||'')}</p>${d.cta_url?`<a href="${esc(d.cta_url)}" style="display:inline-block;margin-top:10px;font-weight:700;color:var(--blue);text-decoration:none">${esc(d.cta_label||'Saiba mais')} →</a>`:''}</div></article>`}).join('')},
  noticias(list){if(!list.length)return;$('#nl').innerHTML=list.map(i=>{const d=i.data||{};return `<li><a href="${esc(d.link||'#')}"><span>${esc(i.title)}</span>${d.data?`<time datetime="${esc(d.data)}">${fmt(d.data)}</time>`:''}</a></li>`}).join('')},

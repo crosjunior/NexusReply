@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cmsApi } from "@/lib/cms-v2/api-client";
+import { fromLocalDateTimeInput, toLocalDateTimeInput } from "@/lib/cms-v2/datetime";
 import { toast } from "@/lib/cms-v2/store";
 import { imgSrc, type FieldDef, type Item, type MediaFile, type Section, type Site } from "@/lib/cms-v2/types";
 import { Btn, cn, Empty, inputCls, Label, Modal, Spinner, Toggle } from "./ui";
@@ -597,8 +598,8 @@ export function FieldInput({
           id={id}
           type="datetime-local"
           className={inputCls}
-          value={value ? String(value).slice(0, 16) : ""}
-          onChange={(e) => onChange(e.target.value)}
+          value={toLocalDateTimeInput(value ? String(value) : null)}
+          onChange={(e) => onChange(fromLocalDateTimeInput(e.target.value) ?? "")}
         />
       );
     case "boolean":

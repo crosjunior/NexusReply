@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { loadPublicWayfindingPayload } from "@/lib/wayfinding/server";
-import { PublicWayfindingDirectory } from "@/components/wayfinding/PublicWayfindingDirectory";
+import EnterprisePortalHeader from "@/components/portal/EnterprisePortalHeader";
+import Map3DWayfindingViewer from "@/components/wayfinding/Map3DWayfindingViewer";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +15,8 @@ export async function generateMetadata({
   const payload = await loadPublicWayfindingPayload(slug);
   if (!payload) return { title: "Diretório de Lojas não encontrado" };
   return {
-    title: `Lojas e Mapa Interativo — ${payload.brand.name}`,
-    description: `Encontre lojas, categorias, produtos e trace a menor rota dentro do ${payload.brand.name}.`,
+    title: `Mapa Virtual 3D — ${payload.brand.name}`,
+    description: `Encontre lojas, categorias, produtos e trace a menor rota 3D dentro do ${payload.brand.name}.`,
   };
 }
 
@@ -36,19 +37,35 @@ export default async function PublicDirectoryPage({
     return Array.isArray(v) ? v[0] ?? null : v ?? null;
   };
 
-  const deviceParam = pick("device");
-  const deviceType: "totem" | "mobile" =
-    deviceParam === "totem" || Boolean(pick("totem")) ? "totem" : "mobile";
+  const isTotem =
+    pick("modo") === "totem" ||
+    pick("device") === "totem" ||
+    Boolean(pick("totem_id")) ||
+    Boolean(pick("totem"));
+  const isEmbedded = pick("embed") === "1";
+
+  const deviceType: "totem" | "mobile" | "web" = isTotem
+    ? "totem"
+    : pick("device") === "mobile"
+      ? "mobile"
+      : "web";
 
   return (
-    <PublicWayfindingDirectory
-      payload={payload}
-      initialOriginSlug={pick("origem")}
-      initialTotemCode={pick("totem")}
-      initialDestinationStoreId={pick("destino")}
-      initialSearch={pick("q")}
-      embedded={pick("embed") === "1"}
-      deviceType={deviceType}
-    />
+    <div className="flex flex-col h-dvh w-full overflow-hidden bg-[#f9fafb]">
+      {!isTotem && !isEmbedded && (
+        <EnterprisePortalHeader portalSlug={slug} brand={payload.brand} />
+      )}
+      <div className="flex-1 min-h-0 relative">
+        <Map3DWayfindingViewer
+          payload={payload}
+          initialOriginSlug={pick("origem")}
+          initialTotemId={pick("totem_id")}
+          initialTotemCode={pick("totem")}
+          initialDestination={pick("destino")}
+          initialQuery={pick("q")}
+          initialDevice={deviceType}
+        />
+      </div>
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { admin } from "@/lib/supabase/admin";
+import { buildPublicStorageUrl } from "@/lib/supabase/storage-url";
 import { resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 import { applyAreaTag, resolveChannelRouting } from "@/lib/crm/areas";
 import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
@@ -91,8 +92,7 @@ async function uploadWebchatImage(opts: {
     return null;
   }
 
-  const { data } = db.storage.from(STORAGE_BUCKET).getPublicUrl(filePath);
-  return data?.publicUrl ?? null;
+  return buildPublicStorageUrl(STORAGE_BUCKET, filePath);
 }
 
 function parseDataUrl(dataUrl: string): { mime: string; buffer: Buffer } | null {

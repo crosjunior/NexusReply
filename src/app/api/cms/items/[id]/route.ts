@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { sanitizeStorageUrlsDeep } from "@/lib/supabase/storage-url";
 import { assertCmsSitesAccess, requireCmsApiAuth } from "@/lib/cms-v2/server";
 
 export const runtime = "nodejs";
@@ -19,5 +20,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (denied) return denied;
   }
 
-  return NextResponse.json(data);
+  return NextResponse.json({
+    ...data,
+    data: sanitizeStorageUrlsDeep(data?.data),
+  });
 }

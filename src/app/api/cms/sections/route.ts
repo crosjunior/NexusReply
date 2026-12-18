@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { sanitizeStorageUrlsDeep } from "@/lib/supabase/storage-url";
 import {
   assertCmsSiteAccess,
   assertCmsSitesAccess,
@@ -26,7 +27,9 @@ export async function GET(req: NextRequest) {
     .eq("site", site)
     .order("sort", { ascending: true });
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
-  return NextResponse.json(data ?? []);
+  return NextResponse.json(
+    (data ?? []).map((row) => ({ ...row, data: sanitizeStorageUrlsDeep(row.data) })),
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -57,7 +60,10 @@ export async function POST(req: NextRequest) {
   const placement = typeof rawBody.placement === "string" ? rawBody.placement : undefined;
   const afterSection = typeof rawBody.after_section === "string" ? rawBody.after_section : undefined;
 
-  const row: Record<string, unknown> = { ...rawBody };
+  const row: Record<string, unknown> = {
+    ...rawBody,
+    ...(rawBody.data !== undefined ? { data: sanitizeStorageUrlsDeep(rawBody.data) } : {}),
+  };
   delete row.placement;
   delete row.after_section;
 

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { admin } from "@/lib/supabase/admin";
+import { buildPublicStorageUrl } from "@/lib/supabase/storage-url";
 import { invalidarCacheEmpreendimento } from "@/lib/cms/cache";
 import { assertKnowledgeBaseCapacity, insertKnowledgeChunksOptimized } from "@/lib/cms/embeddings";
 import { runCmsUnifiedAttendance, type AttendanceTelemetry } from "@/lib/cms/orchestrator";
@@ -205,8 +206,7 @@ export async function uploadCmsMediaAction(
 
     if (upErr) return { ok: false, error: upErr.message };
 
-    const { data: pub } = db.storage.from("knowledge-media").getPublicUrl(path);
-    return { ok: true, url: pub.publicUrl };
+    return { ok: true, url: buildPublicStorageUrl("knowledge-media", path) };
   } catch (err) {
     return { ok: false, error: errMsg(err) };
   }

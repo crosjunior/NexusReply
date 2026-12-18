@@ -93,12 +93,18 @@ export async function GET(
   }
 
   const safeSlug = escapeHtmlAttr(String(site.slug));
+  const activePortalSlug = encodeURIComponent(slug.trim() || String(site.slug));
   if (!isCustomTemplate) {
     // Injeta data-cms-site para o motor dinâmico de 3 layouts carregar direto em /lp/<slug>
     html = html.replace(/<html([^>]*)>/i, `<html$1 data-cms-site="${safeSlug}" data-nexus-webchat="1">`);
   } else if (site.slug !== layout) {
     html = html.replace(/data-site="[^"]*"/, `data-site="${safeSlug}"`);
   }
+  // Garante que links de páginas do portal (Mapa Virtual e Lojas) preservem o slug ativo na URL (ex: /lp/brisamarshopping vs /lp/brisamar)
+  html = html.replace(
+    /\/lp\/(?:brisamar|brisamarshopping|praiamarshopping|villamar|villamarshopping|praiamarcorporate)\/(mapa|lojas)/gi,
+    (_m, sub: string) => `/lp/${activePortalSlug}/${sub.toLowerCase()}`,
+  );
 
   const db = admin();
   const siteCandidates = resolvePublicLpSlugCandidates(site.slug);

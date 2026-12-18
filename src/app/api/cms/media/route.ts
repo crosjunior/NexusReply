@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { buildPublicStorageUrl } from "@/lib/supabase/storage-url";
 import { CMS_MEDIA_BUCKET, requireCmsApiAuth } from "@/lib/cms-v2/server";
 
 export const runtime = "nodejs";
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
     .filter((f) => f.id)
     .map((f) => {
       const path = `${prefix}/${f.name}`;
-      const url = db.storage.from(CMS_MEDIA_BUCKET).getPublicUrl(path).data.publicUrl;
+      const url = buildPublicStorageUrl(CMS_MEDIA_BUCKET, path);
       return {
         ...f,
         path,
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
 
   if (upErr) return NextResponse.json({ error: upErr.message }, { status: 500 });
 
-  const url = db.storage.from(CMS_MEDIA_BUCKET).getPublicUrl(path).data.publicUrl;
+  const url = buildPublicStorageUrl(CMS_MEDIA_BUCKET, path);
   return NextResponse.json({ url, path });
 }
 

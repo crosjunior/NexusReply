@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { admin } from "@/lib/supabase/admin";
+import { buildPublicStorageUrl } from "@/lib/supabase/storage-url";
 import { applyAreaTag, resolveChannelRouting } from "@/lib/crm/areas";
 import { ensureAutoDealForContact } from "@/lib/crm/auto-deal";
 import { refreshContactLeadScore } from "@/lib/crm/lead-scoring-realtime";
@@ -69,7 +70,7 @@ async function uploadWebchatBuffer(opts: {
     console.warn("[webchat/message] falha no upload de imagem:", error.message);
     return null;
   }
-  return db.storage.from("cms-media").getPublicUrl(filePath).data?.publicUrl ?? null;
+  return buildPublicStorageUrl("cms-media", filePath);
 }
 
 function parseDataUrlImage(dataUrl: string): { mime: string; buffer: Buffer } | null {

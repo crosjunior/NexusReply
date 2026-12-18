@@ -7,7 +7,10 @@ import { resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 import type { Site } from "@/lib/cms-v2/types";
 import type {
   EnterpriseBrandTheme,
+  FloorPlan3DData,
+  FloorPlan3DStoreGeom,
   PublicWayfindingPayload,
+  TotemAdScheduleSlot,
   TotemAdvertiserSlide,
   TotemHighlightItem,
   WayfindingEdge,
@@ -16,6 +19,31 @@ import type {
   WayfindingStore,
   WayfindingTotem,
 } from "./types";
+import praiamarPlanRaw from "./praiamar-2p-plan.json";
+
+interface RawPraiamarPlanJson extends FloorPlan3DData {
+  others?: FloorPlan3DStoreGeom[];
+}
+
+const PRAIAMAR_2P_PLAN = praiamarPlanRaw as unknown as RawPraiamarPlanJson;
+const PRAIAMAR_2P_FLOOR_IMG = "/wayfinding-samples/praiamar-2p-floor.jpg";
+
+function isPraiamarSlug(slug: string): boolean {
+  const s = slug.toLowerCase();
+  return s === "praiamarshopping" || s === "praiamar" || s === "praiamar-shopping";
+}
+
+function asRect(v: unknown): [number, number, number, number] | null {
+  if (!Array.isArray(v) || v.length !== 4) return null;
+  const nums = v.map(Number);
+  return nums.every(Number.isFinite) ? [nums[0], nums[1], nums[2], nums[3]] : null;
+}
+
+function asDoor(v: unknown): [number, number] | null {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const nums = v.map(Number);
+  return nums.every(Number.isFinite) ? [nums[0], nums[1]] : null;
+}
 
 function str(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null;
@@ -191,6 +219,11 @@ export async function resolveEnterpriseForCmsSite(
 }
 
 function mapFloor(row: Record<string, unknown>): WayfindingFloor {
+  const rawType = str(row.source_file_type);
+  const sourceType =
+    rawType === "pdf" || rawType === "image" || rawType === "svg"
+      ? rawType
+      : undefined;
   return {
     id: String(row.id),
     enterprise_id: String(row.enterprise_id),
@@ -201,6 +234,16 @@ function mapFloor(row: Record<string, unknown>): WayfindingFloor {
     height_px: num(row.height_px, 650),
     meters_per_px: num(row.meters_per_px, 0.1),
     is_active: row.is_active !== false,
+    plan_data:
+      row.plan_data && typeof row.plan_data === "object"
+        ? (row.plan_data as FloorPlan3DData)
+        : null,
+    source_file_url: str(row.source_file_url),
+    source_file_type: sourceType,
+    source_page_number:
+      row.source_page_number != null && Number.isFinite(Number(row.source_page_number))
+        ? Number(row.source_page_number)
+        : null,
     created_at: str(row.created_at) ?? undefined,
   };
 }
@@ -234,6 +277,15 @@ function mapEdge(row: Record<string, unknown>): WayfindingEdge {
 }
 
 function mapStore(row: Record<string, unknown>): WayfindingStore {
+  const rawKind = str(row.store_kind);
+  const storeKind =
+    rawKind === "loja" ||
+    rawKind === "quiosque" ||
+    rawKind === "cinema" ||
+    rawKind === "vago" ||
+    rawKind === "serv"
+      ? rawKind
+      : undefined;
   return {
     id: String(row.id),
     enterprise_id: String(row.enterprise_id),
@@ -248,6 +300,19 @@ function mapStore(row: Record<string, unknown>): WayfindingStore {
     description: str(row.description),
     opening_hours: str(row.opening_hours),
     whatsapp: str(row.whatsapp),
+    phone: str(row.phone),
+    website: str(row.website),
+    area_sqm:
+      row.area_sqm != null && Number.isFinite(Number(row.area_sqm))
+        ? Number(row.area_sqm)
+        : null,
+    map_rect: asRect(row.map_rect),
+    map_door: asDoor(row.map_door),
+    map_height:
+      row.map_height != null && Number.isFinite(Number(row.map_height))
+        ? Number(row.map_height)
+        : null,
+    store_kind: storeKind,
     is_featured: Boolean(row.is_featured),
     is_active: row.is_active !== false,
     created_at: str(row.created_at) ?? undefined,
@@ -263,6 +328,8 @@ function mapTotem(row: Record<string, unknown>): WayfindingTotem {
     name: String(row.name ?? ""),
     location_description: str(row.location_description),
     description: str(row.description),
+    image_url: str(row.image_url),
+    active_date: str(row.active_date),
     status: String(row.status ?? "online") as WayfindingTotem["status"],
     orientation: String(row.orientation ?? "vertical") as WayfindingTotem["orientation"],
     idle_timeout_seconds: num(row.idle_timeout_seconds, 60),
@@ -272,6 +339,7 @@ function mapTotem(row: Record<string, unknown>): WayfindingTotem {
     ads_enabled: Boolean(row.ads_enabled),
     ad_item_ids: Array.isArray(row.ad_item_ids) ? row.ad_item_ids.map(String) : [],
     ad_advertisers: Array.isArray(row.ad_advertisers) ? (row.ad_advertisers as TotemAdvertiserSlide[]) : [],
+    ad_schedule: Array.isArray(row.ad_schedule) ? (row.ad_schedule as TotemAdScheduleSlot[]) : [],
     ad_display_format: String(row.ad_display_format ?? "fullscreen_carousel") as WayfindingTotem["ad_display_format"],
     ad_rotation_seconds: num(row.ad_rotation_seconds, 10),
     highlights: Array.isArray(row.highlights) ? (row.highlights as TotemHighlightItem[]) : [],
@@ -427,6 +495,75 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
     ? []
     : ((totemsRes.data ?? []) as Array<Record<string, unknown>>).map(mapTotem);
 
+  // Para Praiamar Shopping: garante o modelo 3D arquitetônico completo do 2º Piso
+  // caso o administrador ainda não tenha substituído a planta baixa por SVG/PDF customizado.
+  const praiamarMode = isPraiamarSlug(siteSlug) || isPraiamarSlug(cleanSlug);
+  if (praiamarMode) {
+    const planPayload: FloorPlan3DData = {
+      box: PRAIAMAR_2P_PLAN.box,
+      scale: 1 / 6.35,
+      walls: PRAIAMAR_2P_PLAN.walls,
+      cols: PRAIAMAR_2P_PLAN.cols,
+      cinema: PRAIAMAR_2P_PLAN.cinema,
+      kiosks: PRAIAMAR_2P_PLAN.kiosks,
+      graph: PRAIAMAR_2P_PLAN.graph,
+      points: PRAIAMAR_2P_PLAN.points,
+      stores: PRAIAMAR_2P_PLAN.stores,
+    };
+
+    if (floors.length === 0) {
+      floors.push(
+        {
+          id: "praiamar-terreo",
+          enterprise_id: enterpriseId,
+          name: "Térreo",
+          level_order: 1,
+          svg_url: "",
+          width_px: 2360,
+          height_px: 745,
+          meters_per_px: 1 / 6.35,
+          is_active: true,
+          plan_data: null,
+        },
+        {
+          id: "praiamar-piso-1",
+          enterprise_id: enterpriseId,
+          name: "1º Piso",
+          level_order: 2,
+          svg_url: "",
+          width_px: 2360,
+          height_px: 745,
+          meters_per_px: 1 / 6.35,
+          is_active: true,
+          plan_data: null,
+        },
+        {
+          id: "praiamar-piso-2",
+          enterprise_id: enterpriseId,
+          name: "2º Piso",
+          level_order: 3,
+          svg_url: PRAIAMAR_2P_FLOOR_IMG,
+          width_px: 2190,
+          height_px: 660,
+          meters_per_px: 1 / 6.35,
+          is_active: true,
+          plan_data: planPayload,
+          source_file_type: "image",
+        },
+      );
+    } else {
+      const floor2p = floors.find(
+        (f) => /2[º°o]?\s*piso/i.test(f.name) || f.level_order === 3,
+      );
+      if (floor2p && !floor2p.plan_data && !floor2p.source_file_url) {
+        floor2p.plan_data = planPayload;
+        if (!floor2p.svg_url || floor2p.svg_url.includes("wayfinding-samples/piso-")) {
+          floor2p.svg_url = PRAIAMAR_2P_FLOOR_IMG;
+        }
+      }
+    }
+  }
+
   // Motor unificado: mescla crmv2_stores + coleção CMS "lojas" do empreendimento
   const normKey = (v: string) =>
     v
@@ -491,7 +628,10 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
     const cmsUnit = str(d.numero) ?? str(d.luc);
     const cmsPiso = str(d.piso);
     const cmsHours = str(d.horario) ?? brand.openingHours;
-    const cmsWa = str(d.whatsapp) ?? str(d.telefone);
+    const cmsWa = str(d.whatsapp);
+    const cmsPhone = str(d.telefone);
+    const cmsWebsite = str(d.site) ?? str(d.website) ?? str(d.url);
+    const cmsArea = d.area != null && Number.isFinite(Number(d.area)) ? Number(d.area) : null;
     const cmsDesc = str(d.descricao);
     const cmsTags = [
       str(d.segmento),
@@ -510,7 +650,10 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
         logo_url: existing.logo_url ?? cmsLogo,
         storefront_image_url: existing.storefront_image_url ?? cmsStorefront,
         opening_hours: existing.opening_hours ?? cmsHours,
-        whatsapp: existing.whatsapp ?? cmsWa,
+        whatsapp: existing.whatsapp ?? cmsWa ?? cmsPhone,
+        phone: existing.phone ?? cmsPhone,
+        website: existing.website ?? cmsWebsite,
+        area_sqm: existing.area_sqm ?? cmsArea,
         description: existing.description ?? cmsDesc,
         search_tags: existing.search_tags.length ? existing.search_tags : cmsTags,
         floor_id: existing.floor_id ?? resolveFloorId(cmsPiso),
@@ -531,8 +674,102 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
         storefront_image_url: cmsStorefront,
         description: cmsDesc,
         opening_hours: cmsHours,
-        whatsapp: cmsWa,
+        whatsapp: cmsWa ?? cmsPhone,
+        phone: cmsPhone,
+        website: cmsWebsite,
+        area_sqm: cmsArea,
         is_featured: Boolean(item.featured),
+        is_active: true,
+      });
+    }
+  }
+
+  // Vincula geometria 3D (rect, door, h) de qualquer piso que possua `plan_data.stores`
+  // às lojas vindas da base de dados, e inclui lojas do plano arquitetônico ainda não cadastradas.
+  for (const fl of floors) {
+    if (!fl.plan_data?.stores?.length) continue;
+    for (const ps of fl.plan_data.stores) {
+      const pKey = normKey(ps.name);
+      const existing = mergedByKey.get(pKey);
+      if (existing) {
+        mergedByKey.set(pKey, {
+          ...existing,
+          floor_id: existing.floor_id ?? fl.id,
+          unit_number: existing.unit_number ?? (ps.code && ps.code !== "—" ? ps.code : null),
+          category:
+            existing.category && existing.category !== "Geral"
+              ? existing.category
+              : ps.cat || "Geral",
+          storefront_image_url: existing.storefront_image_url ?? ps.banner ?? null,
+          phone: existing.phone ?? ps.tel ?? null,
+          whatsapp: existing.whatsapp ?? (ps.wa || null),
+          website: existing.website ?? (ps.dom || ps.page || null),
+          area_sqm: existing.area_sqm ?? (ps.area || null),
+          map_rect: existing.map_rect ?? ps.rect ?? null,
+          map_door: existing.map_door ?? ps.door ?? null,
+          map_height: existing.map_height ?? ps.h ?? (ps.kind === "quiosque" ? 2.4 : 3.4),
+          store_kind: existing.store_kind ?? ps.kind ?? "loja",
+          search_tags: Array.from(new Set([...(existing.search_tags ?? []), ...(ps.kws ?? [])])),
+        });
+      } else {
+        mergedByKey.set(pKey, {
+          id: `plan-${fl.id}-${ps.slug || pKey}`,
+          enterprise_id: enterpriseId,
+          floor_id: fl.id,
+          node_id: resolveFallbackNodeId(ps.name, fl.id),
+          name: ps.name,
+          category: ps.cat || "Geral",
+          search_tags: ps.kws ?? [],
+          unit_number: ps.code && ps.code !== "—" ? ps.code : null,
+          logo_url: null,
+          storefront_image_url: ps.banner ?? null,
+          description: null,
+          opening_hours: brand.openingHours,
+          whatsapp: ps.wa || null,
+          phone: ps.tel || null,
+          website: ps.dom || ps.page || null,
+          area_sqm: ps.area || null,
+          map_rect: ps.rect ?? null,
+          map_door: ps.door ?? null,
+          map_height: ps.h ?? (ps.kind === "quiosque" ? 2.4 : 3.4),
+          store_kind: ps.kind ?? "loja",
+          is_featured: false,
+          is_active: true,
+        });
+      }
+    }
+  }
+
+  // Se for Praiamar sem lojas cadastradas nos outros pisos (Térreo / 1º Piso), mescla catálogo de referência
+  if (praiamarMode && Array.isArray(PRAIAMAR_2P_PLAN.others)) {
+    const floorByLevel = new Map<number, string>();
+    for (const fl of floors) floorByLevel.set(fl.level_order, fl.id);
+    for (const other of PRAIAMAR_2P_PLAN.others) {
+      const oKey = normKey(other.name);
+      if (mergedByKey.has(oKey)) continue;
+      const flId = floorByLevel.get(other.f ?? 1) ?? floors[0]?.id ?? null;
+      mergedByKey.set(oKey, {
+        id: `plan-other-${other.slug || oKey}`,
+        enterprise_id: enterpriseId,
+        floor_id: flId,
+        node_id: null,
+        name: other.name,
+        category: other.cat || "Geral",
+        search_tags: other.kws ?? [],
+        unit_number: other.code && other.code !== "—" ? other.code : null,
+        logo_url: null,
+        storefront_image_url: other.banner ?? null,
+        description: null,
+        opening_hours: brand.openingHours,
+        whatsapp: other.wa || null,
+        phone: other.tel || null,
+        website: other.dom || other.page || null,
+        area_sqm: other.area || null,
+        map_rect: null,
+        map_door: null,
+        map_height: null,
+        store_kind: "loja",
+        is_featured: false,
         is_active: true,
       });
     }
@@ -786,4 +1023,132 @@ export async function seedDemoWayfindingGraph(enterpriseId: string, siteSlug: st
       ],
     },
   ]);
+}
+
+/**
+ * Semeia a planta arquitetônica 3D completa (modelo Praiamar 2º Piso) na base do empreendimento,
+ * incluindo plan_data (paredes, pilares, cinema, quiosques, grafo), pontos de origem, lojas e totens.
+ */
+export async function seedPraiamar3DFloor(enterpriseId: string, siteSlug: string) {
+  const db = admin();
+  const slugPrefix = siteSlug.replace(/[^a-z0-9]/g, "").slice(0, 12) || "praiamar";
+  const uniq = Date.now().toString(36).slice(-4);
+
+  const planPayload: FloorPlan3DData = {
+    box: PRAIAMAR_2P_PLAN.box,
+    scale: 1 / 6.35,
+    walls: PRAIAMAR_2P_PLAN.walls,
+    cols: PRAIAMAR_2P_PLAN.cols,
+    cinema: PRAIAMAR_2P_PLAN.cinema,
+    kiosks: PRAIAMAR_2P_PLAN.kiosks,
+    graph: PRAIAMAR_2P_PLAN.graph,
+    points: PRAIAMAR_2P_PLAN.points,
+    stores: PRAIAMAR_2P_PLAN.stores,
+  };
+
+  const fullInsert = await db
+    .from("crmv2_map_floors")
+    .insert([
+      {
+        enterprise_id: enterpriseId,
+        name: "Térreo",
+        level_order: 1,
+        svg_url: "/wayfinding-samples/piso-1-terreo.svg",
+        width_px: 2190,
+        height_px: 660,
+        meters_per_px: 1 / 6.35,
+        is_active: true,
+        source_file_type: "svg",
+      },
+      {
+        enterprise_id: enterpriseId,
+        name: "1º Piso",
+        level_order: 2,
+        svg_url: "/wayfinding-samples/piso-2-alimentacao.svg",
+        width_px: 2190,
+        height_px: 660,
+        meters_per_px: 1 / 6.35,
+        is_active: true,
+        source_file_type: "svg",
+      },
+      {
+        enterprise_id: enterpriseId,
+        name: "2º Piso",
+        level_order: 3,
+        svg_url: PRAIAMAR_2P_FLOOR_IMG,
+        width_px: 2190,
+        height_px: 660,
+        meters_per_px: 1 / 6.35,
+        is_active: true,
+        plan_data: planPayload,
+        source_file_type: "image",
+      },
+    ])
+    .select("*");
+
+  let floors = fullInsert.data;
+  if (fullInsert.error) {
+    // Fallback caso a migration 0062 ainda não tenha sido aplicada
+    const fallback = await db
+      .from("crmv2_map_floors")
+      .insert([
+        {
+          enterprise_id: enterpriseId,
+          name: "2º Piso",
+          level_order: 3,
+          svg_url: PRAIAMAR_2P_FLOOR_IMG,
+          width_px: 2190,
+          height_px: 660,
+          meters_per_px: 1 / 6.35,
+          is_active: true,
+        },
+      ])
+      .select("*");
+    if (fallback.error || !fallback.data?.length) {
+      throw new Error(fallback.error?.message || fullInsert.error.message);
+    }
+    floors = fallback.data;
+  }
+
+  const floor2p =
+    (floors ?? []).find((f) => Number(f.level_order) === 3) ?? (floors ?? [])[0];
+  if (!floor2p) return;
+
+  const originPoints = PRAIAMAR_2P_PLAN.points ?? [];
+  const { data: insertedNodes } = await db
+    .from("crmv2_map_nodes")
+    .insert(
+      originPoints.map((pt) => ({
+        enterprise_id: enterpriseId,
+        floor_id: floor2p.id,
+        node_type: pt.id.startsWith("totem") ? "totem" : "escalator",
+        label: pt.name,
+        pos_x: pt.pt[0],
+        pos_y: pt.pt[1],
+        qr_slug: `${slugPrefix}-${pt.id}-${uniq}`,
+      })),
+    )
+    .select("*");
+
+  const totemNodes = (insertedNodes ?? []).filter((n) => n.node_type === "totem");
+  if (totemNodes.length > 0) {
+    await db.from("crmv2_totems").insert(
+      totemNodes.map((n, idx) => ({
+        enterprise_id: enterpriseId,
+        node_id: n.id,
+        code: `TOTEM-2P-0${idx + 1}-${uniq.toUpperCase()}`,
+        name: String(n.label),
+        location_description: `2º Piso · ${String(n.label)}`,
+        description: "Totem interativo 3D de localização e rotas.",
+        status: "online",
+        orientation: "vertical",
+        idle_timeout_seconds: 90,
+        idle_animation: "fade",
+        idle_headline: "Toque para localizar lojas e traçar sua rota 3D",
+        ads_enabled: true,
+        ad_display_format: "fullscreen_carousel",
+        ad_rotation_seconds: 10,
+      })),
+    );
+  }
 }

@@ -145,10 +145,13 @@ export const slugify = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-/** Resolve caminhos de imagem locais (/cms-sites/...) ou URLs externas. */
+import { rewriteInternalStorageUrl } from "@/lib/supabase/storage-url";
+
+/** Resolve caminhos de imagem locais (/cms-sites/...) ou URLs externas (reescrevendo URLs internas de Docker). */
 export const imgSrc = (u?: string | null) => {
   if (!u) return "";
-  if (/^https?:|^data:|^blob:/.test(u)) return u;
-  if (u.startsWith("/")) return u;
-  return `/${u.replace(/^\.?\//, "")}`;
+  const clean = rewriteInternalStorageUrl(u);
+  if (/^https?:|^data:|^blob:/.test(clean)) return clean;
+  if (clean.startsWith("/")) return clean;
+  return `/${clean.replace(/^\.?\//, "")}`;
 };

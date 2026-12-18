@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { sanitizeStorageUrlsDeep } from "@/lib/supabase/storage-url";
 import {
   assertCmsSitesAccess,
   getAllowedCmsSiteSlugs,
@@ -53,7 +54,11 @@ export async function GET(req: NextRequest) {
     .order("title", { ascending: true })
     .range(0, 4999);
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
-  return NextResponse.json(filterItemsByAllowedSlugs(data ?? [], allowedSlugs));
+  const sanitized = filterItemsByAllowedSlugs(data ?? [], allowedSlugs).map((row) => ({
+    ...row,
+    data: sanitizeStorageUrlsDeep(row.data),
+  }));
+  return NextResponse.json(sanitized);
 }
 
 export async function POST(req: NextRequest) {
@@ -69,6 +74,7 @@ export async function POST(req: NextRequest) {
 
   const payload: Record<string, unknown> = {
     ...body,
+    ...(body.data !== undefined ? { data: sanitizeStorageUrlsDeep(body.data) } : {}),
     updated_by: auth.email || "admin",
   };
   if (!payload.id) {

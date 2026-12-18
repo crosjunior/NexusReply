@@ -31,6 +31,7 @@ import type {
   WayfindingNode,
   WayfindingStore,
 } from "@/lib/wayfinding/types";
+import { FloorPlanUploaderModal } from "./FloorPlanUploaderModal";
 import { QrCodePreview } from "./QrCodeCanvas";
 import { WayfindingCanvasEditor } from "./WayfindingCanvasEditor";
 
@@ -109,6 +110,8 @@ export function WayfindingAdminPanel() {
   // Modais
   const [floorModal, setFloorModal] = useState<Partial<WayfindingFloor> | null>(null);
   const [storeModal, setStoreModal] = useState<Partial<WayfindingStore> | null>(null);
+  const [uploaderOpen, setUploaderOpen] = useState(false);
+  const [uploaderReplaceId, setUploaderReplaceId] = useState<string | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
@@ -191,17 +194,21 @@ export function WayfindingAdminPanel() {
     }
   };
 
-  const handleSeedDemo = async () => {
+  const handleSeedDemo = async (action: "seed_demo" | "seed_praiamar_3d" = "seed_demo") => {
     if (!activeSiteSlug) return;
     setSeeding(true);
     try {
       await apiJson("/api/cms/wayfinding", {
         method: "POST",
-        body: JSON.stringify({ site: activeSiteSlug, action: "seed_demo" }),
+        body: JSON.stringify({ site: activeSiteSlug, action }),
       });
-      toast("Mapa demonstrativo de 2 pisos criado com sucesso!");
+      toast(
+        action === "seed_praiamar_3d"
+          ? "Modelo 3D Praiamar (2º Piso) carregado com sucesso!"
+          : "Mapa demonstrativo de 2 pisos criado com sucesso!",
+      );
       await loadBundle();
-      setTab("editor");
+      if (action === "seed_demo") setTab("editor");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Erro ao gerar mapa demonstrativo", "error");
     } finally {
@@ -295,20 +302,20 @@ export function WayfindingAdminPanel() {
     <div className="space-y-6">
       <PageHeader
         title={`Mapa & Wayfinding · ${brand?.name || activeSiteSlug}`}
-        desc="Gerencie plantas SVG por piso, grafo de corredores, lojas do diretório, QR Codes de localização e inteligência comercial."
+        desc="Gerencie plantas em SVG ou PDF (piso por piso ou PDF completo), grafo de corredores 3D, lojas do diretório, QR Codes e inteligência comercial."
         actions={
           <div className="flex flex-wrap gap-2">
             <a
-              href={`/diretorio/${encodeURIComponent(activeSiteSlug)}`}
+              href={`/lp/${encodeURIComponent(activeSiteSlug)}/mapa`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
               <ExternalLink className="h-4 w-4" />
-              Abrir Diretório Público
+              Abrir Mapa 3D Público
             </a>
             <a
-              href={`/mapa/${encodeURIComponent(activeSiteSlug)}?device=totem`}
+              href={`/lp/${encodeURIComponent(activeSiteSlug)}/mapa?modo=totem`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-brand-500 px-3.5 text-sm font-medium text-white shadow-xs hover:bg-brand-600"
@@ -370,17 +377,39 @@ export function WayfindingAdminPanel() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-gray-500">
-              Faça upload das plantas baixas em <strong>.SVG</strong> para cada andar e calibre a escala (metros por pixel).
+              Faça upload ou substitua plantas baixas em <strong>.SVG</strong> ou <strong>.PDF</strong> (piso por piso ou um PDF único com todos os pisos).
             </p>
             <div className="flex flex-wrap gap-2">
+              {canWrite && (
+                <Btn
+                  variant="outline"
+                  disabled={seeding || !migrationReady}
+                  onClick={() => handleSeedDemo("seed_praiamar_3d")}
+                >
+                  <Sparkles className="h-4 w-4 text-sky-500" />
+                  {seeding ? "Carregando..." : "Carregar Modelo 3D Praiamar"}
+                </Btn>
+              )}
               {canWrite && floors.length === 0 && (
-                <Btn variant="outline" disabled={seeding || !migrationReady} onClick={handleSeedDemo}>
+                <Btn variant="outline" disabled={seeding || !migrationReady} onClick={() => handleSeedDemo("seed_demo")}>
                   <Sparkles className="h-4 w-4 text-amber-500" />
-                  {seeding ? "Gerando..." : "Carregar Mapa Demonstrativo (2 Pisos)"}
+                  {seeding ? "Gerando..." : "Carregar Mapa Demo (2 Pisos)"}
                 </Btn>
               )}
               {canWrite && (
                 <Btn
+                  disabled={!migrationReady}
+                  onClick={() => {
+                    setUploaderReplaceId(null);
+                    setUploaderOpen(true);
+                  }}
+                >
+                  <Upload className="h-4 w-4" /> Importar SVG / PDF
+                </Btn>
+              )}
+              {canWrite && (
+                <Btn
+                  variant="outline"
                   disabled={!migrationReady}
                   onClick={() =>
                     setFloorModal({
@@ -394,7 +423,7 @@ export function WayfindingAdminPanel() {
                     })
                   }
                 >
-                  <Plus className="h-4 w-4" /> Novo Piso
+                  <Plus className="h-4 w-4" /> Novo Piso Manual
                 </Btn>
               )}
             </div>
@@ -437,13 +466,31 @@ export function WayfindingAdminPanel() {
                     <span>
                       Nós: <strong>{nodes.filter((n) => n.floor_id === fl.id).length}</strong>
                     </span>
+                    {fl.source_file_type && (
+                      <span>
+                        Origem: <strong className="uppercase">{fl.source_file_type}</strong>
+                        {fl.source_page_number ? ` (Pág. ${fl.source_page_number})` : ""}
+                      </span>
+                    )}
+                    {fl.plan_data && <Badge color="blue">Planta 3D</Badge>}
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Btn size="sm" variant="outline" className="flex-1" onClick={() => setTab("editor")}>
                       Abrir no Editor
                     </Btn>
                     {canWrite && (
                       <>
+                        <Btn
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setUploaderReplaceId(fl.id);
+                            setUploaderOpen(true);
+                          }}
+                          title="Substituir planta (SVG ou PDF)"
+                        >
+                          <Upload className="h-3.5 w-3.5" /> Substituir
+                        </Btn>
                         <Btn size="sm" variant="outline" onClick={() => setFloorModal(fl)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Btn>
@@ -1248,6 +1295,18 @@ export function WayfindingAdminPanel() {
           </div>
         )}
       </Modal>
+
+      <FloorPlanUploaderModal
+        open={uploaderOpen}
+        siteSlug={activeSiteSlug}
+        floors={floors}
+        initialReplaceFloorId={uploaderReplaceId}
+        onClose={() => {
+          setUploaderOpen(false);
+          setUploaderReplaceId(null);
+        }}
+        onImported={loadBundle}
+      />
     </div>
   );
 }

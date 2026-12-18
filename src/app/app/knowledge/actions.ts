@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { buildPublicStorageUrl } from "@/lib/supabase/storage-url";
 import { assertCan, getCrmContext } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import { redirect } from "next/navigation";
@@ -956,8 +957,7 @@ export async function uploadKnowledgeImageAction(formData: FormData): Promise<{
       return { ok: false, error: `Falha ao enviar imagem: ${upErr.message}` };
     }
 
-    const { data: pub } = db.storage.from("knowledge-media").getPublicUrl(path);
-    publicUrl = pub.publicUrl;
+    publicUrl = buildPublicStorageUrl("knowledge-media", path);
     fileSize = file.size;
     if (!finalTitle) finalTitle = file.name.replace(/\.[^.]+$/, "");
   }

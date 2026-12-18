@@ -122,7 +122,8 @@ header.top.solid{background:rgba(11,10,8,.78);backdrop-filter:blur(16px) saturat
 <li><a href="#corporate">O Corporate</a></li>
 <li><a href="#diferenciais">Diferenciais</a></li>
 <li><a href="#servicos">Serviços</a></li>
-<li><a href="#empresas">Empresas</a></li>
+<li><a href="/lp/praiamarcorporate/lojas">Empresas</a></li>
+<li><a href="/lp/praiamarcorporate/mapa">Mapa Virtual</a></li>
 <li><a href="#comercializacao">Comercialização</a></li>
 <li><a href="#localizacao">Localização</a></li>
 <li><a href="#contato">Contato</a></li>
@@ -354,47 +355,6 @@ header.top.solid{background:rgba(11,10,8,.78);backdrop-filter:blur(16px) saturat
 <div class="marq" id="marq"></div>
 </section>
 
-<!-- EMPRESAS -->
-<style>
-.dir{max-width:1240px;margin:0 auto}
-.tools{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-bottom:22px}
-.tabs{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
-.tabs button{flex:none;min-height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line);background:none;color:var(--mute);font:500 14px Inter,sans-serif;cursor:pointer;transition:all .3s;white-space:nowrap}
-.tabs button[aria-selected=true]{background:var(--gg);color:#14110b;border-color:transparent;font-weight:600}
-.tabs button:hover{border-color:var(--gold2);color:var(--ink)}
-.tabs button[aria-selected=true]:hover{color:#14110b}
-.tabs em{font-style:normal;opacity:.7;margin-left:6px}
-.srch{position:relative;flex:1 1 280px;max-width:380px}
-.srch input{width:100%;min-height:48px;padding:0 18px 0 46px;border-radius:99px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--ink);font:16px Inter,sans-serif}
-.srch input:focus{outline:none;border-color:var(--gold2);box-shadow:0 0 0 4px rgba(235,196,106,.12)}
-.srch svg{position:absolute;left:16px;top:13px;width:22px;height:22px;stroke:var(--mute);fill:none;stroke-width:2}
-.list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-height:200px}
-.co{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;border-radius:14px;border:1px solid rgba(235,196,106,.12);background:rgba(255,255,255,.02);animation:pop .5s both;transition:border-color .3s,background .3s}
-.co:hover{border-color:rgba(235,196,106,.5);background:rgba(235,196,106,.05)}
-@keyframes pop{from{opacity:0;transform:translateY(10px)}}
-.co b{font-weight:500;font-size:15px}
-.co span{flex:none;font-size:12px;color:var(--gold2);white-space:nowrap}
-.co small{display:block;font-size:12px;color:var(--mute)}
-.empty{grid-column:1/-1;text-align:center;color:var(--mute);padding:40px}
-.count{font-size:14px;color:var(--mute);margin-top:16px}
-@media(max-width:900px){.list{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){.list{grid-template-columns:1fr}}
-</style>
-<section class="band" id="empresas" aria-labelledby="h-emp" style="background:var(--bg2);border-block:1px solid var(--line)">
-<div class="head">
-<div><p class="kick rv" data-t="empresas.1">Ecossistema de empresas</p><h2 id="h-emp" class="rv">Mais de 150 empresas. <span class="gold" data-t="empresas.2">Um polo de negócios</span> em pleno funcionamento.</h2></div>
-<p class="lead rv" data-t="empresas.3">Operadores de logística marítima e comércio exterior, clínicas, escritórios de advocacia, incorporadoras e consultorias convivem no mesmo endereço — e geram negócios entre si.</p>
-</div>
-<div class="dir">
-<div class="tools rv">
-<div class="tabs" role="tablist" id="tabs" aria-label="Segmentos"></div>
-<label class="srch"><span class="sr" style="position:absolute;left:-9999px" data-t="empresas.4">Buscar empresa</span><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" type="search" placeholder="Procura alguma empresa no Corporate?" autocomplete="off"></label>
-</div>
-<div class="list" id="list" aria-live="polite"></div>
-<p class="count" id="count"></p>
-</div>
-</section>
-
 <!-- PARA QUEM -->
 <style>
 .aud{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;max-width:1240px;margin:0 auto}
@@ -556,7 +516,7 @@ footer a:hover{color:var(--ink)}
 <footer>
 <div class="fg">
 <div><img src="/cms-sites/praiamarcorporate/img/logo-praiamar-corporate.png" alt="Praiamar Corporate" width="170" height="77" loading="lazy" style="width:170px;height:auto"><p style="margin-top:16px;max-width:34ch">O maior e mais moderno empreendimento multiuso do Litoral Paulista. Construtora Miramar · Grupo Mendes.</p></div>
-<div><h4>Navegação</h4><ul><li><a href="#corporate">O Corporate</a></li><li><a href="#diferenciais">Diferenciais</a></li><li><a href="#servicos">Serviços</a></li><li><a href="#empresas">Salas comerciais</a></li><li><a href="#comercializacao">Comercialização</a></li></ul></div>
+<div><h4>Navegação</h4><ul><li><a href="#corporate">O Corporate</a></li><li><a href="#diferenciais">Diferenciais</a></li><li><a href="#servicos">Serviços</a></li><li><a href="/lp/praiamarcorporate/lojas">Empresas</a></li><li><a href="/lp/praiamarcorporate/mapa">Mapa Virtual</a></li><li><a href="#comercializacao">Comercialização</a></li></ul></div>
 <div><h4>Serviços</h4><ul><li>Academia · Piso L4</li><li>Heliponto e hangar</li><li>Restaurantes</li><li>Vaga elétrica · Piso S1</li><li>Lavagem de carros</li></ul></div>
 <div><h4>Contato</h4><ul><li>Alameda Armenio Mendes, 66<br>Aparecida, Santos – SP · 11035-260</li><li>(13) 3207-1500</li><li>Comercial: (13) 98811-7878</li><li>Imprensa: (13) 3061-2201</li><li>concierge@praiamarcorporate.com.br</li></ul></div>
 </div>
@@ -609,29 +569,13 @@ const L=[['logo-bioritmo.png','Bio Ritmo'],['logo-house-decor.png','House Decor 
 const lh=L.map(([f,a])=>`<div class="logo"><img src="/cms-sites/praiamarcorporate/img/${f}" alt="Logo ${a}"></div>`).join('');
 $('#marq').innerHTML=lh+lh.replace(/alt="[^"]*"/g,'alt="" aria-hidden="true"');
 
-// diretório de empresas
-let ALL=SEG.flatMap(([s,l])=>l.map(([n,r])=>({n,r,s})));
-let uniq=new Map();ALL.forEach(o=>{if(!uniq.has(o.n))uniq.set(o.n,o)});
-const tabsEl=$('#tabs'),list=$('#list'),cnt=$('#count'),q=$('#q');let cur='Todos';
-let segs=[['Todos',uniq.size],...SEG.map(([s,l])=>[s,l.length])];
-tabsEl.innerHTML=segs.map(([s,n])=>`<button role="tab" aria-selected="${s===cur}" data-s="${esc(s)}">${esc(s)}<em>${n}</em></button>`).join('');
-const render=()=>{const t=q.value.trim().toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'');
-let src=cur==='Todos'?[...uniq.values()]:ALL.filter(o=>o.s===cur);
-if(t)src=src.filter(o=>(o.n+' '+o.s+' '+o.r).toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'').includes(t));
-src.sort((a,b)=>a.n.localeCompare(b.n,'pt'));
-list.innerHTML=src.length?src.slice(0,cur==='Todos'&&!t?24:400).map((o,i)=>`<div class="co" style="animation-delay:${Math.min(i,20)*25}ms"><p><b>${esc(o.n)}</b><small>${esc(o.s)}</small></p><span>${o.r?(/^\d/.test(o.r)?'Sala '+esc(o.r):esc(o.r)):''}</span></div>`).join(''):'<p class="empty">Nenhuma empresa encontrada. Tente outro nome ou segmento.</p>';
-const shown=Math.min(src.length,cur==='Todos'&&!t?24:400);
-cnt.textContent=cur==='Todos'&&!t&&src.length>shown?`Exibindo ${shown} de ${src.length} empresas. Escolha um segmento ou busque pelo nome para ver todas.`:`${src.length} ${src.length===1?'empresa':'empresas'}`;};
-tabsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=b.dataset.s;$$('#tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));render()});
-q.addEventListener('input',render);render();
+// diretório de empresas disponível em página dedicada /lp/praiamarcorporate/lojas
 
 
 // ===== Ganchos do CMS =====
 const tilt=root=>root.querySelectorAll('.tilt').forEach(c=>{c.addEventListener('pointermove',e=>{const b=c.getBoundingClientRect(),x=(e.clientX-b.left)/b.width,y=(e.clientY-b.top)/b.height;c.style.setProperty('--mx',x*100+'%');c.style.setProperty('--my',y*100+'%')})});
 window.CMS_HOOKS={
- lojas(list,cat){if(!list.length)return;const g={};list.forEach(i=>{const d=i.data||{},seg=cat(i)[0]||d.segmento||'Outros';(g[seg]=g[seg]||[]).push([i.title,d.numero||d.piso||''])});
-  SEG=Object.entries(g).sort((a,b)=>b[1].length-a[1].length);ALL=SEG.flatMap(([s,l])=>l.map(([n,r])=>({n,r,s})));uniq=new Map();ALL.forEach(o=>{if(!uniq.has(o.n))uniq.set(o.n,o)});
-  cur='Todos';segs=[['Todos',uniq.size],...SEG.map(([s,l])=>[s,l.length])];tabsEl.innerHTML=segs.map(([s,n])=>`<button role="tab" aria-selected="${s===cur}" data-s="${esc(s)}">${esc(s)}<em>${n}</em></button>`).join('');render()},
+ lojas(){},
  marcas(list){if(!list.length)return;const h=list.map(i=>`<div class="logo"><img src="${esc((i.data||{}).logo||'')}" alt="Logo ${esc(i.title)}"></div>`).join('');$('#marq').innerHTML=h+h.replace(/alt="[^"]*"/g,'alt="" aria-hidden="true"')},
   servicos(list){if(!list.length)return;$('#svcgrid').innerHTML=list.map(i=>{const d=i.data||{};return `<article class="sv rv in" tabindex="0">${d.imagem?`<img src="${esc(d.imagem)}" alt="${esc(i.title)}" loading="lazy">`:''}<span class="where">${esc(d.local||'')}</span><h3>${esc(i.title)}</h3><p>${esc([d.descricao,d.telefone].filter(Boolean).join(' · '))}</p></article>`}).join('')},
   diferenciais(list){if(!list.length)return;$('#bento').innerHTML=list.map(i=>{const d=i.data||{};const img=/^(https?:|\/|\.\/|\.\.\/|img\/|assets\/)/i.test(String(d.imagem||''))?esc(d.imagem):'';const big=i.featured&&img;return `<article class="card ${big?'big':''} rv in tilt">${big?`<div class="ph" style="background-image:url('${img}');background-size:cover;background-position:center"></div>`:''}${!big&&img?`<div style="margin-bottom:18px;height:110px;border-radius:14px;overflow:hidden;background:rgba(255,255,255,.04);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;padding:8px"><img src="${img}" alt="${esc(i.title)}" loading="lazy" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:10px"></div>`:`<span class="ico" style="display:grid;place-items:center;font-size:22px">${esc(d.icone||'✦')}</span>`}<h3>${esc(i.title)}</h3><p>${esc(d.texto||'')}</p></article>`}).join('');tilt($('#bento'))},

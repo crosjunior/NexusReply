@@ -6,19 +6,12 @@ import { useConfirm } from "@/context/ConfirmContext";
 import { FieldGrid } from "@/components/cms-v2/fields";
 import { Btn, Card, cn, Empty, fmtDateTime, inputCls, Label, PageHeader, Spinner, Toggle } from "@/components/cms-v2/ui";
 import { cmsApi } from "@/lib/cms-v2/api-client";
+import { fromLocalDateTimeInput, toLocalDateTimeInput } from "@/lib/cms-v2/datetime";
 import { sitesFor, toast, useCmsHref, useMeta } from "@/lib/cms-v2/store";
 import { STATUS_LABEL, type Item, type Status } from "@/lib/cms-v2/types";
 
-const toLocal = (v: string | null) => {
-  if (!v) return "";
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 16);
-};
-const fromLocal = (v: string) => {
-  if (!v) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-};
+const toLocal = toLocalDateTimeInput;
+const fromLocal = fromLocalDateTimeInput;
 
 function ItemEditorInner() {
   const askConfirm = useConfirm();

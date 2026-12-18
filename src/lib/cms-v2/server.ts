@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { admin } from "@/lib/supabase/admin";
+import { rewriteInternalStorageUrl, sanitizeStorageUrlsDeep } from "@/lib/supabase/storage-url";
 import { getSessionContext } from "@/lib/supabase/server";
 import {
   canAccessEmpreendimento,
@@ -296,13 +297,14 @@ export function isItemScheduledActive(item: Pick<Item, "status" | "starts_at" | 
   return true;
 }
 
-const ASSET_KEYS = new Set(["imagem", "image", "logo", "foto", "banner", "poster", "img", "video", "arquivo"]);
+const ASSET_KEYS = new Set(["imagem", "image", "logo", "foto", "banner", "poster", "img", "video", "arquivo", "image_url", "src"]);
 
-/** Normaliza caminhos legados (/<prefixo>/<site>/img/...) ou relativos (img/..., assets/...) para /cms-sites/<site>/... */
+/** Normaliza caminhos legados (/<prefixo>/<site>/img/...), URLs internas do Docker (nr-supabase-kong) ou relativos (img/..., assets/...) */
 export function normalizeCmsAssetUrl(raw: unknown, siteSlug: string): unknown {
   if (typeof raw !== "string") return raw;
-  const v = raw.trim();
-  if (!v) return raw;
+  const rewritten = rewriteInternalStorageUrl(raw);
+  const v = rewritten.trim();
+  if (!v) return rewritten;
   if (v.startsWith("/cms-sites/")) return v;
   const escapedSlug = siteSlug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const legacySitePrefix = new RegExp(`^/[^/]+/(${escapedSlug}/(?:img|assets)/.+)$`, "i");
@@ -314,12 +316,12 @@ export function normalizeCmsAssetUrl(raw: unknown, siteSlug: string): unknown {
     const clean = v.replace(/^\.\//, "");
     return `/cms-sites/${siteSlug}/${clean}`;
   }
-  return raw;
+  return rewritten;
 }
 
 function normalizeRecordAssets(obj: Record<string, unknown> | null | undefined, siteSlug: string): Record<string, unknown> {
   if (!obj || typeof obj !== "object") return {};
-  const out: Record<string, unknown> = { ...obj };
+  const out: Record<string, unknown> = sanitizeStorageUrlsDeep({ ...obj });
   for (const k of Object.keys(out)) {
     const val = out[k];
     if (ASSET_KEYS.has(k) && typeof val === "string") {
@@ -337,10 +339,12 @@ function normalizeRecordAssets(obj: Record<string, unknown> | null | undefined, 
         }
       }
       out[k] = mapped;
-    } else if (k === "items" && Array.isArray(val)) {
-      out[k] = val.map((entry) =>
-        entry && typeof entry === "object" ? normalizeRecordAssets(entry as Record<string, unknown>, siteSlug) : entry,
-      );
+    } else if ((k === "items" || k === "slides" || k === "galeria" || k === "gallery") && Array.isArray(val)) {
+      out[k] = val.map((entry) => {
+        if (typeof entry === "string") return normalizeCmsAssetUrl(entry, siteSlug);
+        if (entry && typeof entry === "object") return normalizeRecordAssets(entry as Record<string, unknown>, siteSlug);
+        return entry;
+      });
     }
   }
   return out;

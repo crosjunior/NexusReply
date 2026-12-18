@@ -33,6 +33,54 @@ export const NODE_TYPE_META: Record<
   entrance: { label: "Entrada / Acesso", shortLabel: "Entrada", color: "#06b6d4", bg: "#cffafe", icon: "🚪" },
 };
 
+export interface FloorPlan3DGraph {
+  nodes: Record<string, [number, number]>;
+  edges: Array<[string, string]>;
+}
+
+export interface FloorPlan3DPoint {
+  id: string;
+  name: string;
+  pt: [number, number];
+}
+
+export interface FloorPlan3DRectItem {
+  name: string;
+  code?: string;
+  rect: [number, number, number, number];
+}
+
+export interface FloorPlan3DStoreGeom {
+  slug?: string;
+  name: string;
+  code?: string;
+  f?: number;
+  cat?: string;
+  kind?: "loja" | "quiosque" | "cinema" | "vago" | "serv";
+  rect?: [number, number, number, number];
+  door?: [number, number];
+  h?: number;
+  area?: number;
+  tel?: string;
+  wa?: string;
+  dom?: string;
+  banner?: string;
+  page?: string;
+  kws?: string[];
+}
+
+export interface FloorPlan3DData {
+  box: [number, number, number, number];
+  scale?: number;
+  walls: Array<[number, number, number, number]>;
+  cols: Array<[number, number, number]>;
+  cinema?: FloorPlan3DRectItem[];
+  kiosks?: FloorPlan3DRectItem[];
+  graph?: FloorPlan3DGraph;
+  points?: FloorPlan3DPoint[];
+  stores?: FloorPlan3DStoreGeom[];
+}
+
 export interface WayfindingFloor {
   id: string;
   enterprise_id: string;
@@ -43,6 +91,10 @@ export interface WayfindingFloor {
   height_px: number;
   meters_per_px: number;
   is_active: boolean;
+  plan_data?: FloorPlan3DData | null;
+  source_file_url?: string | null;
+  source_file_type?: "svg" | "pdf" | "image";
+  source_page_number?: number | null;
   created_at?: string;
 }
 
@@ -84,9 +136,32 @@ export interface WayfindingStore {
   description: string | null;
   opening_hours: string | null;
   whatsapp: string | null;
+  phone?: string | null;
+  website?: string | null;
+  area_sqm?: number | null;
+  map_rect?: [number, number, number, number] | null;
+  map_door?: [number, number] | null;
+  map_height?: number | null;
+  store_kind?: "loja" | "quiosque" | "cinema" | "vago" | "serv";
   is_featured: boolean;
   is_active: boolean;
   created_at?: string;
+}
+
+export interface TotemAdScheduleSlot {
+  id: string;
+  title: string;
+  advertiser_name?: string;
+  media_url?: string;
+  cta_label?: string | null;
+  store_id?: string | null;
+  days_of_week: number[]; // 0 = Dom .. 6 = Sáb
+  start_time: string; // "HH:MM"
+  end_time: string; // "HH:MM"
+  start_date?: string | null; // "YYYY-MM-DD"
+  end_date?: string | null; // "YYYY-MM-DD"
+  duration_seconds?: number;
+  active: boolean;
 }
 
 export interface TotemAdvertiserSlide {
@@ -118,6 +193,8 @@ export interface WayfindingTotem {
   name: string;
   location_description: string | null;
   description: string | null;
+  image_url?: string | null;
+  active_date?: string | null;
   status: TotemStatus;
   orientation: TotemOrientation;
   idle_timeout_seconds: number;
@@ -127,6 +204,7 @@ export interface WayfindingTotem {
   ads_enabled: boolean;
   ad_item_ids: string[];
   ad_advertisers: TotemAdvertiserSlide[];
+  ad_schedule: TotemAdScheduleSlot[];
   ad_display_format: TotemAdDisplayFormat;
   ad_rotation_seconds: number;
   highlights: TotemHighlightItem[];
