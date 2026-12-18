@@ -2,7 +2,6 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<script>if(/\/brisamar$/.test(location.pathname))location.replace(location.pathname+"/"+location.search+location.hash)</script>
 <title>Brisamar Shopping São Vicente | Lojas, Mídia e Negócios</title>
 <meta name="claude:search" content="Landing page corporativa do Brisamar Shopping, em São Vicente (SP), voltada a lojistas, executivos e investidores. Apresenta números do shopping, vantagens competitivas, mix de lojas por piso com busca, campanhas, ecossistema do Grupo Mendes e Praiamar Corporate, localização, FAQ e formulário comercial. Visual moderno em azul e laranja com animações e contadores. Tem um chatbot flutuante de demonstração com perguntas frequentes.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -80,7 +79,7 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
   <a class="lg" href="#inicio" aria-label="Brisamar Shopping — início"><img src="/cms-sites/brisamar/img/logo-brisamar-branco.webp" alt="Logo Brisamar Shopping" width="48" height="46"></a>
   <button class="mtg" id="mtg" aria-label="Abrir menu" aria-expanded="false" aria-controls="nav">☰</button>
   <nav class="nav" id="nav" aria-label="Navegação principal">
-   <a href="#sobre">O Brisamar</a><a href="#vantagens">Vantagens</a><a href="#mix">Lojas e Serviços</a><a href="#campanhas">Campanhas</a><a href="#grupo">Grupo Mendes</a><a href="#noticias">Notícias</a><a href="#local">Localização</a><a href="#contato">Fale conosco</a>
+   <a href="#sobre">O Brisamar</a><a href="#vantagens">Vantagens</a><a href="#mix">Lojas e Serviços</a><a href="#mapa-virtual">Mapa Virtual</a><a href="#campanhas">Campanhas</a><a href="#grupo">Grupo Mendes</a><a href="#noticias">Notícias</a><a href="#local">Localização</a><a href="#contato">Fale conosco</a>
   </nav>
   <a class="btn btn-or mg" href="#comercial">Seja nosso parceiro</a>
  </div>
@@ -122,6 +121,7 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
     <p class="lead" data-t="inicio.2">O Brisamar Shopping concentra varejo, serviços públicos, gastronomia e entretenimento em quatro pisos, a uma quadra da praia do Gonzaguinha. Um ativo consolidado com fluxo recorrente, âncoras fortes e o respaldo de 50 anos do Grupo Mendes.</p>
     <div class="cta">
      <a class="btn btn-or mg" href="#comercial" data-t="inicio.3">Quero uma loja ou quiosque →</a>
+     <a class="btn btn-gh mg" href="#mapa-virtual">🗺️ Mapa Virtual</a>
      <a class="btn btn-gh mg" href="#vantagens" data-t="inicio.4">Ver vantagens do ponto</a>
     </div>
    </div>
@@ -230,6 +230,9 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
 .st{display:flex;flex-direction:column;gap:4px;padding:16px 18px;border-radius:16px;background:var(--card);border:1px solid var(--line);transition:transform .25s,box-shadow .25s,border-color .25s;animation:pop .45s both}
 .st:hover{transform:translateY(-4px);border-color:var(--or);box-shadow:0 18px 30px -20px rgba(7,26,77,.5)}
 .st b{font:700 16px Sora}.st .lu{font-size:13px;color:var(--mute)}.st a{font-size:13px;color:var(--blue);text-decoration:none;font-weight:700}
+.st .mv-go{align-self:flex-start;margin-top:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--blue);font:700 12px Manrope,sans-serif;cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.st .mv-go:hover{background:var(--blue);border-color:var(--blue);color:#fff}
+:root[data-theme=dark] .st .mv-go{color:#8FB0FF}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .st .mv-go{color:#8FB0FF}}
 :root[data-theme=dark] .st a{color:#8FB0FF}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .st a{color:#8FB0FF}}
 @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.98)}}
 .empty{padding:30px;text-align:center;color:var(--mute);border:1px dashed var(--line);border-radius:16px}
@@ -253,6 +256,38 @@ p{margin:0 0 1em}a{color:inherit}img{max-width:100%;display:block}
    <a class="ex rv" href="#mix"><img src="/cms-sites/brisamar/img/lojas-servicos.webp" alt="Corredores e escadas rolantes do Brisamar Shopping" loading="lazy" data-i="mix.i1"><div><h3 data-t="mix.4">Lojas e Serviços</h3><p data-t="mix.5">Grandes magazines, moda, óticas, telefonia e Poupatempo</p></div></a>
    <a class="ex rv" href="#mix" data-f="4"><img src="/cms-sites/brisamar/img/praca-alimentacao.webp" alt="Praça de alimentação do Brisamar Shopping" loading="lazy" data-i="mix.i2"><div><h3 data-t="mix.6">Alimentação</h3><p data-t="mix.7">Praça com redes nacionais, restaurantes e palco para eventos</p></div></a>
    <a class="ex rv" href="#mix" data-f="4"><img src="/cms-sites/brisamar/img/lazer-kart.webp" alt="Pista de kart indoor no Brisamar Shopping" loading="lazy" data-i="mix.i3"><div><h3 data-t="mix.8">Lazer</h3><p data-t="mix.9">Kart, games, Cine Roxy e o melhor entretenimento da Baixada</p></div></a>
+  </div>
+ </div>
+</section>
+
+<style>
+.mv{background:linear-gradient(180deg,var(--deep),var(--deep2));color:#fff}
+.mv .lead{color:#c9d5f3}
+.mv-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.mv-shell{margin-top:28px;border-radius:26px;overflow:hidden;border:1px solid rgba(255,255,255,.18);background:#fff;box-shadow:0 32px 70px -28px rgba(0,0,0,.65)}
+.mv-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;background:rgba(7,26,77,.96);border-bottom:1px solid rgba(255,255,255,.12);font-size:13.5px;color:#d6e0ff}
+.mv-bar strong{color:var(--or2)}
+.mv-frame{display:block;width:100%;height:760px;border:0;background:#f8fafc}
+@media(max-width:760px){.mv-frame{height:680px}}
+</style>
+<section class="band mv" id="mapa-virtual" aria-labelledby="h-mv">
+ <div class="wrap">
+  <div class="mx-h rv">
+   <div>
+    <h2 id="h-mv">Mapa Virtual e <span class="hl" data-t="mapa-virtual.1">Diretório Interativo</span></h2>
+    <p class="lead" style="margin:0" data-t="mapa-virtual.2">Pesquise lojas, serviços e alimentação nos quatro pisos do Brisamar Shopping e trace a menor rota até o seu destino — inclusive com opção de rota acessível por elevadores.</p>
+   </div>
+   <div class="mv-actions">
+    <a class="btn btn-or" href="/diretorio/brisamar" target="_blank" rel="noopener">Abrir em tela cheia ↗</a>
+    <a class="btn btn-gh" href="/diretorio/brisamar?device=totem" target="_blank" rel="noopener">Modo Totem</a>
+   </div>
+  </div>
+  <div class="mv-shell rv">
+   <div class="mv-bar">
+    <span>📍 <strong>Wayfinding Indoor Brisamar</strong> — informe onde você está e clique em qualquer loja para ver o trajeto passo a passo.</span>
+    <span>♿ Rota acessível disponível</span>
+   </div>
+   <iframe class="mv-frame" id="mv-frame" src="/diretorio/brisamar?embed=1" title="Mapa Virtual Interativo — Brisamar Shopping" loading="lazy" allow="geolocation"></iframe>
   </div>
  </div>
 </section>
@@ -506,7 +541,7 @@ footer h4{color:#fff;font-size:15px}footer ul{list-style:none;padding:0;margin:0
     <a href="https://www.facebook.com/share/1AdL2zGzfE/?mibextid=wwXIfr" aria-label="Facebook"><svg viewBox="0 0 24 24"><path d="M14 8V6.3c0-.8.2-1.3 1.4-1.3H17V2h-2.6C11.4 2 10.4 3.5 10.4 6v2H8v3h2.4v11H14V11h2.7l.4-3z"/></svg></a>
     <a href="https://www.youtube.com/@brisamarshopping8820" aria-label="YouTube"><svg viewBox="0 0 24 24"><path d="M23 7.2a3 3 0 0 0-2.1-2.1C19 4.6 12 4.6 12 4.6s-7 0-8.9.5A3 3 0 0 0 1 7.2 31 31 0 0 0 .6 12 31 31 0 0 0 1 16.8a3 3 0 0 0 2.1 2.1c1.9.5 8.9.5 8.9.5s7 0 8.9-.5a3 3 0 0 0 2.1-2.1 31 31 0 0 0 .4-4.8 31 31 0 0 0-.4-4.8zM9.7 15V9l5.8 3z"/></svg></a>
    </div></div>
-  <div><h4>Navegação</h4><ul><li><a href="https://brisamarshopping.com.br/">Home</a></li><li><a href="https://brisamarshopping.com.br/grupo-mendes-e-o-brisamar/">Grupo Mendes e o Brisamar</a></li><li><a href="https://brisamarshopping.com.br/lojas/">Lojas e Serviços</a></li><li><a href="https://brisamarshopping.com.br/news/">Notícias e informações</a></li><li><a href="https://brisamarshopping.com.br/fale-conosco/">Fale conosco</a></li><li><a href="https://brisamarshopping.com.br/trabalhe-conosco/">Trabalhe conosco</a></li><li><a href="https://brisamarshopping.com.br/lgpd/">LGPD – Política de Privacidade</a></li></ul></div>
+  <div><h4>Navegação</h4><ul><li><a href="#inicio">Home</a></li><li><a href="#grupo">Grupo Mendes e o Brisamar</a></li><li><a href="#mix">Lojas e Serviços</a></li><li><a href="#mapa-virtual">Mapa Virtual</a></li><li><a href="#noticias">Notícias e informações</a></li><li><a href="#contato">Fale conosco</a></li><li><a href="https://brisamarshopping.com.br/trabalhe-conosco/">Trabalhe conosco</a></li><li><a href="https://brisamarshopping.com.br/lgpd/">LGPD – Política de Privacidade</a></li></ul></div>
   <div><h4>Grupo Mendes</h4><ul><li><a href="https://grupomendes.com.br/">grupomendes.com.br</a></li><li><a href="https://praiamarcorporate.com.br/">Praiamar Corporate</a></li><li><a href="https://grupomendes.com.br/praiamar-shopping/">Praiamar Shopping</a></li><li><a href="https://grupomendes.com.br/locacao-disponivel/">Imóveis disponíveis</a></li><li><a href="https://grupomendes.com.br/built-to-suit/">Built to Suit</a></li><li><a href="https://www.intranetmall.com/brisamarshopping/">Portal Brisamar Shopping</a></li></ul></div>
   <div><h4>Atendimento</h4><ul><li><a href="tel:+551335799800">(13) 3579-9800</a></li><li><a href="mailto:recepcao@brisamarshopping.com.br">recepcao@brisamarshopping.com.br</a></li><li>Seg. a sáb.: 10h às 22h</li><li>Domingos: 12h às 22h</li><li>Estacionamento: 07h às 22h</li></ul></div>
  </div>
@@ -553,7 +588,7 @@ let F=[
 let cur=0;
 const tabs=$('#tabs'),out=$('#stores'),q=$('#q');
 tabs.innerHTML=F.map((f,i)=>`<button class="tab" role="tab" id="t${i}" aria-selected="${i===0}">${esc(f[0])}<small>${f[1].length}</small></button>`).join('');
-const card=(s,fl)=>`<div class="st"><b>${esc(s[0])}</b><span class="lu">${esc(fl)}${s[1]?' · Loja '+esc(s[1]):''}</span>${s[2]?`<a href="tel:+55${s[2].replace(/\D/g,'')}">${esc(s[2])}</a>`:''}</div>`;
+const card=(s,fl)=>`<div class="st"><b>${esc(s[0])}</b><span class="lu">${esc(fl)}${s[1]?' · Loja '+esc(s[1]):''}</span>${s[2]?`<a href="tel:+55${s[2].replace(/\D/g,'')}">${esc(s[2])}</a>`:''}<button class="mv-go" type="button" data-map-store="${esc(s[0])}">📍 Ver no mapa</button></div>`;
 function render(){
  const t=q.value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
  let list;
@@ -562,7 +597,8 @@ function render(){
  out.innerHTML=list.length?list.join(''):'<div class="empty">Nenhuma loja encontrada. Tente outro nome.</div>';
  $$('.tab').forEach((b,i)=>b.setAttribute('aria-selected',!t&&i===cur));
 }
-tabs.addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;cur=+b.dataset.i;q.value='';render()});
+tabs.addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;cur=+b.id.slice(1);q.value='';render()});
+out.addEventListener('click',e=>{const b=e.target.closest('[data-map-store]');if(!b)return;const f=$('#mv-frame');if(f){f.src='/diretorio/brisamar?embed=1&q='+encodeURIComponent(b.dataset.mapStore||'');$('#mapa-virtual').scrollIntoView({behavior:RM?'auto':'smooth'})}});
 q.addEventListener('input',render);
 $$('.ex[data-f]').forEach(a=>a.addEventListener('click',()=>{cur=+a.dataset.f-1;q.value='';render()}));
 render();

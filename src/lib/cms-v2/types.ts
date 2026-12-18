@@ -14,7 +14,8 @@ export type FieldType =
   | "image"
   | "gallery"
   | "relation"
-  | "repeater";
+  | "repeater"
+  | "section_target";
 
 export interface FieldDef {
   key: string;

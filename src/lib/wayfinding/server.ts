@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { canAccessEmpreendimento } from "@/lib/cms/permissions";
 import { findCmsSiteBySlug, type CmsApiAuth } from "@/lib/cms-v2/server";
+import { resolvePublicLpSlugCandidates } from "@/lib/cms/public-lp";
 import type { Site } from "@/lib/cms-v2/types";
 import type {
   EnterpriseBrandTheme,
@@ -341,7 +342,17 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
   const cleanSlug = rawSlug.trim().toLowerCase();
   if (!cleanSlug) return null;
 
-  const site = await findCmsSiteBySlug(cleanSlug, { preview: false });
+  const candidates = resolvePublicLpSlugCandidates(cleanSlug);
+
+  let site = await findCmsSiteBySlug(cleanSlug, { preview: false });
+  if (!site) {
+    for (const candidate of candidates) {
+      if (candidate === cleanSlug) continue;
+      site = await findCmsSiteBySlug(candidate, { preview: false });
+      if (site) break;
+    }
+  }
+
   let empRow: EmpRow | null = null;
 
   if (site?.empreendimento_id) {
@@ -354,12 +365,20 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
   }
 
   if (!empRow) {
-    const { data } = await db
+    const empCandidates = Array.from(
+      new Set([...(site?.slug ? resolvePublicLpSlugCandidates(site.slug) : []), ...candidates]),
+    );
+    const { data: empRows } = await db
       .from("empreendimentos")
       .select("id, slug, nome, identidade_lp, contatos")
-      .eq("slug", site?.slug ?? cleanSlug)
-      .maybeSingle();
-    if (data) empRow = data as EmpRow;
+      .in("slug", empCandidates.length ? empCandidates : [site?.slug ?? cleanSlug]);
+    if (empRows && empRows.length > 0) {
+      const matched =
+        empCandidates
+          .map((cand) => empRows.find((r) => String(r.slug).toLowerCase() === cand))
+          .find(Boolean) ?? empRows[0];
+      empRow = matched as EmpRow;
+    }
   }
 
   if (!empRow) return null;

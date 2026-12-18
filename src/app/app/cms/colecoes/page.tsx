@@ -24,6 +24,7 @@ const TYPES: Record<FieldType, string> = {
   gallery: "Galeria de imagens",
   relation: "Vínculo com outra coleção",
   repeater: "Lista de itens (repetidor)",
+  section_target: "Página e seção (onde aparece)",
 };
 
 function CollectionEditorModal({ c, onClose }: { c: Collection; onClose: () => void }) {

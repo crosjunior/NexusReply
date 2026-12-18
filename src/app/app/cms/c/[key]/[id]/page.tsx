@@ -34,25 +34,29 @@ function ItemEditorInner() {
   const col = collections.find((c) => c.key === key);
   const isNew = id === "novo";
 
-  const blank = (): Item => ({
-    id: "",
-    collection: key,
-    title: "",
-    data: {},
-    categories: [],
-    sites: current
-      ? [current]
-      : sp.get("site") && sp.get("site") !== "_none"
-        ? [sp.get("site")!]
-        : sites.length === 1
-          ? [sites[0].slug]
-          : [],
-    status: "published",
-    featured: false,
-    sort: 0,
-    starts_at: null,
-    ends_at: null,
-  });
+  const blank = (): Item => {
+    const qsSite = sp.get("site");
+    return {
+      id: "",
+      collection: key,
+      title: "",
+      data: {},
+      categories: [],
+      sites:
+        qsSite && qsSite !== "_none"
+          ? [qsSite]
+          : current
+            ? [current]
+            : sites.length === 1
+              ? [sites[0].slug]
+              : [],
+      status: "published",
+      featured: false,
+      sort: 0,
+      starts_at: null,
+      ends_at: null,
+    };
+  };
 
   const [it, setIt] = useState<Item | null>(null);
   const [cats, setCats] = useState<Item[]>([]);
@@ -199,6 +203,7 @@ function ItemEditorInner() {
             fields={col.fields}
             data={it.data}
             onChange={(k, v) => set({ data: { ...it.data, [k]: v } })}
+            context={{ collectionKey: key, allSites, selectedSites: it.sites }}
           />
         </Card>
 

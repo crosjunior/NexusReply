@@ -2,7 +2,6 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<script>if(/\/praiamarshopping$/.test(location.pathname))location.replace(location.pathname+"/"+location.search+location.hash)</script>
 <title>Praiamar Shopping Santos | Lojas, Cinema, Gastronomia e Eventos</title>
 <meta name="claude:search" content="Landing page do Praiamar Shopping, em Santos, para visitantes: campanha de Natal, agenda de eventos, cinema Cinemark, gastronomia e diretório pesquisável com mais de 200 lojas e quiosques por piso e segmento. Tem espaço de publicidade paga em destaque e um chatbot flutuante de demonstração. Visual azul-marinho e dourado com fotos das fachadas das lojas em movimento.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -77,7 +76,7 @@ p{margin:0}a{color:inherit}img{display:block;max-width:100%}
 <header class="top" id="top"><nav class="nav" aria-label="Principal">
 <a href="#inicio" aria-label="Praiamar Shopping — início"><img src="/cms-sites/praiamarshopping/img/logo-praiamar-shopping.webp" alt="Logo Praiamar Shopping" width="420" height="292"></a>
 <ul class="menu" id="menu">
-<li><a href="#natal">Natal</a></li><li><a href="#agenda">Agenda</a></li><li><a href="#cinema">Cinema</a></li><li><a href="#lojas">Lojas</a></li><li><a href="#gastronomia">Gastronomia</a></li><li><a href="#servicos">Serviços</a></li><li><a href="#chegar">Como chegar</a></li>
+<li><a href="#natal">Natal</a></li><li><a href="#agenda">Agenda</a></li><li><a href="#cinema">Cinema</a></li><li><a href="#lojas">Lojas</a></li><li><a href="#mapa-virtual">Mapa Virtual</a></li><li><a href="#gastronomia">Gastronomia</a></li><li><a href="#servicos">Serviços</a></li><li><a href="#chegar">Como chegar</a></li>
 </ul>
 <a class="btn b-gold" href="#lojas">Encontrar uma loja</a>
 <button class="burger" id="burger" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu"><span></span><span></span><span></span></button>
@@ -120,7 +119,7 @@ p{margin:0}a{color:inherit}img{display:block;max-width:100%}
 <h1 id="h1" class="rv">O seu programa favorito em Santos <span class="hl" data-t="inicio.2">começa aqui.</span></h1>
 <p class="sub rv" data-t="inicio.3">Mais de 200 lojas, 10 salas de cinema, gastronomia para todos os gostos e eventos para a família inteira — no maior e mais completo shopping da Baixada Santista.</p>
 <form class="find rv" id="findform" role="search"><label for="findq" style="position:absolute;left:-9999px" data-t="inicio.4">Buscar loja</label><input id="findq" placeholder="Qual loja você procura?" autocomplete="off"><button class="btn b-navy" type="submit" data-t="inicio.5">Buscar</button></form>
-<div class="quick rv"><a href="#natal" data-t="inicio.6">🎄 Natal Mágico</a><a href="#cinema" data-t="inicio.7">🎬 Cinema</a><a href="#gastronomia" data-t="inicio.8">🍽️ Onde comer</a><a href="#servicos" data-t="inicio.9">🧸 Para a família</a></div>
+<div class="quick rv"><a href="#mapa-virtual">🗺️ Mapa Virtual</a><a href="#natal" data-t="inicio.6">🎄 Natal Mágico</a><a href="#cinema" data-t="inicio.7">🎬 Cinema</a><a href="#gastronomia" data-t="inicio.8">🍽️ Onde comer</a><a href="#servicos" data-t="inicio.9">🧸 Para a família</a></div>
 <div class="stats rv"><div><b data-c="200" data-p="+">0</b><span data-t="inicio.10">lojas e quiosques</span></div><div><b data-c="10">0</b><span data-t="inicio.11">salas Cinemark</span></div><div><b data-c="30" data-p="+">0</b><span data-t="inicio.12">opções gastronômicas</span></div><div><b data-c="1.1" data-d="1" data-s=" mi">0</b><span data-t="inicio.13">visitas por mês</span></div></div>
 </div>
 <div class="wall" id="wall" aria-hidden="true"></div>
@@ -304,6 +303,8 @@ p{margin:0}a{color:inherit}img{display:block;max-width:100%}
 .st .meta span{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:#eef3f8;color:var(--navy)}
 .st .seg{font-size:13px;color:var(--mute);margin-top:6px}
 .st .tel{display:inline-block;margin-top:8px;font-weight:700;font-size:13.5px;color:var(--navy);text-decoration:none}
+.st .mv-go{display:inline-flex;align-items:center;gap:5px;margin-top:10px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#f6f3ec;color:var(--navy);font:700 12px Manrope,sans-serif;cursor:pointer;transition:background .2s,border-color .2s,color .2s}
+.st .mv-go:hover{background:var(--navy);border-color:var(--navy);color:#fff}
 .st.sp{border:2px solid var(--gold)}
 .st.sp::before{content:"★ Loja patrocinada";position:absolute;top:10px;left:10px;z-index:2;padding:4px 10px;border-radius:999px;background:var(--gg);color:#1d1404;font-size:12px;font-weight:800}
 .more{display:flex;justify-content:center;margin-top:26px}
@@ -321,6 +322,38 @@ p{margin:0}a{color:inherit}img{display:block;max-width:100%}
 <div class="grid" id="grid" aria-live="polite"></div>
 <p id="count"></p>
 <div class="more"><button class="btn b-navy" id="more" type="button" data-t="lojas.5">Ver mais lojas</button></div>
+</div>
+</section>
+
+<!-- MAPA VIRTUAL INTERATIVO (WAYFINDING) -->
+<style>
+.mv{background:linear-gradient(180deg,#04213b 0%,#0a4169 100%);color:#fff}
+.mv .lead{color:#cfe0f2}
+.mv-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.mv-shell{max-width:1240px;margin:0 auto;border-radius:26px;overflow:hidden;border:1px solid rgba(255,255,255,.16);background:#fff;box-shadow:0 32px 70px -28px rgba(0,0,0,.65)}
+.mv-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;background:rgba(4,33,59,.96);border-bottom:1px solid rgba(255,255,255,.12);font-size:13.5px;color:#d6e3f1}
+.mv-bar strong{color:var(--gold2)}
+.mv-frame{display:block;width:100%;height:760px;border:0;background:#f8fafc}
+@media(max-width:760px){.mv-frame{height:680px}}
+</style>
+<section class="band mv" id="mapa-virtual" aria-labelledby="h-mv">
+<div class="head">
+<div>
+<p class="kick rv" style="color:var(--gold2)" data-t="mapa-virtual.1">Mapa Virtual &amp; Rotas</p>
+<h2 id="h-mv" class="rv">Encontre sua loja e <span class="hl" data-t="mapa-virtual.2">trace a menor rota</span>.</h2>
+<p class="lead rv" data-t="mapa-virtual.3">Pesquise lojas, categorias ou produtos, veja onde você está no shopping e acompanhe o caminho passo a passo pelos corredores, escadas rolantes ou rota acessível por elevadores.</p>
+</div>
+<div class="mv-actions rv">
+<a class="btn b-gold" href="/diretorio/praiamarshopping" target="_blank" rel="noopener">Abrir em tela cheia ↗</a>
+<a class="btn b-line" style="color:#fff;border-color:rgba(255,255,255,.35)" href="/diretorio/praiamarshopping?device=totem" target="_blank" rel="noopener">Modo Totem</a>
+</div>
+</div>
+<div class="mv-shell rv">
+<div class="mv-bar">
+<span>📍 <strong>Navegação Indoor Inteligente</strong> — selecione sua localização atual e clique em qualquer loja para visualizar o trajeto.</span>
+<span>♿ Suporte a rota acessível</span>
+</div>
+<iframe class="mv-frame" id="mv-frame" src="/diretorio/praiamarshopping?embed=1" title="Mapa Virtual Interativo — Praiamar Shopping" loading="lazy" allow="geolocation"></iframe>
 </div>
 </section>
 
@@ -441,7 +474,7 @@ footer a{color:#c8d6e6;text-decoration:none}footer a:hover{color:#fff}
 <footer>
 <div class="fg">
 <div><img src="/cms-sites/praiamarshopping/img/logo-praiamar-shopping.webp" alt="Praiamar Shopping" width="150" height="104" style="width:150px;height:auto" loading="lazy"><p style="margin-top:14px;font-size:14px;max-width:34ch">O maior e mais completo shopping da Baixada Santista. Ontem, hoje e pra sempre na sua vida.</p><img src="/cms-sites/praiamarshopping/img/selo-50-grupo-mendes.webp" alt="Grupo Mendes 50 anos" width="300" height="280" style="width:84px;height:auto;margin-top:16px" loading="lazy"></div>
-<div><h4>Navegue</h4><ul><li><a href="#natal">Natal Mágico</a></li><li><a href="#agenda">Agenda</a></li><li><a href="#cinema">Cinema</a></li><li><a href="#lojas">Lojas e quiosques</a></li><li><a href="#gastronomia">Gastronomia</a></li></ul></div>
+<div><h4>Navegue</h4><ul><li><a href="#natal">Natal Mágico</a></li><li><a href="#agenda">Agenda</a></li><li><a href="#cinema">Cinema</a></li><li><a href="#lojas">Lojas e quiosques</a></li><li><a href="#mapa-virtual">Mapa Virtual</a></li><li><a href="#gastronomia">Gastronomia</a></li></ul></div>
 <div><h4>Horários</h4><ul><li>Seg. a sáb.: 10h às 22h</li><li>Dom. e feriados: lojas 15h às 21h</li><li>Alimentação aos domingos: 11h às 22h</li></ul></div>
 <div><h4>Contato</h4><ul><li>Rua Alexandre Martins, 80<br>Aparecida, Santos – SP</li><li>(13) 3279-2000</li><li>Imprensa: (13) 3061-2201</li><li><a href="https://praiamarshopping.com.br/trabalhe-conosco/" target="_blank" rel="noopener">Trabalhe conosco</a></li></ul></div>
 </div>
@@ -515,7 +548,7 @@ let PISOS=['Todos','Térreo','1º piso','2º piso'],SEGS=['Todas',...[...new Set
 let fp='Todos',fs='Todas',lim=24;let SPONS='SEPHORA';
 $('#pisos').innerHTML=PISOS.map(p=>`<button class="chip" type="button" aria-pressed="${p===fp}" data-p="${p}">${p}</button>`).join('');
 $('#segs').innerHTML=SEGS.map(s=>`<button class="chip" type="button" aria-pressed="${s===fs}" data-s="${esc(s)}">${esc(s)}</button>`).join('');
-const card=(l,sp)=>{const [n,img,k,g,seg,piso,num,tel]=l;const ini=n.split(/\s+/).slice(0,2).map(w=>w[0]).join('');return `<article class="st${sp?' sp':''}"><div class="ph${img?'':' none'}">${img?`<img src="${/[\/.]/.test(img)?esc(img):'/cms-sites/praiamarshopping/img/lojas/'+esc(img)+'.webp'}" alt="Fachada ${esc(n)}" loading="lazy">`:esc(ini)}</div><div class="bd"><h3>${esc(n)}</h3><p class="seg">${esc(seg)}</p><div class="meta">${piso?`<span>${esc(piso)}</span>`:''}${num?`<span>${k==='Q'?'Quiosque':'Loja'} ${esc(num)}</span>`:`<span>${k==='Q'?'Quiosque':'Loja'}</span>`}</div>${tel?`<a class="tel" href="tel:+55${tel.replace(/\D/g,'')}">${esc(tel)}</a>`:''}</div></article>`};
+const card=(l,sp)=>{const [n,img,k,g,seg,piso,num,tel]=l;const ini=n.split(/\s+/).slice(0,2).map(w=>w[0]).join('');return `<article class="st${sp?' sp':''}"><div class="ph${img?'':' none'}">${img?`<img src="${/[\/.]/.test(img)?esc(img):'/cms-sites/praiamarshopping/img/lojas/'+esc(img)+'.webp'}" alt="Fachada ${esc(n)}" loading="lazy">`:esc(ini)}</div><div class="bd"><h3>${esc(n)}</h3><p class="seg">${esc(seg)}</p><div class="meta">${piso?`<span>${esc(piso)}</span>`:''}${num?`<span>${k==='Q'?'Quiosque':'Loja'} ${esc(num)}</span>`:`<span>${k==='Q'?'Quiosque':'Loja'}</span>`}</div>${tel?`<a class="tel" href="tel:+55${tel.replace(/\D/g,'')}">${esc(tel)}</a>`:''}<div><button class="mv-go" type="button" data-map-store="${esc(n)}">📍 Ver rota no mapa</button></div></div></article>`};
 const render=()=>{const t=norm($('#q').value.trim());let r=LOJAS.filter(l=>(fp==='Todos'||l[5]===fp)&&(fs==='Todas'||l[3]===fs)&&(!t||norm(l.join(' ')).includes(t)));
 const sp=!t&&fp==='Todos'&&fs==='Todas'?LOJAS.find(l=>l[0]===SPONS):null;if(sp)r=[sp,...r.filter(l=>l!==sp)];
 $('#grid').innerHTML=r.length?r.slice(0,lim).map((l,i)=>card(l,sp&&i===0)).join(''):'<p class="empty">Nenhuma loja encontrada. Tente outro nome ou segmento.</p>';
@@ -523,6 +556,7 @@ $('#count').textContent=`${Math.min(lim,r.length)} de ${r.length} ${r.length===1
 $('#pisos').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;fp=b.dataset.p;lim=24;$$('#pisos .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));render()});
 $('#segs').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;fs=b.dataset.s;lim=24;$$('#segs .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));render()});
 $('#q').addEventListener('input',()=>{lim=24;render()});$('#more').addEventListener('click',()=>{lim+=24;render()});render();
+$('#grid').addEventListener('click',e=>{const b=e.target.closest('[data-map-store]');if(!b)return;const f=$('#mv-frame');if(f){f.src='/diretorio/praiamarshopping?embed=1&q='+encodeURIComponent(b.dataset.mapStore||'');$('#mapa-virtual').scrollIntoView({behavior:RM?'auto':'smooth'})}});
 const goStore=v=>{$('#q').value=v;fp='Todos';fs='Todas';$$('#pisos .chip').forEach(x=>x.setAttribute('aria-pressed',x.dataset.p==='Todos'));$$('#segs .chip').forEach(x=>x.setAttribute('aria-pressed',x.dataset.s==='Todas'));lim=24;render();$('#lojas').scrollIntoView({behavior:RM?'auto':'smooth'})};
 $('#findform').addEventListener('submit',e=>{e.preventDefault();goStore($('#findq').value.trim())});
 $$('[data-go]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();goStore(a.dataset.go)}));

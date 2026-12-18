@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cmsApi } from "@/lib/cms-v2/api-client";
 import { toast } from "@/lib/cms-v2/store";
-import { imgSrc, type FieldDef, type Item, type MediaFile } from "@/lib/cms-v2/types";
+import { imgSrc, type FieldDef, type Item, type MediaFile, type Section, type Site } from "@/lib/cms-v2/types";
 import { Btn, cn, Empty, inputCls, Label, Modal, Spinner, Toggle } from "./ui";
 
 const EMOJIS =
@@ -223,6 +223,123 @@ export function MediaFileInput({
 }
 
 const relCache: Record<string, Promise<Item[]>> = {};
+const sectionsCache: Record<string, Promise<Section[]>> = {};
+
+export interface FieldGridContext {
+  collectionKey?: string;
+  allSites?: Site[];
+  selectedSites?: string[];
+}
+
+export function SectionTargetInput({
+  id,
+  value,
+  onChange,
+  allSites = [],
+  selectedSites = [],
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  allSites?: Site[];
+  selectedSites?: string[];
+}) {
+  const [sectionsBySite, setSectionsBySite] = useState<Record<string, Section[]>>({});
+  const [loading, setLoading] = useState(false);
+
+  const targetSites = useMemo(() => {
+    if (selectedSites.length > 0) {
+      const matched = allSites.filter((s) => selectedSites.includes(s.slug));
+      if (matched.length > 0) return matched;
+    }
+    return allSites;
+  }, [allSites, selectedSites]);
+
+  const siteSlugsKey = targetSites.map((s) => s.slug).join("|");
+
+  useEffect(() => {
+    const slugs = siteSlugsKey ? siteSlugsKey.split("|") : [];
+    if (slugs.length === 0) return;
+    let alive = true;
+    setLoading(true);
+    Promise.all(
+      slugs.map(async (slug) => {
+        const list = await (sectionsCache[slug] ||= cmsApi.sections(slug).catch(() => []));
+        return [slug, list] as const;
+      }),
+    )
+      .then((entries) => {
+        if (!alive) return;
+        const next: Record<string, Section[]> = {};
+        for (const [slug, list] of entries) {
+          next[slug] = [...list].sort((a, b) => (a.sort || 0) - (b.sort || 0));
+        }
+        setSectionsBySite(next);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [siteSlugsKey]);
+
+  const knownValues = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of targetSites) {
+      set.add(`${s.slug}:__after_hero`);
+      set.add(`${s.slug}:__before_footer`);
+      for (const sec of sectionsBySite[s.slug] ?? []) {
+        set.add(`${s.slug}:${sec.key}`);
+      }
+    }
+    return set;
+  }, [targetSites, sectionsBySite]);
+
+  const hasCustomLegacyValue = Boolean(value && !knownValues.has(value));
+
+  return (
+    <div className="space-y-2">
+      <select
+        id={id}
+        className={inputCls}
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">
+          {loading ? "Carregando páginas e seções…" : "Selecione a página e a seção onde o carrossel aparece…"}
+        </option>
+        {hasCustomLegacyValue && (
+          <option value={value}>Posição atual (personalizada): {value}</option>
+        )}
+        {targetSites.map((site) => {
+          const secs = sectionsBySite[site.slug] ?? [];
+          return (
+            <optgroup key={site.slug} label={`${site.name} (/lp/${site.slug})`}>
+              <option value={`${site.slug}:__after_hero`}>
+                ⭐ {site.name} — Topo da página (logo após o Hero)
+              </option>
+              {secs.map((sec) => (
+                <option key={`${site.slug}:${sec.key}`} value={`${site.slug}:${sec.key}`}>
+                  {site.name} → {sec.label || sec.key} (#{sec.key}
+                  {sec.visible ? "" : " · oculta"})
+                </option>
+              ))}
+              <option value={`${site.slug}:__before_footer`}>
+                ⬇️ {site.name} — Fim da página (antes do rodapé)
+              </option>
+            </optgroup>
+          );
+        })}
+      </select>
+      <p className="text-xs text-gray-500 dark:text-gray-400">
+        {selectedSites.length > 0
+          ? `Listando as seções disponíveis de ${targetSites.map((s) => s.name).join(", ")}. Marque outras páginas em "Aparece nas páginas" à direita para incluí-las.`
+          : "Listando todas as páginas e seções disponíveis no CMS."}
+      </p>
+    </div>
+  );
+}
 
 export function RelationInput({
   collection,
@@ -330,8 +447,29 @@ export function RepeaterInput({
   );
 }
 
-export function FieldInput({ f, value, onChange }: { f: FieldDef; value: any; onChange: (v: any) => void }) {
+export function FieldInput({
+  f,
+  value,
+  onChange,
+  context,
+}: {
+  f: FieldDef;
+  value: any;
+  onChange: (v: any) => void;
+  context?: FieldGridContext;
+}) {
   const id = "f-" + f.key;
+  if (f.type === "section_target" || (context?.collectionKey === "carrosseis" && f.key === "posicao")) {
+    return (
+      <SectionTargetInput
+        id={id}
+        value={value ?? ""}
+        onChange={onChange}
+        allSites={context?.allSites}
+        selectedSites={context?.selectedSites}
+      />
+    );
+  }
   switch (f.type) {
     case "textarea":
     case "richtext":
@@ -507,10 +645,12 @@ export function FieldGrid({
   fields,
   data,
   onChange,
+  context,
 }: {
   fields: FieldDef[];
   data: Record<string, any>;
   onChange: (k: string, v: any) => void;
+  context?: FieldGridContext;
 }) {
   return (
     <div className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
@@ -519,7 +659,7 @@ export function FieldGrid({
           <Label htmlFor={"f-" + f.key} hint={f.required ? "*" : undefined}>
             {f.label}
           </Label>
-          <FieldInput f={f} value={data?.[f.key]} onChange={(v) => onChange(f.key, v)} />
+          <FieldInput f={f} value={data?.[f.key]} onChange={(v) => onChange(f.key, v)} context={context} />
           {f.help && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{f.help}</p>}
         </div>
       ))}

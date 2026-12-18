@@ -605,6 +605,14 @@
       }
     });
 
+    if (
+      groups.carrosseis &&
+      groups.carrosseis.length &&
+      typeof hooks.carrosseis !== "function"
+    ) {
+      renderCarousels(groups.carrosseis, resolvedSlug);
+    }
+
     track(resolvedSlug);
     document.documentElement.classList.add("cms-ready");
   }
@@ -916,6 +924,110 @@
     el.innerHTML = h;
   }
 
+  function renderCarousels(list, resolvedSlug) {
+    var box = document.querySelector("main") || document.body;
+    if (!box) return;
+    list.forEach(function (item) {
+      var d = item.data || {};
+      var slides = Array.isArray(d.slides) ? d.slides.filter(function (s) {
+        return s && (s.image || s.title || s.text);
+      }) : [];
+      if (!slides.length) return;
+
+      var pos = String(d.posicao || "").trim();
+      var targetSite = "";
+      var targetKey = pos;
+      var colonIdx = pos.indexOf(":");
+      if (colonIdx > -1) {
+        targetSite = pos.slice(0, colonIdx).trim();
+        targetKey = pos.slice(colonIdx + 1).trim();
+      }
+      if (targetSite && targetSite !== resolvedSlug) return;
+
+      var existing = document.querySelector('[data-cms-carousel-id="' + item.id + '"]');
+      if (existing) existing.remove();
+
+      var sec = document.createElement("section");
+      sec.className = "cmsx cmsx-carousel";
+      sec.setAttribute("data-cms-carousel-id", item.id || "");
+      sec.setAttribute("aria-label", item.title || "Carrossel");
+
+      var cardsHtml = slides
+        .map(function (s) {
+          var img = s.image ? normAsset(s.image, resolvedSlug) : "";
+          var href = s.link ? safeUrl(s.link) : "";
+          var inner =
+            (img
+              ? '<div class="cmsx-car-media"><img src="' +
+                esc(img) +
+                '" alt="' +
+                esc(s.title || item.title || "") +
+                '" loading="lazy"></div>'
+              : "") +
+            (s.title || s.text || href
+              ? '<div class="cmsx-car-body">' +
+                (s.title ? "<h3>" + esc(s.title) + "</h3>" : "") +
+                (s.text ? "<p>" + esc(s.text) + "</p>" : "") +
+                (href ? '<span class="cmsx-car-link">Saiba mais →</span>' : "") +
+                "</div>"
+              : "");
+          return href
+            ? '<a class="cmsx-car-slide" href="' + esc(href) + '" target="_blank" rel="noopener">' + inner + "</a>"
+            : '<article class="cmsx-car-slide">' + inner + "</article>";
+        })
+        .join("");
+
+      sec.innerHTML =
+        '<div class="cmsx-w">' +
+        '<div class="cmsx-car-head">' +
+        (item.title ? "<h2>" + esc(item.title) + "</h2>" : "<div></div>") +
+        (slides.length > 1
+          ? '<div class="cmsx-car-nav">' +
+            '<button type="button" class="cmsx-car-btn" data-dir="-1" aria-label="Slide anterior">‹</button>' +
+            '<button type="button" class="cmsx-car-btn" data-dir="1" aria-label="Próximo slide">›</button>' +
+            "</div>"
+          : "") +
+        "</div>" +
+        '<div class="cmsx-car-track">' +
+        cardsHtml +
+        "</div>" +
+        "</div>";
+
+      var trackEl = sec.querySelector(".cmsx-car-track");
+      sec.querySelectorAll(".cmsx-car-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          if (!trackEl) return;
+          var dir = parseInt(btn.getAttribute("data-dir") || "1", 10);
+          var step = Math.max(280, Math.round(trackEl.clientWidth * 0.8));
+          trackEl.scrollBy({ left: dir * step, behavior: "smooth" });
+        });
+      });
+
+      if (targetKey === "__after_hero") {
+        var hero =
+          document.getElementById("inicio") ||
+          document.getElementById("hero") ||
+          box.querySelector("section");
+        if (hero && hero.parentNode === box) {
+          box.insertBefore(sec, hero.nextSibling);
+          return;
+        }
+      } else if (targetKey && targetKey !== "__before_footer") {
+        var targetSec = document.getElementById(targetKey);
+        if (targetSec && targetSec.parentNode) {
+          targetSec.parentNode.insertBefore(sec, targetSec.nextSibling);
+          return;
+        }
+      }
+      var footer = box.querySelector("footer");
+      if (footer && footer.parentNode === box) {
+        box.insertBefore(sec, footer);
+      } else {
+        box.appendChild(sec);
+      }
+    });
+  }
+
   function track(resolvedSlug) {
     var seen = {};
     var send = function (id, kind) {
@@ -964,6 +1076,12 @@
     ".cmsx-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px}.cmsx-gal figure{margin:0;position:relative;border-radius:16px;overflow:hidden}.cmsx-gal img{width:100%;aspect-ratio:1;object-fit:cover;transition:transform .6s}.cmsx-gal figure:hover img{transform:scale(1.06)}.cmsx-gal figcaption{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.92);color:#111;font-size:13px;font-weight:700}" +
     ".cmsx-dark{color:#fff;min-height:380px;display:grid;align-items:end}.cmsx-ban{max-width:1240px}" +
     ".cmsx-faq details{border-bottom:1px solid rgba(127,127,127,.22);padding:14px 0}.cmsx-faq summary{cursor:pointer;font-weight:700;font-size:16px}.cmsx-faq p{margin:8px 0 0;opacity:.85}" +
+    ".cmsx-car-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}.cmsx-car-head h2{margin:0}" +
+    ".cmsx-car-nav{display:flex;gap:8px}.cmsx-car-btn{width:42px;height:42px;border-radius:999px;border:1px solid rgba(127,127,127,.28);background:rgba(127,127,127,.08);color:inherit;font-size:22px;line-height:1;cursor:pointer;display:grid;place-items:center;transition:background .2s,transform .2s}.cmsx-car-btn:hover{background:rgba(127,127,127,.18);transform:translateY(-1px)}" +
+    ".cmsx-car-track{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min(84vw,320px),360px);gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px;scrollbar-width:thin}" +
+    ".cmsx-car-slide{scroll-snap-align:start;display:flex;flex-direction:column;border-radius:18px;overflow:hidden;background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.18);color:inherit;text-decoration:none;transition:transform .25s,box-shadow .25s}.cmsx-car-slide:hover{transform:translateY(-4px);box-shadow:0 16px 34px -18px rgba(0,0,0,.35)}" +
+    ".cmsx-car-media{aspect-ratio:16/10;overflow:hidden;background:rgba(127,127,127,.12)}.cmsx-car-media img{width:100%;height:100%;object-fit:cover;display:block}" +
+    ".cmsx-car-body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:6px;flex:1}.cmsx-car-body h3{margin:0;font-size:18px;line-height:1.25}.cmsx-car-body p{margin:0;font-size:14.5px;opacity:.82;line-height:1.5}.cmsx-car-link{margin-top:auto;padding-top:8px;font-weight:700;font-size:14px}" +
     ".nx-lead-confirm{margin-top:12px;padding:16px 18px;border-radius:14px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35);text-align:left}" +
     ".nx-lead-title{margin:0 0 6px;font-size:15px;line-height:1.4;display:flex;flex-wrap:wrap;align-items:center;gap:8px}" +
     ".nx-lead-ref{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,.22);font:700 12px/1.4 monospace}" +

@@ -31,6 +31,8 @@ interface Props {
   initialOriginSlug?: string | null;
   initialTotemCode?: string | null;
   initialDestinationStoreId?: string | null;
+  initialSearch?: string | null;
+  embedded?: boolean;
   deviceType: "totem" | "mobile";
 }
 
@@ -45,6 +47,8 @@ export function PublicWayfindingDirectory({
   initialOriginSlug,
   initialTotemCode,
   initialDestinationStoreId,
+  initialSearch,
+  embedded = false,
   deviceType,
 }: Props) {
   const { brand, floors, nodes, edges, stores, totems, resolvedAds } = payload;
@@ -95,7 +99,7 @@ export function PublicWayfindingDirectory({
   const [showOriginPicker, setShowOriginPicker] = useState(false);
 
   // Busca & Filtros (visual BH Shopping)
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => initialSearch?.trim() || "");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [floorFilter, setFloorFilter] = useState<string>("all");
@@ -105,6 +109,11 @@ export function PublicWayfindingDirectory({
   const [selectedStore, setSelectedStore] = useState<WayfindingStore | null>(() => {
     if (initialDestinationStoreId) {
       return stores.find((s) => s.id === initialDestinationStoreId) ?? null;
+    }
+    if (initialSearch?.trim()) {
+      const qNorm = initialSearch.trim().toLowerCase();
+      const exact = stores.find((s) => s.name.trim().toLowerCase() === qNorm);
+      if (exact) return exact;
     }
     return null;
   });
@@ -373,7 +382,7 @@ export function PublicWayfindingDirectory({
 
       {/* CABEÇALHO COM IDENTIDADE DO SHOPPING */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+        <div className={`mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 ${embedded ? "py-2.5" : "py-3.5"}`}>
           <div className="flex items-center gap-3">
             {brand.logoUrl ? (
               <img src={brand.logoUrl} alt={brand.name} className="h-9 max-w-[150px] object-contain" />

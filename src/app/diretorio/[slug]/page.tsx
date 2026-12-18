@@ -46,6 +46,8 @@ export default async function PublicDirectoryPage({
       initialOriginSlug={pick("origem")}
       initialTotemCode={pick("totem")}
       initialDestinationStoreId={pick("destino")}
+      initialSearch={pick("q")}
+      embedded={pick("embed") === "1"}
       deviceType={deviceType}
     />
   );
