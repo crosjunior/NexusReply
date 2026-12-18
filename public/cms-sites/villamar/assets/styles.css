@@ -192,6 +192,84 @@ address{font-style:normal;background:var(--espuma);border-radius:14px;padding:18
 .nomes li span{font-weight:400;color:#66719a;font-size:.84rem;margin-left:8px}
 .nomes li:hover{background:var(--navy);color:#fff;transform:translateY(-3px)}.nomes li:hover span{color:#8fd8f8}
 .nomes li[hidden]{display:none}
+/* diretório de marcas: grupos por piso + cards + modal */
+.nomes.nomes-grupos,.nomes.nomes-vazio{display:grid;grid-template-columns:1fr;gap:34px;list-style:none;padding:0;margin:0}
+.nomes.nomes-grupos > li,.nomes.nomes-vazio > li{background:transparent;border:0;border-radius:0;padding:0;color:inherit;transform:none}
+.nomes.nomes-grupos > li:hover,.nomes.nomes-vazio > li:hover{background:transparent;color:inherit;transform:none}
+.marcas-empty{background:#fff !important;border:1px dashed var(--linha) !important;border-radius:var(--r) !important;padding:28px 20px !important;text-align:center;color:#5a668d !important;font-weight:600}
+.piso-grupo{display:grid;gap:18px;padding-top:6px}
+.piso-grupo + .piso-grupo{padding-top:26px;border-top:2px solid var(--linha)}
+.piso-grupo-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 18px;padding:14px 20px;border-radius:16px;background:linear-gradient(135deg,var(--navy) 0%,#152152 100%);color:#fff;box-shadow:0 14px 30px -20px rgba(12,20,64,.6)}
+.piso-grupo-titulo{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.piso-badge{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--ciano);color:var(--abismo);font:800 .98rem/1.1 Mont,sans-serif;letter-spacing:-.01em}
+.piso-sub{font-size:.93rem;color:#d6e6ff;font-weight:500}
+.piso-count{display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);color:#fff;font:700 .86rem/1.1 Mont,sans-serif;white-space:nowrap}
+.marcas-grid{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,196px),1fr));gap:14px;padding:0;margin:0}
+.marcas-grid li.marca-card-item{background:transparent;border:0;padding:0;margin:0;border-radius:0;transform:none}
+.marcas-grid li.marca-card-item:hover{background:transparent;color:inherit;transform:none}
+.marca-card{width:100%;height:100%;display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:14px;border-radius:16px;background:#fff;border:1px solid var(--linha);color:var(--navy);text-align:left;font:inherit;cursor:pointer;transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
+.marca-card:hover,.marca-card:focus-visible{transform:translateY(-4px);border-color:var(--ciano);box-shadow:0 18px 34px -22px rgba(10,108,196,.55)}
+.mc-logo{height:76px;border-radius:12px;background:#f8fbfe;border:1px solid #e6f0f8;display:grid;place-items:center;padding:10px;overflow:hidden}
+.mc-logo img{max-width:100%;max-height:54px;width:auto;height:auto;object-fit:contain;transition:transform .25s ease}
+.marca-card:hover .mc-logo img{transform:scale(1.06)}
+.mc-monogram,.bm-monogram{display:grid;place-items:center;font:800 1.25rem/1 Mont,sans-serif;letter-spacing:-.02em;color:#fff;border-radius:12px;user-select:none}
+.mc-monogram{width:48px;height:48px;font-size:1.1rem;box-shadow:0 8px 18px -10px rgba(12,20,64,.55)}
+.mc-monogram.tone-0,.bm-monogram.tone-0{background:linear-gradient(135deg,var(--navy),var(--mar))}
+.mc-monogram.tone-1,.bm-monogram.tone-1{background:linear-gradient(135deg,#0a6cc4,#00aeef)}
+.mc-monogram.tone-2,.bm-monogram.tone-2{background:linear-gradient(135deg,#182766,#2d4ba6)}
+.mc-monogram.tone-3,.bm-monogram.tone-3{background:linear-gradient(135deg,#0c4f8a,#0095d5)}
+.mc-body{display:flex;flex-direction:column;gap:8px;flex:1;justify-content:space-between}
+.mc-name{display:block;font:700 .98rem/1.25 Mont,sans-serif;color:var(--navy);letter-spacing:-.01em}
+.mc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto}
+.mc-num,.mc-floor{display:inline-flex;align-items:center;margin:0 !important;padding:3px 9px;border-radius:999px;font:700 .74rem/1.2 Fig,sans-serif;letter-spacing:.01em}
+.mc-num{background:var(--espuma);color:var(--mar) !important;border:1px solid #cbe4f6}
+.mc-floor{background:#f1f4fa;color:#4f5c85 !important}
+@media (max-width:640px){
+ .piso-grupo-head{padding:12px 14px}
+ .piso-sub{font-size:.86rem}
+ .marcas-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .marca-card{padding:11px;gap:9px}
+ .mc-logo{height:64px;padding:8px}
+ .mc-name{font-size:.9rem}
+}
+/* modal de detalhes da loja */
+body.bm-open{overflow:hidden}
+.brand-modal{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:18px}
+.brand-modal[hidden]{display:none}
+.bm-backdrop{position:fixed;inset:0;background:rgba(12,20,64,.74);backdrop-filter:blur(6px)}
+.bm-dialog{position:relative;z-index:1;width:min(760px,100%);max-height:calc(100svh - 36px);overflow:auto;background:#fff;color:var(--texto);border-radius:24px;box-shadow:0 36px 80px -24px rgba(8,12,42,.65);padding:clamp(20px,3.5vw,32px);animation:bmIn .22s ease-out}
+@keyframes bmIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.bm-close{position:absolute;top:16px;right:16px;width:42px;height:42px;border-radius:50%;border:1px solid var(--linha);background:#fff;color:var(--navy);font-size:1.55rem;line-height:1;cursor:pointer;display:grid;place-items:center;transition:.2s}
+.bm-close:hover{background:var(--navy);border-color:var(--navy);color:#fff}
+.bm-header{display:flex;align-items:center;gap:18px;padding-right:48px;margin-bottom:22px}
+.bm-logo-box{flex:none;width:96px;height:96px;border-radius:18px;background:#f8fbfe;border:1px solid var(--linha);display:grid;place-items:center;padding:12px;box-shadow:0 10px 24px -18px rgba(12,20,64,.5)}
+.bm-logo-box img{max-width:100%;max-height:72px;width:auto;height:auto;object-fit:contain}
+.bm-monogram{width:64px;height:64px;font-size:1.5rem}
+.bm-head-info{min-width:0;display:grid;gap:6px}
+.bm-badges{display:flex;flex-wrap:wrap;gap:7px}
+.bm-pill{display:inline-flex;align-items:center;padding:4px 11px;border-radius:999px;font:700 .8rem/1.2 Mont,sans-serif}
+.bm-pill-floor{background:var(--navy);color:#fff}
+.bm-pill-num{background:var(--ciano);color:var(--abismo)}
+.bm-pill-seg{background:var(--espuma);color:var(--mar)}
+.bm-dialog h3{font-size:clamp(1.35rem,2.6vw,1.85rem);color:var(--navy);line-height:1.12}
+.bm-subtitle{font-size:.95rem;color:#55628a;line-height:1.45}
+.bm-map-section{display:grid;gap:12px;padding-top:18px;border-top:1px solid var(--linha)}
+.bm-map-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.bm-map-label{font:700 .94rem/1.3 Mont,sans-serif;color:var(--navy)}
+.bm-zoom-btn{font:700 .82rem/1 Mont,sans-serif;color:var(--mar);background:var(--espuma);border:1px solid #bfe0f6;border-radius:999px;padding:7px 14px;cursor:pointer;transition:.2s}
+.bm-zoom-btn:hover,.bm-zoom-btn[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.bm-map-frame{position:relative;border-radius:16px;border:1px solid var(--linha);background:#f6fafd;overflow:hidden;cursor:zoom-in}
+.bm-map-frame img{width:100%;max-height:360px;object-fit:contain;padding:10px;transition:transform .3s ease}
+.bm-map-frame.is-zoomed{cursor:zoom-out;overflow:auto;max-height:440px}
+.bm-map-frame.is-zoomed img{max-height:none;width:165%;max-width:none}
+.bm-map-pin{position:absolute;left:12px;bottom:12px;padding:6px 12px;border-radius:999px;background:rgba(12,20,64,.88);color:#fff;font:700 .8rem/1.2 Mont,sans-serif;box-shadow:0 8px 20px -8px rgba(0,0,0,.5);pointer-events:none}
+.bm-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
+.bm-btn-sm{min-height:44px;padding:0 20px;font-size:.88rem}
+@media (max-width:560px){
+ .bm-header{flex-direction:column;align-items:flex-start;padding-right:36px;gap:12px}
+ .bm-logo-box{width:80px;height:80px}
+ .bm-actions .btn{width:100%}
+}
 
 /* galeria e plantas */
 .galeria{display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:200px;grid-auto-flow:dense;gap:10px}

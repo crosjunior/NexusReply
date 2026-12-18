@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { cmsApi } from "@/lib/cms-v2/api-client";
 import { siteModules, useCmsHref, useMeta } from "@/lib/cms-v2/store";
 import { Badge, Card, fmtDate, fmtDateTime, PageHeader, Spinner } from "@/components/cms-v2/ui";
-import { RecurrenceDashboard } from "@/components/cms/RecurrenceDashboard";
+import { CmsLpAnalyticsDashboard } from "@/components/cms/CmsLpAnalyticsDashboard";
 
 const ACTION: Record<string, string> = { insert: "criou", update: "editou", delete: "excluiu" };
 
@@ -109,8 +109,8 @@ export default function CmsDashboardPage() {
         }
       />
 
-      {/* Dashboard de Recorrência (5 KPIs + Solicitações Pendentes + PDF Executivo) */}
-      <RecurrenceDashboard />
+      {/* Analytics dedicado da Landing Page selecionada */}
+      <CmsLpAnalyticsDashboard />
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[

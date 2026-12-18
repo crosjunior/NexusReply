@@ -27,7 +27,7 @@ const brl = (v: number) =>
   v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
 export default function CmsAdsPage() {
-  const { sites } = useMeta();
+  const { sites, current } = useMeta();
   const cmsHref = useCmsHref();
   const [ads, setAds] = useState<Item[] | null>(null);
   const [stats, setStats] = useState<any[]>([]);
@@ -45,27 +45,32 @@ export default function CmsAdsPage() {
 
   if (!ads) return <Spinner />;
 
+  const filteredAds = current ? ads.filter((a) => a.sites.includes(current)) : ads;
+  const filteredIds = new Set(filteredAds.map((a) => a.id));
+  const filteredStats = current ? stats.filter((s) => filteredIds.has(s.item_id)) : stats;
+  const newAdHref = current ? `/c/anuncios/novo?site=${encodeURIComponent(current)}` : "/c/anuncios/novo";
+
   const st = (id: string) =>
-    stats
+    filteredStats
       .filter((s) => s.item_id === id)
       .reduce((a, s) => ({ v: a.v + (Number(s.views) || 0), c: a.c + (Number(s.clicks) || 0) }), {
         v: 0,
         c: 0,
       });
 
-  const live = ads.filter((a) => adState(a)[0] === "No ar");
+  const live = filteredAds.filter((a) => adState(a)[0] === "No ar");
   const total = live.reduce((s, a) => s + (Number(a.data.valor) || 0), 0);
-  const pend = ads
+  const pend = filteredAds
     .filter((a) => a.data.pagamento === "Pendente")
     .reduce((s, a) => s + (Number(a.data.valor) || 0), 0);
-  const totalClicks = stats.reduce((s, r) => s + (Number(r.clicks) || 0), 0);
+  const totalClicks = filteredStats.reduce((s, r) => s + (Number(r.clicks) || 0), 0);
 
   return (
     <>
       <PageHeader
         title="Publicidade"
         desc="Espaços pagos de destaque para lojas, marcas e eventos. Cada anúncio tem posição, período, páginas onde aparece, valor contratado e métricas de visualização e clique."
-        actions={<Btn to="/c/anuncios/novo">＋ Novo anúncio</Btn>}
+        actions={<Btn to={newAdHref}>＋ Novo anúncio</Btn>}
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -87,7 +92,7 @@ export default function CmsAdsPage() {
 
       <div className="space-y-6">
         {POS.map(([k, label, desc]) => {
-          const l = ads.filter((a) => a.data.posicao === k);
+          const l = filteredAds.filter((a) => a.data.posicao === k);
           return (
             <Card
               key={k}
@@ -98,7 +103,7 @@ export default function CmsAdsPage() {
                 </>
               }
               actions={
-                <Btn size="sm" variant="outline" to="/c/anuncios/novo">
+                <Btn size="sm" variant="outline" to={newAdHref}>
                   ＋ Adicionar
                 </Btn>
               }

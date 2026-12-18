@@ -40,11 +40,13 @@ function ItemEditorInner() {
     title: "",
     data: {},
     categories: [],
-    sites: sp.get("site")
-      ? [sp.get("site")!]
-      : sites.some((s) => s.slug === current)
-        ? [current]
-        : sites.map((s) => s.slug),
+    sites: current
+      ? [current]
+      : sp.get("site") && sp.get("site") !== "_none"
+        ? [sp.get("site")!]
+        : sites.length === 1
+          ? [sites[0].slug]
+          : [],
     status: "published",
     featured: false,
     sort: 0,
@@ -91,7 +93,7 @@ function ItemEditorInner() {
       setStats(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, key, loaded]);
+  }, [id, key, loaded, current]);
 
   if (!loaded || (!it && !isNew)) return <Spinner />;
   if (!col) return <Empty>Coleção não encontrada.</Empty>;

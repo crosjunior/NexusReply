@@ -17,6 +17,11 @@ import {
 } from "@/lib/cms-v2/types";
 import { useConfirm } from "@/context/ConfirmContext";
 import { FieldGrid } from "@/components/cms-v2/fields";
+import PageObjectBuilder, {
+  InlineSectionEditor,
+  matchCatalogItemForSection,
+  PageObjectQuickLinks,
+} from "@/components/cms-v2/PageObjectBuilder";
 import SectionTexts from "@/components/cms-v2/SectionTexts";
 import {
   Badge,
@@ -41,6 +46,7 @@ const F = (
 
 const BASE: FieldDef[] = [
   F("kicker", "Chamada acima do título", "text", { width: "half" }),
+  F("icon", "Ícone da seção", "text", { width: "half", help: "Emoji ou ícone exibido no cabeçalho da seção." }),
   F("title", "Título", "text", {
     help: "Use *asteriscos* para destacar parte do título (cor de destaque da página).",
   }),
@@ -274,8 +280,11 @@ function SectionModal({
 
 function SectionsTab({ site }: { site: Site }) {
   const askConfirm = useConfirm();
+  const cmsHref = useCmsHref();
   const [list, setList] = useState<Section[] | null>(null);
   const [edit, setEdit] = useState<Section | null>(null);
+  const [inlineId, setInlineId] = useState<string | null>(null);
+  const [objectBuilderOpen, setObjectBuilderOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
   const [cats, setCats] = useState<Item[]>([]);
@@ -388,75 +397,133 @@ function SectionsTab({ site }: { site: Site }) {
 
   return (
     <Card
-      title="Seções da página"
+      title="Seções e objetos da página"
       actions={
-        <Btn size="sm" onClick={() => setAdding(true)}>
-          ＋ Nova seção
-        </Btn>
+        <>
+          <Btn size="sm" variant="outline" onClick={() => setAdding(true)}>
+            ＋ Seção livre
+          </Btn>
+          <Btn size="sm" onClick={() => setObjectBuilderOpen(true)}>
+            ＋ Adicionar objeto na página
+          </Btn>
+        </>
       }
     >
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        Arraste para mudar a ordem. Ocultar uma seção também esconde o link dela no menu da página. As seções do layout podem ter seus textos e imagens editados; as seções novas são montadas pelo CMS com o estilo da página.
+        Arraste para reordenar, use <b>Edição rápida</b> para alterar títulos, textos, ícones, imagens e CTAs na hora, ou clique em <b>＋ Adicionar objeto na página</b> para inserir novos blocos escolhendo a posição exata na Landing Page.
       </p>
+
+      <PageObjectQuickLinks site={site} />
+
       {list.length === 0 ? (
-        <Empty>Nenhuma seção cadastrada.</Empty>
+        <Empty>Nenhuma seção cadastrada. Clique em &quot;＋ Adicionar objeto na página&quot; para começar.</Empty>
       ) : (
         <ol className="space-y-2">
-          {list.map((s, i) => (
-            <li
-              key={s.id}
-              draggable
-              onDragStart={() => setDrag(i)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (drag !== null && drag !== i) move(drag, i);
-                setDrag(null);
-              }}
-              className={cn(
-                "flex flex-wrap items-center gap-3 rounded-xl border px-3 py-3 transition",
-                s.visible
-                  ? "border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]"
-                  : "border-dashed border-gray-300 bg-gray-50 opacity-70 dark:border-gray-700 dark:bg-transparent",
-                drag === i && "ring-2 ring-brand-500",
-              )}
-            >
-              <span className="cursor-grab px-1 text-gray-400" aria-hidden>
-                ⋮⋮
-              </span>
-              <span className="w-6 text-center text-lg" aria-hidden>
-                {SECTION_TYPES[s.type].icon}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-gray-800 dark:text-white/90">{s.label}</p>
-                <p className="text-xs text-gray-500">
-                  #{s.key} · {SECTION_TYPES[s.type].label}
-                </p>
-              </div>
-              <Toggle
-                checked={s.visible}
-                onChange={() => toggle(s)}
-                label={<span className="hidden sm:inline">{s.visible ? "Visível" : "Oculta"}</span>}
-              />
-              <div className="flex gap-1">
-                <Btn size="sm" variant="ghost" onClick={() => move(i, i - 1)} title="Subir">
-                  ↑
-                </Btn>
-                <Btn size="sm" variant="ghost" onClick={() => move(i, i + 1)} title="Descer">
-                  ↓
-                </Btn>
-                <Btn size="sm" variant="outline" onClick={() => setEdit(s)}>
-                  Editar
-                </Btn>
-                {(s.type !== "native" || tpl) && (
-                  <Btn size="sm" variant="ghost" onClick={() => del(s)} title="Excluir">
-                    🗑
-                  </Btn>
+          {list.map((s, i) => {
+            const matchedCatalog = matchCatalogItemForSection(s);
+            const linkedCol = s.source?.collection || matchedCatalog?.collectionKey;
+            const hasLinkedCol = linkedCol && collections.some((c) => c.key === linkedCol);
+            const isInline = inlineId === s.id;
+            return (
+              <li
+                key={s.id}
+                draggable={!isInline}
+                onDragStart={() => setDrag(i)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (drag !== null && drag !== i) move(drag, i);
+                  setDrag(null);
+                }}
+                className={cn(
+                  "rounded-xl border px-3 py-3 transition",
+                  s.visible
+                    ? "border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]"
+                    : "border-dashed border-gray-300 bg-gray-50 opacity-70 dark:border-gray-700 dark:bg-transparent",
+                  drag === i && "ring-2 ring-brand-500",
                 )}
-              </div>
-            </li>
-          ))}
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="cursor-grab px-1 text-gray-400" aria-hidden>
+                    ⋮⋮
+                  </span>
+                  <span className="w-6 text-center text-lg" aria-hidden>
+                    {s.data?.icon || matchedCatalog?.icon || SECTION_TYPES[s.type].icon}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate font-medium text-gray-800 dark:text-white/90">{s.label}</p>
+                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-gray-500 dark:bg-white/10 dark:text-gray-400">
+                        #{i + 1} · ordem {s.sort}
+                      </span>
+                      {s.data?.is_custom_object && <Badge color="brand">Objeto adicionado</Badge>}
+                    </div>
+                    <p className="truncate text-xs text-gray-500">
+                      #{s.key} · {SECTION_TYPES[s.type].label}
+                      {s.data?.title ? ` · "${String(s.data.title)}"` : ""}
+                    </p>
+                  </div>
+                  {hasLinkedCol && (
+                    <Link
+                      href={cmsHref(`/c/${linkedCol}?site=${encodeURIComponent(site.slug)}`)}
+                      className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-medium text-brand-600 transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-gray-700 dark:text-brand-400"
+                    >
+                      Gerenciar itens →
+                    </Link>
+                  )}
+                  <Toggle
+                    checked={s.visible}
+                    onChange={() => toggle(s)}
+                    label={<span className="hidden sm:inline">{s.visible ? "Visível" : "Oculta"}</span>}
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    <Btn size="sm" variant="ghost" onClick={() => move(i, i - 1)} title="Subir">
+                      ↑
+                    </Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => move(i, i + 1)} title="Descer">
+                      ↓
+                    </Btn>
+                    <Btn
+                      size="sm"
+                      variant={isInline ? "primary" : "outline"}
+                      onClick={() => setInlineId(isInline ? null : s.id)}
+                    >
+                      {isInline ? "Fechar" : "Edição rápida"}
+                    </Btn>
+                    <Btn size="sm" variant="outline" onClick={() => setEdit(s)}>
+                      Editar
+                    </Btn>
+                    {(s.type !== "native" || tpl) && (
+                      <Btn size="sm" variant="ghost" onClick={() => del(s)} title="Excluir">
+                        🗑
+                      </Btn>
+                    )}
+                  </div>
+                </div>
+
+                {isInline && (
+                  <InlineSectionEditor
+                    section={s}
+                    onSaved={load}
+                    onCancel={() => setInlineId(null)}
+                    onOpenFullModal={() => {
+                      setInlineId(null);
+                      setEdit(s);
+                    }}
+                  />
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
+
+      <PageObjectBuilder
+        open={objectBuilderOpen}
+        onClose={() => setObjectBuilderOpen(false)}
+        site={site}
+        sections={list}
+        onCreated={load}
+      />
 
       <Modal open={adding} onClose={() => setAdding(false)} title="Que tipo de seção você quer criar?" wide>
         {tpl && (

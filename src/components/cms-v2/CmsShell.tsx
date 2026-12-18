@@ -34,6 +34,11 @@ function CmsShellInner({ children }: { children: ReactNode }) {
     setCurrent(slug);
     if (pathname.includes("/cms/paginas/") && slug) {
       router.push(cmsHref(`/paginas/${slug}`));
+      return;
+    }
+    if (pathname.includes("/cms/c/")) {
+      const qs = slug ? `?site=${encodeURIComponent(slug)}` : "";
+      router.replace(`${pathname}${qs}`, { scroll: false });
     }
   };
 

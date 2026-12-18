@@ -53,7 +53,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(data ?? []);
   }
 
-  const row = { ...(body as Record<string, unknown>) };
+  const rawBody = body as Record<string, unknown>;
+  const placement = typeof rawBody.placement === "string" ? rawBody.placement : undefined;
+  const afterSection = typeof rawBody.after_section === "string" ? rawBody.after_section : undefined;
+
+  const row: Record<string, unknown> = { ...rawBody };
+  delete row.placement;
+  delete row.after_section;
+
+  const isCreating = !row.id;
   if (!row.id) {
     delete row.id;
   }
@@ -70,13 +78,66 @@ export async function POST(req: NextRequest) {
   const denied = await assertCmsSitesAccess(auth, targetSites);
   if (denied) return denied;
 
+  const siteSlug = row.site ? String(row.site) : "";
+  let siblingReindex: Array<{ id: string; sort: number }> = [];
+
+  if (siteSlug && (isCreating || placement)) {
+    const { data: siblings } = await db
+      .from("cms_sections")
+      .select("id,key,sort")
+      .eq("site", siteSlug)
+      .order("sort", { ascending: true });
+    const ordered = (siblings ?? []).filter((s) => !row.id || s.id !== String(row.id));
+
+    if (isCreating) {
+      const usedKeys = new Set(ordered.map((s) => String(s.key)));
+      const baseKey = String(row.key || "secao").trim() || "secao";
+      let uniqueKey = baseKey;
+      let suffix = 2;
+      while (usedKeys.has(uniqueKey)) {
+        uniqueKey = `${baseKey}-${suffix++}`;
+      }
+      row.key = uniqueKey;
+    }
+
+    if (placement && placement !== "custom") {
+      let insertIdx = ordered.length;
+      if (placement === "top") {
+        insertIdx = 0;
+      } else if (placement === "after_hero") {
+        const heroIdx = ordered.findIndex((s) => /^(hero|topo|inicio|banner-principal)/i.test(String(s.key)));
+        insertIdx = heroIdx >= 0 ? heroIdx + 1 : Math.min(1, ordered.length);
+      } else if (placement === "after_section" && afterSection) {
+        const targetIdx = ordered.findIndex(
+          (s) => String(s.key) === afterSection || String(s.id) === afterSection,
+        );
+        insertIdx = targetIdx >= 0 ? targetIdx + 1 : ordered.length;
+      } else if (placement === "before_footer") {
+        const footerIdx = ordered.findIndex((s) => /(rodape|footer|contato)/i.test(String(s.key)));
+        insertIdx = footerIdx >= 0 ? footerIdx : ordered.length;
+      }
+
+      row.sort = insertIdx * 10;
+      siblingReindex = ordered.map((s, idx) => ({
+        id: String(s.id),
+        sort: (idx >= insertIdx ? idx + 1 : idx) * 10,
+      }));
+    }
+  }
+
+  if (siblingReindex.length > 0) {
+    await Promise.all(
+      siblingReindex.map((r) => db.from("cms_sections").update({ sort: r.sort }).eq("id", r.id)),
+    );
+  }
+
   const { data, error: dbErr } = await db
     .from("cms_sections")
     .upsert(row)
     .select("*")
     .single();
   if (dbErr) return NextResponse.json({ error: dbErr.message }, { status: 500 });
-  if (row.site) await invalidateLinkedEmpreendimentos([String(row.site)]);
+  if (siteSlug) await invalidateLinkedEmpreendimentos([siteSlug]);
   return NextResponse.json(data);
 }
 

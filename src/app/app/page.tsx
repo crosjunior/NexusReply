@@ -27,6 +27,8 @@ import { Badge, ComponentCard, PageHeader, StatCard } from "@/components/ui/page
 import { RadialTargetCard, TailAdminBarChart } from "@/components/ui/charts";
 import { listOpenUnansweredDemands } from "@/lib/security/demand-radar";
 import { DemandRadarCard } from "@/components/dashboard/DemandRadarCard";
+import { RecurrenceDashboard } from "@/components/cms/RecurrenceDashboard";
+import { Toasts } from "@/components/cms-v2/ui";
 
 interface DashboardSummaryRpc {
   contacts_total?: number;
@@ -224,6 +226,16 @@ export default async function Dashboard() {
           </div>
         }
       />
+
+      {/* Indicadores Estratégicos, Recorrência IA & Solicitações de Acesso */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+            Dashboard Estratégico · Recorrência IA, Chamados, Reuniões & Economia
+          </h2>
+        </div>
+        <RecurrenceDashboard />
+      </div>
 
       {/* Grid de Métricas Omnichannel (Padrão TailAdmin EcommerceMetrics) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 md:gap-5">
@@ -513,6 +525,7 @@ export default async function Dashboard() {
           </Link>
         ))}
       </div>
+      <Toasts />
     </div>
   );
 }
