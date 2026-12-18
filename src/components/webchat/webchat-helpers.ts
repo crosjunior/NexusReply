@@ -3,6 +3,33 @@ export interface IdentifiedLead {
   email: string;
 }
 
+export interface WebchatGovernanceConfig {
+  requireTermsAcceptance: boolean;
+  showTermsLink: boolean;
+  allowEmailTranscript: boolean;
+  termsVersion: string;
+  termsTitle: string;
+  termsContent: string;
+}
+
+export interface TermsAcceptanceRecord {
+  accepted: boolean;
+  version: string;
+  acceptedAt: string;
+}
+
+export const DEFAULT_WEBCHAT_GOVERNANCE: WebchatGovernanceConfig = {
+  requireTermsAcceptance: false,
+  showTermsLink: true,
+  allowEmailTranscript: true,
+  termsVersion: "1.0",
+  termsTitle: "Termos de Privacidade e Aviso de IA",
+  termsContent:
+    "Este canal de atendimento utiliza um assistente virtual autônomo baseado em inteligência artificial para agilizar o suporte inicial.\n\n" +
+    "1. Aviso de Inteligência Artificial: As respostas fornecidas podem conter imprecisões e estão sujeitas a revisão e validação por nossa equipe humana. Informações contratuais, financeiras ou clínicas definitivas devem ser confirmadas diretamente com um atendente.\n\n" +
+    "2. Privacidade e Proteção de Dados (LGPD): Os dados informados neste chat (como nome, e-mail, telefone e histórico da conversa) são utilizados exclusivamente para atendimento, registro de solicitações e melhoria da experiência de suporte.",
+};
+
 export interface QuickActionChip {
   label: string;
   payload: string;
@@ -12,6 +39,7 @@ export interface ChatMsg {
   id: string;
   direction: "in" | "out";
   text: string;
+  createdAt: string;
   isFallback?: boolean;
   attachmentUrl?: string | null;
   quickActions?: QuickActionChip[];
@@ -24,7 +52,20 @@ export interface PersistedWebchatState {
   sessionId: string;
   messages: ChatMsg[];
   identifiedLead: IdentifiedLead | null;
+  termsAccepted?: TermsAcceptanceRecord | null;
   updatedAt: string;
+}
+
+export function formatChatTimestamp(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yyyy = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
@@ -159,24 +200,49 @@ export function loadPersistedWebchatState(storageKey: string): PersistedWebchatS
     const parsed = JSON.parse(raw) as Partial<PersistedWebchatState>;
     if (!parsed || typeof parsed !== "object") return null;
     const sessionId = typeof parsed.sessionId === "string" && parsed.sessionId.length >= 6 ? parsed.sessionId : "";
+    const fallbackUpdatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString();
     const messages = Array.isArray(parsed.messages)
-      ? parsed.messages.filter(
-          (m): m is ChatMsg =>
-            Boolean(m) &&
-            typeof m.id === "string" &&
-            (m.direction === "in" || m.direction === "out") &&
-            typeof m.text === "string",
-        )
+      ? parsed.messages
+          .filter(
+            (m): m is ChatMsg =>
+              Boolean(m) &&
+              typeof m.id === "string" &&
+              (m.direction === "in" || m.direction === "out") &&
+              typeof m.text === "string",
+          )
+          .map((m) => ({
+            ...m,
+            createdAt:
+              typeof m.createdAt === "string" && m.createdAt.trim()
+                ? m.createdAt
+                : fallbackUpdatedAt,
+          }))
       : [];
     const identifiedLead = isValidIdentifiedLead(parsed.identifiedLead)
       ? { name: parsed.identifiedLead.name.trim(), email: parsed.identifiedLead.email.trim().toLowerCase() }
       : null;
-    if (!sessionId && messages.length === 0 && !identifiedLead) return null;
+    const rawTerms = parsed.termsAccepted;
+    const termsAccepted: TermsAcceptanceRecord | null =
+      rawTerms &&
+      typeof rawTerms === "object" &&
+      rawTerms.accepted === true &&
+      typeof rawTerms.version === "string" &&
+      rawTerms.version.trim().length > 0 &&
+      typeof rawTerms.acceptedAt === "string" &&
+      rawTerms.acceptedAt.trim().length > 0
+        ? {
+            accepted: true,
+            version: rawTerms.version.trim(),
+            acceptedAt: rawTerms.acceptedAt.trim(),
+          }
+        : null;
+    if (!sessionId && messages.length === 0 && !identifiedLead && !termsAccepted) return null;
     return {
       sessionId,
       messages,
       identifiedLead,
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+      termsAccepted,
+      updatedAt: fallbackUpdatedAt,
     };
   } catch {
     return null;
@@ -187,6 +253,7 @@ export function savePersistedWebchatState(storageKey: string, state: PersistedWe
   try {
     const trimmedMessages = state.messages.slice(-60).map((m) => ({
       ...m,
+      createdAt: m.createdAt || new Date().toISOString(),
       // Evita estourar quota do localStorage com data URLs gigantes
       attachmentUrl: m.attachmentUrl && m.attachmentUrl.startsWith("data:") ? null : m.attachmentUrl ?? null,
     }));
@@ -194,6 +261,7 @@ export function savePersistedWebchatState(storageKey: string, state: PersistedWe
       sessionId: state.sessionId,
       messages: trimmedMessages,
       identifiedLead: state.identifiedLead,
+      termsAccepted: state.termsAccepted ?? null,
       updatedAt: state.updatedAt || new Date().toISOString(),
     };
     window.localStorage.setItem(storageKey, JSON.stringify(payload));

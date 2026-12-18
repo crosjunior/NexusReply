@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   Save,
+  Scale,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -104,6 +105,10 @@ const TicketCategoriesAdminTab = dynamic(
 );
 const WorkspaceSmtpCard = dynamic(
   () => import("@/components/settings/WorkspaceSmtpCard").then((m) => m.WorkspaceSmtpCard),
+  { ssr: false },
+);
+const GovernanceTermsCard = dynamic(
+  () => import("@/components/company/GovernanceTermsCard").then((m) => m.GovernanceTermsCard),
   { ssr: false },
 );
 
@@ -231,6 +236,7 @@ type AdminTab =
   | "fields"
   | "security"
   | "governance"
+  | "governanca"
   | "email"
   | "features";
 
@@ -246,6 +252,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   "fields",
   "security",
   "governance",
+  "governanca",
   "email",
   "features",
 ];
@@ -349,6 +356,15 @@ const ADMIN_TAB_HELP: Record<
     requiredInfo: [
       "Informe nome e e-mail do DPO e as URLs de Política de Privacidade e Termos de Uso.",
       "Para registrar pedidos LGPD: nome, e-mail do solicitante e tipo de pedido.",
+    ],
+  },
+  governanca: {
+    title: "Governança & Termos",
+    whatItDoes:
+      "Gerencia por canal (Webchat, WhatsApp, Instagram e Padrão) o aceite obrigatório na 1ª mensagem, os Termos de Privacidade e Isenção de IA, o rodapé jurídico das transcrições por e-mail e a coleção auditável de aceites e envios.",
+    requiredInfo: [
+      "Escolha o canal desejado, personalize versão, título, conteúdo legal e rodapé de e-mail, ou restaure o modelo jurídico padrão LGPD.",
+      "Acompanhe em tempo real todos os aceites de termos e transcrições enviadas por e-mail na tabela inferior.",
     ],
   },
   email: {
@@ -624,6 +640,7 @@ export function CompanyAdminManager({
           { id: "fields" as const, label: "Campos Customizados", icon: Sliders },
           { id: "security" as const, label: "Segurança & Acesso", icon: KeyRound },
           { id: "governance" as const, label: "LGPD & Auditoria", icon: ShieldCheck },
+          { id: "governanca" as const, label: "Governança & Termos", icon: Scale },
           { id: "email" as const, label: "E-mail / SMTP", icon: Mail },
           { id: "features" as const, label: "Recursos e IA", icon: Sparkles },
           { id: "groups" as const, label: "Workspace", icon: FolderKanban },
@@ -718,6 +735,12 @@ export function CompanyAdminManager({
           canManage={isCompanyAdmin}
           onFeedback={setFeedback}
         />
+      )}
+
+      {tab === "governanca" && (
+        <div className="space-y-6">
+          <GovernanceTermsCard />
+        </div>
       )}
 
       {tab === "email" && (

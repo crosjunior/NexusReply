@@ -21,7 +21,9 @@ import {
 import { FormattedChatText } from "@/components/chat/FormattedChatText";
 import {
   buildWelcomeBackText,
+  DEFAULT_WEBCHAT_GOVERNANCE,
   extractLeadFromMessages,
+  formatChatTimestamp,
   getWebchatStorageKey,
   isRatingPromptMessage,
   isValidIdentifiedLead,
@@ -31,8 +33,18 @@ import {
   type ChatMsg,
   type IdentifiedLead,
   type QuickActionChip,
+  type TermsAcceptanceRecord,
+  type WebchatGovernanceConfig,
 } from "./webchat-helpers";
-import { AgentAvatarLightbox, StarRatingBar, WhatsAppIcon } from "./WebchatUiExtras";
+import {
+  AgentAvatarLightbox,
+  SendTranscriptModal,
+  StarRatingBar,
+  TermsConsentGate,
+  TermsModal,
+  WhatsAppIcon,
+  type TranscriptMessagePayload,
+} from "./WebchatUiExtras";
 
 interface WidgetCfg {
   enabled: boolean;
@@ -44,6 +56,7 @@ interface WidgetCfg {
   aiAvailable?: boolean;
   fallbackContact?: WebchatFallbackContact | null;
   highlightKeywords?: string[];
+  governance?: Partial<WebchatGovernanceConfig> | null;
 }
 
 interface ContactSubmitResult {
@@ -91,6 +104,16 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
   const [avatarBroken, setAvatarBroken] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showContactForm, setShowContactForm] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
+  const [showTranscriptModal, setShowTranscriptModal] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState<TermsAcceptanceRecord | null>(null);
+  const [pendingConsentSend, setPendingConsentSend] = useState<{
+    text: string;
+    photo: { dataUrl: string; name: string; mime: string } | null;
+  } | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [consentSubmitting, setConsentSubmitting] = useState(false);
+  const [greetingCreatedAt] = useState<string>(() => new Date().toISOString());
   const [lastUserMessage, setLastUserMessage] = useState("");
   const [pendingPhoto, setPendingPhoto] = useState<{
     dataUrl: string;
@@ -135,6 +158,9 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
 
     let restoredLead: IdentifiedLead | null = saved?.identifiedLead ?? null;
     if (saved) {
+      if (saved.termsAccepted) {
+        setTermsAccepted(saved.termsAccepted);
+      }
       const restoredMessages: ChatMsg[] = [...saved.messages];
       if (!restoredLead && restoredMessages.length > 0) {
         restoredLead = extractLeadFromMessages(restoredMessages, null, null);
@@ -150,6 +176,7 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
             id: `welcome-back-${Date.now()}`,
             direction: "out",
             text: buildWelcomeBackText(restoredLead.name),
+            createdAt: new Date().toISOString(),
             isWelcomeBack: true,
           });
         }
@@ -202,7 +229,13 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
         parseJsonSafe<{
           contactName?: string | null;
           identifiedLead?: { name?: string | null; email?: string | null } | null;
-          messages?: Array<{ id: string; direction: "in" | "out"; text?: string | null }>;
+          messages?: Array<{
+            id: string;
+            direction: "in" | "out";
+            text?: string | null;
+            created_at?: string | null;
+            createdAt?: string | null;
+          }>;
         }>(r),
       )
       .then((data) => {
@@ -216,12 +249,14 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
           setContactName(validLead.name);
         }
         if (Array.isArray(data?.messages) && data.messages.length > 0) {
+          const fallbackIso = new Date().toISOString();
           const serverMsgs: ChatMsg[] = data.messages
             .filter((m) => m.text)
             .map((m) => ({
               id: m.id,
               direction: m.direction,
               text: String(m.text),
+              createdAt: m.created_at || m.createdAt || fallbackIso,
               isRatingPrompt: m.direction === "out" ? isRatingPromptMessage({ text: String(m.text) }) : undefined,
             }));
 
@@ -247,6 +282,7 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
                   id: `welcome-back-${Date.now()}`,
                   direction: "out",
                   text: buildWelcomeBackText(leadName),
+                  createdAt: new Date().toISOString(),
                   isWelcomeBack: true,
                 });
               }
@@ -274,9 +310,10 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       sessionId: visitorId,
       messages: msgs,
       identifiedLead: detected ?? identifiedLead,
+      termsAccepted,
       updatedAt: new Date().toISOString(),
     });
-  }, [publicKey, visitorId, msgs, identifiedLead, contactName]);
+  }, [publicKey, visitorId, msgs, identifiedLead, contactName, termsAccepted]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -292,6 +329,20 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
   }
 
   const isLeadIdentified = isValidIdentifiedLead(identifiedLead);
+
+  const governance: WebchatGovernanceConfig = {
+    requireTermsAcceptance: Boolean(cfg?.governance?.requireTermsAcceptance),
+    showTermsLink: cfg?.governance?.showTermsLink !== false,
+    allowEmailTranscript: cfg?.governance?.allowEmailTranscript !== false,
+    termsVersion: cfg?.governance?.termsVersion?.trim() || DEFAULT_WEBCHAT_GOVERNANCE.termsVersion,
+    termsTitle: cfg?.governance?.termsTitle?.trim() || DEFAULT_WEBCHAT_GOVERNANCE.termsTitle,
+    termsContent: cfg?.governance?.termsContent?.trim() || DEFAULT_WEBCHAT_GOVERNANCE.termsContent,
+  };
+
+  const hasAcceptedCurrentTerms = Boolean(
+    termsAccepted?.accepted && termsAccepted.version === governance.termsVersion,
+  );
+  const needsTermsAcceptance = governance.requireTermsAcceptance && !hasAcceptedCurrentTerms;
 
   function processImageFile(file: File) {
     if (!file.type.startsWith("image/")) {
@@ -347,9 +398,12 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
     void sendPayload(`${rating} ⭐`);
   }
 
-  async function sendPayload(rawText: string) {
+  async function executeSendPayload(
+    rawText: string,
+    photoOverride?: { dataUrl: string; name: string; mime: string } | null,
+  ) {
     const text = rawText.trim();
-    const photo = pendingPhoto;
+    const photo = photoOverride !== undefined ? photoOverride : pendingPhoto;
     if ((!text && !photo) || sending || !publicKey) return;
     const activeVisitorId = visitorId || createVisitorId(publicKey);
     if (!visitorId) setVisitorId(activeVisitorId);
@@ -360,12 +414,14 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
     setError(null);
     if (text) setLastUserMessage(text);
     setSending(true);
+    const sentAt = new Date().toISOString();
     setMsgs((prev) => [
       ...prev.map((m) => (m.quickActions ? { ...m, quickActions: undefined } : m)),
       {
         id: `tmp-${Date.now()}`,
         direction: "in",
         text: text || "Foto anexada",
+        createdAt: sentAt,
         attachmentUrl: photo?.dataUrl ?? null,
       },
     ]);
@@ -440,6 +496,7 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
               id: `bot-${Date.now()}`,
               direction: "out",
               text: json.reply!,
+              createdAt: new Date().toISOString(),
               isFallback: Boolean(json.aiFallback || json.aiUnavailable),
               quickActions: Array.isArray(json.quickActions) ? json.quickActions : undefined,
               isRatingPrompt: ratingPrompt || undefined,
@@ -454,6 +511,74 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
     } finally {
       setSending(false);
     }
+  }
+
+  async function sendPayload(rawText: string) {
+    const text = rawText.trim();
+    const photo = pendingPhoto;
+    if ((!text && !photo) || sending || !publicKey) return;
+
+    if (needsTermsAcceptance) {
+      setPendingConsentSend({ text, photo });
+      setConsentChecked(false);
+      return;
+    }
+
+    await executeSendPayload(text, photo);
+  }
+
+  async function handleAcceptTermsAndSend() {
+    if (!pendingConsentSend || !consentChecked || consentSubmitting || !publicKey) return;
+    const pending = pendingConsentSend;
+    const activeVisitorId = visitorId || createVisitorId(publicKey);
+    if (!visitorId) setVisitorId(activeVisitorId);
+
+    setConsentSubmitting(true);
+    let resolvedAcceptedAt = new Date().toISOString();
+    let resolvedVersion = governance.termsVersion;
+
+    try {
+      const res = await fetch("/api/public/webchat/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          publicKey,
+          sessionId: activeVisitorId,
+          channel: "webchat",
+          ...(identifiedLead?.name ? { leadName: identifiedLead.name } : {}),
+          ...(identifiedLead?.email ? { leadEmail: identifiedLead.email } : {}),
+          termsVersion: governance.termsVersion,
+        }),
+      });
+      const json = await parseJsonSafe<{
+        ok?: boolean;
+        acceptedAt?: string;
+        termsVersion?: string;
+      }>(res);
+      if (json?.acceptedAt) resolvedAcceptedAt = json.acceptedAt;
+      if (json?.termsVersion) resolvedVersion = json.termsVersion;
+    } catch {
+      // Continua com registro local para não bloquear o envio do cliente
+    }
+
+    const record: TermsAcceptanceRecord = {
+      accepted: true,
+      version: resolvedVersion,
+      acceptedAt: resolvedAcceptedAt,
+    };
+    setTermsAccepted(record);
+    savePersistedWebchatState(getWebchatStorageKey(publicKey), {
+      sessionId: activeVisitorId,
+      messages: msgs,
+      identifiedLead,
+      termsAccepted: record,
+      updatedAt: new Date().toISOString(),
+    });
+    setPendingConsentSend(null);
+    setConsentChecked(false);
+    setConsentSubmitting(false);
+
+    await executeSendPayload(pending.text, pending.photo);
   }
 
   async function handleSend(e: React.FormEvent) {
@@ -609,9 +734,25 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
         ? "Central de Atendimento"
         : "Atendimento Oficial";
 
+  const showGreetingBubble = Boolean(
+    cfg?.greeting &&
+      !(msgs[0]?.direction === "out" && msgs[0]?.text.trim() === cfg.greeting.trim()),
+  );
+
+  const transcriptMessages: TranscriptMessagePayload[] = [
+    ...(showGreetingBubble && cfg?.greeting
+      ? [{ role: "assistant" as const, text: cfg.greeting, createdAt: greetingCreatedAt }]
+      : []),
+    ...msgs.map((m) => ({
+      role: (m.direction === "in" ? "user" : "assistant") as "user" | "assistant",
+      text: m.text,
+      createdAt: m.createdAt,
+    })),
+  ];
+
   return (
     <div className="flex h-screen flex-col bg-white" onPaste={handlePaste}>
-      <header className="flex items-center justify-between gap-2.5 px-4 py-3 text-white" style={{ backgroundColor: color }}>
+      <header className="flex items-center justify-between gap-2 px-3.5 py-3 text-white" style={{ backgroundColor: color }}>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             type="button"
@@ -641,16 +782,31 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
             </p>
           </div>
         </div>
-        {whatsappVerifiedActive && (
-          <button
-            type="button"
-            onClick={handleWhatsappBridge}
-            title="Continuar no WhatsApp"
-            aria-label="Continuar no WhatsApp"
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#25D366] text-white shadow-xs transition hover:scale-105 hover:bg-[#1ebe5d] focus:outline-none focus:ring-2 focus:ring-white/75"
-          >
-            <WhatsAppIcon className="h-5 w-5" />
-          </button>
+        {(governance.allowEmailTranscript || whatsappVerifiedActive) && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {governance.allowEmailTranscript && (
+              <button
+                type="button"
+                onClick={() => setShowTranscriptModal(true)}
+                title="Enviar conversa por e-mail"
+                aria-label="Enviar conversa por e-mail"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/20 text-white shadow-xs transition hover:scale-105 hover:bg-white/30 focus:outline-none focus:ring-2 focus:ring-white/75"
+              >
+                <Mail className="h-4 w-4" />
+              </button>
+            )}
+            {whatsappVerifiedActive && (
+              <button
+                type="button"
+                onClick={handleWhatsappBridge}
+                title="Continuar no WhatsApp"
+                aria-label="Continuar no WhatsApp"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#25D366] text-white shadow-xs transition hover:scale-105 hover:bg-[#1ebe5d] focus:outline-none focus:ring-2 focus:ring-white/75"
+              >
+                <WhatsAppIcon className="h-5 w-5" />
+              </button>
+            )}
+          </div>
         )}
       </header>
 
@@ -662,6 +818,45 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
         title={agentTitle}
         subtitle={agentSubtitle}
         primaryColor={color}
+      />
+
+      <SendTranscriptModal
+        open={showTranscriptModal}
+        onClose={() => setShowTranscriptModal(false)}
+        primaryColor={color}
+        identifiedLead={identifiedLead}
+        publicKey={publicKey}
+        sessionId={visitorId || createVisitorId(publicKey)}
+        messages={transcriptMessages}
+        termsAccepted={termsAccepted}
+        onLeadUpdated={(lead) => {
+          setIdentifiedLead(lead);
+          setContactName(lead.name);
+        }}
+      />
+
+      <TermsConsentGate
+        open={Boolean(pendingConsentSend)}
+        checked={consentChecked}
+        submitting={consentSubmitting}
+        primaryColor={color}
+        onCheckedChange={setConsentChecked}
+        onOpenTerms={() => setShowTermsModal(true)}
+        onAcceptAndSend={handleAcceptTermsAndSend}
+        onCancel={() => {
+          setPendingConsentSend(null);
+          setConsentChecked(false);
+        }}
+      />
+
+      <TermsModal
+        open={showTermsModal}
+        onClose={() => setShowTermsModal(false)}
+        title={governance.termsTitle}
+        version={governance.termsVersion}
+        content={governance.termsContent}
+        primaryColor={color}
+        acceptedAt={hasAcceptedCurrentTerms ? termsAccepted?.acceptedAt : null}
       />
 
       {showContactForm ? (
@@ -869,17 +1064,19 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
       ) : (
         <>
           <div className="flex-1 space-y-2.5 overflow-y-auto bg-zinc-50 p-3 text-xs">
-            {cfg?.greeting &&
-              !(msgs[0]?.direction === "out" && msgs[0]?.text.trim() === cfg.greeting.trim()) && (
-                <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-zinc-800 shadow-xs">
-                  <FormattedChatText
-                    text={cfg.greeting}
-                    contactName={contactName}
-                    highlightKeywords={cfg.highlightKeywords}
-                    variant="light"
-                  />
+            {showGreetingBubble && cfg?.greeting && (
+              <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-zinc-800 shadow-xs">
+                <FormattedChatText
+                  text={cfg.greeting}
+                  contactName={contactName}
+                  highlightKeywords={cfg.highlightKeywords}
+                  variant="light"
+                />
+                <div className="mt-1 text-left text-[10px] leading-none tabular-nums text-zinc-400">
+                  {formatChatTimestamp(greetingCreatedAt)}
                 </div>
-              )}
+              </div>
+            )}
             {msgs.map((m, msgIdx) => {
               const showRatingBar =
                 m.direction === "out" &&
@@ -935,6 +1132,15 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
                             />
                           )}
                         </>
+                      )}
+                      {m.createdAt && (
+                        <div
+                          className={`mt-1 text-[10px] leading-none tabular-nums ${
+                            m.direction === "in" ? "text-right text-white/75" : "text-left text-zinc-400"
+                          }`}
+                        >
+                          {formatChatTimestamp(m.createdAt)}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1087,6 +1293,18 @@ export function WebchatIframeClient({ publicKey }: { publicKey: string }) {
             </button>
           </form>
         </>
+      )}
+
+      {governance.showTermsLink && (
+        <div className="border-t border-zinc-100 bg-zinc-50/90 px-3 py-1.5 text-center">
+          <button
+            type="button"
+            onClick={() => setShowTermsModal(true)}
+            className="cursor-pointer text-[10.5px] font-medium text-zinc-500 underline underline-offset-2 transition hover:text-zinc-800"
+          >
+            Termos de Privacidade e Aviso de IA
+          </button>
+        </div>
       )}
     </div>
   );

@@ -12,6 +12,11 @@ import {
   checkWebchatAiAvailability,
   resolveWebchatFallbackContacts,
 } from "@/lib/webchat/service-health";
+import {
+  buildBuiltinGovernance,
+  getChannelGovernance,
+  toPublicWebchatGovernance,
+} from "@/lib/governance/terms";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -112,13 +117,14 @@ export async function GET(req: NextRequest) {
 
   const bridgeConfigured = Boolean(cfg.whatsapp_bridge_enabled && cfg.whatsapp_number);
 
-  const [aiHealth, fallbackContact, wsSettings] = await Promise.all([
+  const [aiHealth, fallbackContact, wsSettings, governanceCfg] = await Promise.all([
     checkWebchatAiAvailability(),
     resolveWebchatFallbackContacts(wsId, {
       whatsappNumber: cfg.whatsapp_number,
       whatsappBridgeEnabled: bridgeConfigured,
     }),
     loadWorkspaceSettingsCached(wsId).catch(() => ({})),
+    getChannelGovernance(wsId, "webchat").catch(() => buildBuiltinGovernance(wsId, "webchat")),
   ]);
 
   let highlightKeywords: string[] = [];
@@ -204,6 +210,7 @@ export async function GET(req: NextRequest) {
       aiStatusReason: aiHealth.reason,
       fallbackContact,
       highlightKeywords,
+      governance: toPublicWebchatGovernance(governanceCfg),
     },
     { status: 200, headers },
   );
