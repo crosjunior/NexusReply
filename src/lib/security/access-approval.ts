@@ -6,6 +6,7 @@ import { env } from "@/lib/env";
 import { notify } from "@/lib/crm/audit";
 import { maskPhoneLast4 } from "./otp-core";
 import { waSendText } from "@/lib/runtime/wa-send";
+import { sendCompanyEmail } from "@/lib/email/workspace-mailer";
 import type { ContactRow, ConversationRow, RunContext, WaAccountRow } from "@/lib/runtime/types";
 
 const APPROVAL_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
@@ -80,33 +81,26 @@ async function sendWorkspaceWhatsAppBestEffort(
 }
 
 /**
- * Envia e-mail best-effort via Resend se `RESEND_API_KEY` estiver configurada no ambiente.
+ * Envia e-mail best-effort usando o mailer centralizado da empresa
+ * (prioridade: SMTP da Empresa -> Resend Global -> SMTP Global).
  */
 async function sendApprovalEmailBestEffort(opts: {
+  workspaceId: string;
   to: string;
   subject: string;
   text: string;
+  fromName?: string;
 }): Promise<boolean> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL || "noreply@nexusreply.com.br";
-  if (!apiKey || !opts.to) return false;
-
+  if (!opts.to) return false;
   try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [opts.to],
-        subject: opts.subject,
-        text: opts.text,
-      }),
-      signal: AbortSignal.timeout(8000),
+    const res = await sendCompanyEmail({
+      workspaceId: opts.workspaceId,
+      to: opts.to,
+      subject: opts.subject,
+      text: opts.text,
+      fromName: opts.fromName,
     });
-    return res.ok;
+    return res.sent;
   } catch (err) {
     console.warn("[access-approval] falha best-effort ao enviar e-mail:", err);
     return false;
@@ -214,9 +208,11 @@ export async function createAccessRequest(
 
     if (responsavel.email) {
       await sendApprovalEmailBestEffort({
+        workspaceId: input.workspaceId,
         to: String(responsavel.email),
         subject: `[${empNome}] Solicitação de acesso para chamados — ${cleanUnidade}`,
         text: waText.replace(/\*/g, ""),
+        fromName: empNome,
       });
     }
   } else {

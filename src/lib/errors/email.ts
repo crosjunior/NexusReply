@@ -1,6 +1,6 @@
 import "server-only";
-import nodemailer from "nodemailer";
 import { env } from "@/lib/env";
+import { sendCompanyEmail, type EmailProviderKind } from "@/lib/email/workspace-mailer";
 import {
   ERROR_SEVERITY_META,
   ERROR_TICKET_STATUS_META,
@@ -11,7 +11,7 @@ import {
 
 export interface ErrorSupportEmailResult {
   sent: boolean;
-  provider: "resend" | "smtp" | "none";
+  provider: EmailProviderKind;
   recipient: string;
   subject: string;
   ticketUrl: string;
@@ -161,83 +161,22 @@ export async function sendTechSupportErrorEmail(opts: {
   const recipient = getTechSupportEmail();
   const { subject, text, html, ticketUrl } = buildErrorSupportEmailContent(opts);
 
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-  if (resendKey) {
-    const from =
-      process.env.EMAIL_FROM?.trim() ||
-      process.env.SMTP_FROM?.trim() ||
-      `${opts.appName} Alertas <onboarding@resend.dev>`;
-    try {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${resendKey}`,
-        },
-        body: JSON.stringify({
-          from,
-          to: [recipient],
-          ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
-          subject,
-          text,
-          html,
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        console.error("[errors/email] Resend falhou:", res.status, body.slice(0, 200));
-        return { sent: false, provider: "resend", recipient, subject, ticketUrl, error: `Resend HTTP ${res.status}` };
-      }
-      return { sent: true, provider: "resend", recipient, subject, ticketUrl };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[errors/email] Erro Resend:", msg);
-      return { sent: false, provider: "resend", recipient, subject, ticketUrl, error: msg };
-    }
-  }
-
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  if (smtpHost) {
-    const smtpPort = Number(process.env.SMTP_PORT || 587);
-    const smtpSecure = process.env.SMTP_SECURE === "true" || smtpPort === 465;
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const smtpPass = process.env.SMTP_PASS?.trim();
-    const from = process.env.SMTP_FROM?.trim() || process.env.EMAIL_FROM?.trim() || smtpUser || recipient;
-
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: Number.isFinite(smtpPort) ? smtpPort : 587,
-        secure: smtpSecure,
-        ...(smtpUser && smtpPass ? { auth: { user: smtpUser, pass: smtpPass } } : {}),
-        connectionTimeout: 8_000,
-        greetingTimeout: 8_000,
-        socketTimeout: 10_000,
-      });
-
-      await transporter.sendMail({
-        from,
-        to: recipient,
-        ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
-        subject,
-        text,
-        html,
-      });
-      return { sent: true, provider: "smtp", recipient, subject, ticketUrl };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[errors/email] Erro SMTP:", msg);
-      return { sent: false, provider: "smtp", recipient, subject, ticketUrl, error: msg };
-    }
-  }
+  const res = await sendCompanyEmail({
+    workspaceId: opts.ticket.workspace_id,
+    to: recipient,
+    replyTo: opts.replyTo,
+    subject,
+    text,
+    html,
+    fromName: `${opts.appName} Alertas`,
+  });
 
   return {
-    sent: false,
-    provider: "none",
+    sent: res.sent,
+    provider: res.provider,
     recipient,
     subject,
     ticketUrl,
-    error: "Configure RESEND_API_KEY ou SMTP_HOST no servidor para disparo automático de e-mail.",
+    ...(res.error ? { error: res.error } : {}),
   };
 }

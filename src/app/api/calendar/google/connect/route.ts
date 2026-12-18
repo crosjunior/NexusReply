@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getSessionContext } from "@/lib/supabase/server";
 import { signState } from "@/lib/crypto";
 import { env } from "@/lib/env";
@@ -6,12 +6,17 @@ import { buildGoogleCalendarAuthUrl, isGoogleCalendarConfigured } from "@/lib/ca
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.redirect(`${env.appUrl}/login`);
+  const returnTo = req.nextUrl.searchParams.get("returnTo") === "connections" ? "connections" : "profile";
   if (!isGoogleCalendarConfigured()) {
-    return NextResponse.redirect(`${env.appUrl}/app/company?aba=user_profile&calendar=unconfigured`);
+    const fallbackUrl =
+      returnTo === "connections"
+        ? `${env.appUrl}/app/agents?tab=connections&subtab=calendar&error=${encodeURIComponent("Google Calendar OAuth não configurado no servidor.")}`
+        : `${env.appUrl}/app/company?aba=user_profile&calendar=unconfigured`;
+    return NextResponse.redirect(fallbackUrl);
   }
-  const state = signState({ ws: ctx.workspaceId, uid: ctx.user.id, provider: "google" });
+  const state = signState({ ws: ctx.workspaceId, uid: ctx.user.id, provider: "google", rt: returnTo });
   return NextResponse.redirect(buildGoogleCalendarAuthUrl(state));
 }

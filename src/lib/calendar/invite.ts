@@ -687,6 +687,7 @@ export async function processScheduleTagsInReply(opts: {
             reason: `Correção de e-mail do convidado para ${correctedEmail}`,
           });
           const cancelEmailRes = await sendCancel({
+            workspaceId: opts.workspaceId,
             title: existingAppt.title,
             whenFormatted: formatSaoPauloDateTime(existingAppt.start_time),
             organizerName: organizer.name,
@@ -764,6 +765,7 @@ export async function processScheduleTagsInReply(opts: {
               meetingUrl: roomUrl,
             });
             const inviteRes = await sendInvite({
+              workspaceId: opts.workspaceId,
               title: newAppt.title,
               whenFormatted: formatSaoPauloDateTime(newAppt.start_time),
               organizerName: organizer.name,
@@ -883,6 +885,7 @@ export async function processScheduleTagsInReply(opts: {
         });
 
         const cancelEmailRes = await sendCancel({
+          workspaceId: opts.workspaceId,
           title: existingAppt.title,
           whenFormatted: formatSaoPauloDateTime(existingAppt.start_time),
           organizerName: organizer.name,
@@ -1195,6 +1198,7 @@ export async function processScheduleTagsInReply(opts: {
           meetingUrl: roomUrl,
         });
         const inviteRes = await sendInvite({
+          workspaceId: opts.workspaceId,
           title: appt.title,
           whenFormatted: formatSaoPauloDateTime(appt.start_time),
           organizerName: organizer.name,

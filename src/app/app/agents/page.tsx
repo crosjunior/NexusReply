@@ -43,6 +43,11 @@ import {
   CalendarConnectionsCard,
   type CalendarConnectionSummary,
 } from "@/components/settings/CalendarConnectionsCard";
+import { WorkspaceSmtpCard } from "@/components/settings/WorkspaceSmtpCard";
+import {
+  isGoogleCalendarConfigured,
+  isMicrosoftCalendarConfigured,
+} from "@/lib/calendar/providers";
 import {
   WebchatConnectionCard,
   type ConnectedWhatsappNumberOption,
@@ -141,7 +146,7 @@ export default async function AgentsPage({
       .limit(20),
     db
       .from("calendar_connections")
-      .select("id, provider, account_email, status, settings")
+      .select("id, provider, account_email, status, settings, access_token_enc")
       .eq("workspace_id", workspaceId)
       .eq("status", "active")
       .order("updated_at", { ascending: false }),
@@ -167,7 +172,16 @@ export default async function AgentsPage({
 
   const accounts = igRes.data ?? [];
   const cloudAccounts = cloudWaRes.data ?? [];
-  const calendarConnections = (calRes.data ?? []) as CalendarConnectionSummary[];
+  const calendarConnections: CalendarConnectionSummary[] = (calRes.data ?? []).map((row) => ({
+    id: String(row.id),
+    provider: row.provider as "google" | "outlook",
+    account_email: String(row.account_email),
+    status: String(row.status),
+    hasOAuth: Boolean((row as { access_token_enc?: string | null }).access_token_enc),
+    settings: (row.settings as CalendarConnectionSummary["settings"]) ?? null,
+  }));
+  const googleOAuthConfigured = isGoogleCalendarConfigured();
+  const microsoftOAuthConfigured = isMicrosoftCalendarConfigured();
   const igContacts = (igContactsRes.data ?? []).filter((c): c is IgTestContact => Boolean(c.igsid));
   const igWebhookUrl = `${env.appUrl}/api/webhooks/instagram`;
   const waWebhookUrl = `${env.appUrl}/api/webhooks/whatsapp`;
@@ -681,7 +695,16 @@ export default async function AgentsPage({
             />
           ),
           instagram: instagramPanel,
-          calendar: <CalendarConnectionsCard connections={calendarConnections} />,
+          calendar: (
+            <div className="space-y-6">
+              <CalendarConnectionsCard
+                connections={calendarConnections}
+                googleOAuthConfigured={googleOAuthConfigured}
+                microsoftOAuthConfigured={microsoftOAuthConfigured}
+              />
+              <WorkspaceSmtpCard compact />
+            </div>
+          ),
         }}
       />
     </div>

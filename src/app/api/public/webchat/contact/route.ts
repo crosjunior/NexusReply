@@ -256,6 +256,7 @@ export async function POST(req: NextRequest) {
 
     const emailResult = recipientEmail
       ? await sendSupportContactEmail({
+          workspaceId: wsId,
           to: recipientEmail,
           unitName: fallbackContact.unitName,
           visitorName: parsed.data.name,

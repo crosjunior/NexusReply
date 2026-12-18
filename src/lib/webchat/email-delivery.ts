@@ -1,7 +1,8 @@
 import "server-only";
-import nodemailer from "nodemailer";
+import { sendCompanyEmail, type EmailProviderKind } from "@/lib/email/workspace-mailer";
 
 export interface SupportContactEmailInput {
+  workspaceId?: string | null;
   to: string;
   unitName: string;
   visitorName: string;
@@ -14,7 +15,7 @@ export interface SupportContactEmailInput {
 
 export interface SupportContactEmailResult {
   sent: boolean;
-  provider: "resend" | "smtp" | "none";
+  provider: EmailProviderKind;
   error?: string;
 }
 
@@ -78,83 +79,19 @@ export async function sendSupportContactEmail(
 
   const { subject, text, html } = buildEmailBodies(input);
 
-  // 1) Resend API (quando RESEND_API_KEY estiver configurada)
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-  if (resendKey) {
-    const from =
-      process.env.EMAIL_FROM?.trim() ||
-      process.env.SMTP_FROM?.trim() ||
-      `Atendimento ${input.unitName} <onboarding@resend.dev>`;
-    try {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${resendKey}`,
-        },
-        body: JSON.stringify({
-          from,
-          to: [recipient],
-          reply_to: input.visitorEmail,
-          subject,
-          text,
-          html,
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        console.error("[webchat/email] Resend falhou:", res.status, body.slice(0, 200));
-        return { sent: false, provider: "resend", error: `Resend HTTP ${res.status}` };
-      }
-      return { sent: true, provider: "resend" };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[webchat/email] Erro ao enviar via Resend:", msg);
-      return { sent: false, provider: "resend", error: msg };
-    }
-  }
+  const res = await sendCompanyEmail({
+    workspaceId: input.workspaceId,
+    to: recipient,
+    replyTo: input.visitorEmail,
+    subject,
+    text,
+    html,
+    fromName: `Atendimento ${input.unitName}`,
+  });
 
-  // 2) SMTP via Nodemailer (quando SMTP_HOST estiver configurada)
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  if (smtpHost) {
-    const smtpPort = Number(process.env.SMTP_PORT || 587);
-    const smtpSecure =
-      process.env.SMTP_SECURE === "true" || smtpPort === 465;
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const smtpPass = process.env.SMTP_PASS?.trim();
-    const from =
-      process.env.SMTP_FROM?.trim() ||
-      process.env.EMAIL_FROM?.trim() ||
-      smtpUser ||
-      recipient;
-
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: Number.isFinite(smtpPort) ? smtpPort : 587,
-        secure: smtpSecure,
-        ...(smtpUser && smtpPass ? { auth: { user: smtpUser, pass: smtpPass } } : {}),
-        connectionTimeout: 8_000,
-        greetingTimeout: 8_000,
-        socketTimeout: 10_000,
-      });
-
-      await transporter.sendMail({
-        from,
-        to: recipient,
-        replyTo: input.visitorEmail,
-        subject,
-        text,
-        html,
-      });
-      return { sent: true, provider: "smtp" };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[webchat/email] Erro ao enviar via SMTP:", msg);
-      return { sent: false, provider: "smtp", error: msg };
-    }
-  }
-
-  return { sent: false, provider: "none", error: "Provedor de e-mail não configurado no servidor." };
+  return {
+    sent: res.sent,
+    provider: res.provider,
+    ...(res.error ? { error: res.error } : {}),
+  };
 }

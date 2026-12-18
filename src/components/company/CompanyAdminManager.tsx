@@ -13,6 +13,7 @@ import {
   HelpCircle,
   KeyRound,
   Lock,
+  Mail,
   Palette,
   Pencil,
   Plus,
@@ -99,6 +100,10 @@ const AuditLogsPanel = dynamic(
 );
 const TicketCategoriesAdminTab = dynamic(
   () => import("@/components/company/TicketCategoriesAdminTab").then((m) => m.TicketCategoriesAdminTab),
+  { ssr: false },
+);
+const WorkspaceSmtpCard = dynamic(
+  () => import("@/components/settings/WorkspaceSmtpCard").then((m) => m.WorkspaceSmtpCard),
   { ssr: false },
 );
 
@@ -226,6 +231,7 @@ type AdminTab =
   | "fields"
   | "security"
   | "governance"
+  | "email"
   | "features";
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
@@ -240,6 +246,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   "fields",
   "security",
   "governance",
+  "email",
   "features",
 ];
 
@@ -342,6 +349,15 @@ const ADMIN_TAB_HELP: Record<
     requiredInfo: [
       "Informe nome e e-mail do DPO e as URLs de Política de Privacidade e Termos de Uso.",
       "Para registrar pedidos LGPD: nome, e-mail do solicitante e tipo de pedido.",
+    ],
+  },
+  email: {
+    title: "E-mail Corporativo & SMTP",
+    whatItDoes:
+      "Configura o servidor SMTP próprio desta empresa para disparar convites de reunião (.ics), links de aprovação de acesso e formulários do chatbot com o domínio da empresa.",
+    requiredInfo: [
+      "Servidor SMTP (host), porta (587 STARTTLS ou 465 SSL/TLS), usuário, senha (armazenada criptografada) e remetente padrão.",
+      "Use o botão 'Enviar e-mail de teste' para validar o disparo imediatamente.",
     ],
   },
   features: {
@@ -608,6 +624,7 @@ export function CompanyAdminManager({
           { id: "fields" as const, label: "Campos Customizados", icon: Sliders },
           { id: "security" as const, label: "Segurança & Acesso", icon: KeyRound },
           { id: "governance" as const, label: "LGPD & Auditoria", icon: ShieldCheck },
+          { id: "email" as const, label: "E-mail / SMTP", icon: Mail },
           { id: "features" as const, label: "Recursos e IA", icon: Sparkles },
           { id: "groups" as const, label: "Workspace", icon: FolderKanban },
         ].map((t) => {
@@ -701,6 +718,12 @@ export function CompanyAdminManager({
           canManage={isCompanyAdmin}
           onFeedback={setFeedback}
         />
+      )}
+
+      {tab === "email" && (
+        <div className="space-y-6">
+          <WorkspaceSmtpCard />
+        </div>
       )}
 
       {tab === "features" && (

@@ -7,17 +7,27 @@ import { logAudit } from "@/lib/crm/audit";
 
 export const runtime = "nodejs";
 
+function buildRedirect(returnTo: string | undefined, status: "connected" | "error" | "invalid_state", email?: string) {
+  if (returnTo === "connections") {
+    const base = `${env.appUrl}/app/agents?tab=connections&subtab=calendar`;
+    if (status === "connected") {
+      return `${base}&connected=${encodeURIComponent(`Microsoft Outlook conectado (${email || "OAuth"})`)}`;
+    }
+    return `${base}&error=${encodeURIComponent(status === "invalid_state" ? "Sessão OAuth da Microsoft expirada. Tente novamente." : "Falha ao conectar Microsoft Outlook.")}`;
+  }
+  return `${env.appUrl}/app/company?aba=user_profile&calendar=${status}`;
+}
+
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const state = req.nextUrl.searchParams.get("state");
-  const baseRedirect = `${env.appUrl}/app/company?aba=user_profile`;
 
   if (!code || !state) {
-    return NextResponse.redirect(`${baseRedirect}&calendar=error`);
+    return NextResponse.redirect(buildRedirect(undefined, "error"));
   }
   const parsed = readState(state);
   if (!parsed?.ws || !parsed?.uid || parsed.provider !== "outlook") {
-    return NextResponse.redirect(`${baseRedirect}&calendar=invalid_state`);
+    return NextResponse.redirect(buildRedirect(parsed?.rt, "invalid_state"));
   }
 
   try {
@@ -64,9 +74,9 @@ export async function GET(req: NextRequest) {
       summary: `Agenda Microsoft conectada via OAuth (${bundle.email})`,
     });
 
-    return NextResponse.redirect(`${baseRedirect}&calendar=connected`);
+    return NextResponse.redirect(buildRedirect(parsed.rt, "connected", bundle.email));
   } catch (err) {
     console.warn("[calendar/microsoft/callback] falha na autenticação OAuth:", err instanceof Error ? err.message : "erro");
-    return NextResponse.redirect(`${baseRedirect}&calendar=error`);
+    return NextResponse.redirect(buildRedirect(parsed.rt, "error"));
   }
 }
