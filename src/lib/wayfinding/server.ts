@@ -44,8 +44,16 @@ export function extractBrandTheme(
   const identidade = (emp?.identidade_lp ?? {}) as Record<string, unknown>;
   const contatos = (emp?.contatos ?? {}) as Record<string, unknown>;
 
+  const resolvedSlug = site?.slug ?? emp?.slug ?? fallbackSlug;
+  const isVillamar = /villamar/i.test(resolvedSlug);
+  const rawLogo =
+    str(settings.logo) ??
+    str(settings.logo_url) ??
+    str(identidade.logo_url) ??
+    null;
+
   return {
-    slug: site?.slug ?? emp?.slug ?? fallbackSlug,
+    slug: resolvedSlug,
     enterpriseId: emp?.id ?? site?.empreendimento_id ?? "",
     name: site?.name ?? emp?.nome ?? fallbackSlug,
     primaryColor:
@@ -56,11 +64,7 @@ export function extractBrandTheme(
       str(settings.cor_destaque) ??
       str(identidade.cor_secundaria) ??
       "#00aeef",
-    logoUrl:
-      str(settings.logo) ??
-      str(settings.logo_url) ??
-      str(identidade.logo_url) ??
-      null,
+    logoUrl: rawLogo,
     whatsapp:
       str(settings.whatsapp) ??
       str(contatos.whatsapp) ??
@@ -71,6 +75,10 @@ export function extractBrandTheme(
     address:
       str(settings.endereco) ??
       null,
+    map3dUrl:
+      str(settings.mapa_3d_url) ??
+      str(identidade.mapa_3d_url) ??
+      (isVillamar ? "/cms-sites/villamar/mapa-3d/index.html" : null),
   };
 }
 
@@ -386,27 +394,154 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
   const enterpriseId = empRow.id;
   const siteSlug = site?.slug ?? empRow.slug;
 
-  const [floorsRes, nodesRes, edgesRes, storesRes, totemsRes, adsRes] = await Promise.all([
+  const [floorsRes, nodesRes, edgesRes, storesRes, totemsRes, adsRes, cmsStoresRes] = await Promise.all([
     db.from("crmv2_map_floors").select("*").eq("enterprise_id", enterpriseId).eq("is_active", true).order("level_order", { ascending: true }),
     db.from("crmv2_map_nodes").select("*").eq("enterprise_id", enterpriseId),
     db.from("crmv2_map_edges").select("*").eq("enterprise_id", enterpriseId),
     db.from("crmv2_stores").select("*").eq("enterprise_id", enterpriseId).eq("is_active", true).order("is_featured", { ascending: false }).order("name", { ascending: true }),
     db.from("crmv2_totems").select("*").eq("enterprise_id", enterpriseId),
     db.from("cms_items").select("id, title, data, sites, status, featured, starts_at, ends_at").eq("collection", "anuncios").eq("status", "published"),
+    db
+      .from("cms_items")
+      .select("id, title, data, sites, status, featured")
+      .eq("collection", "lojas")
+      .eq("status", "published")
+      .contains("sites", [siteSlug])
+      .order("title", { ascending: true }),
   ]);
 
-  if (floorsRes.error) {
-    // Migration ainda não aplicada — retorna payload vazio elegante
-    return {
-      brand: extractBrandTheme(site, empRow, cleanSlug),
-      floors: [],
-      nodes: [],
-      edges: [],
-      stores: [],
-      totems: [],
-      resolvedAds: [],
-    };
+  const brand = extractBrandTheme(site, empRow, cleanSlug);
+  const floors = floorsRes.error
+    ? []
+    : ((floorsRes.data ?? []) as Array<Record<string, unknown>>).map(mapFloor);
+  const nodes = floorsRes.error
+    ? []
+    : ((nodesRes.data ?? []) as Array<Record<string, unknown>>).map(mapNode);
+  const edges = floorsRes.error
+    ? []
+    : ((edgesRes.data ?? []) as Array<Record<string, unknown>>).map(mapEdge);
+  const rawWayfindingStores = floorsRes.error
+    ? []
+    : ((storesRes.data ?? []) as Array<Record<string, unknown>>).map(mapStore);
+  const totems = floorsRes.error
+    ? []
+    : ((totemsRes.data ?? []) as Array<Record<string, unknown>>).map(mapTotem);
+
+  // Motor unificado: mescla crmv2_stores + coleção CMS "lojas" do empreendimento
+  const normKey = (v: string) =>
+    v
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "")
+      .trim();
+
+  const resolveFloorId = (rawPiso: string | null): string | null => {
+    if (!floors.length) return null;
+    if (!rawPiso) return floors[0].id;
+    const pNorm = rawPiso.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const direct = floors.find((f) => {
+      const fn = f.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      return fn === pNorm || fn.includes(pNorm) || pNorm.includes(fn);
+    });
+    if (direct) return direct.id;
+    if (/terreo|piso\s*0\b/.test(pNorm)) {
+      return floors.find((f) => /terreo/i.test(f.name) || f.level_order === 0)?.id ?? floors[0].id;
+    }
+    const numM = pNorm.match(/(\d+)/);
+    if (numM) {
+      const n = Number(numM[1]);
+      return floors.find((f) => f.level_order === n || f.name.includes(String(n)))?.id ?? floors[0].id;
+    }
+    return floors[0].id;
+  };
+
+  const resolveFallbackNodeId = (storeName: string, floorId: string | null): string | null => {
+    if (!nodes.length) return null;
+    const targetKey = normKey(storeName);
+    const exactStoreNode = nodes.find(
+      (n) => n.node_type === "store" && normKey(n.label) === targetKey,
+    );
+    if (exactStoreNode) return exactStoreNode.id;
+    const floorNodes = floorId ? nodes.filter((n) => n.floor_id === floorId) : nodes;
+    const pool = floorNodes.length ? floorNodes : nodes;
+    const storeNodes = pool.filter((n) => n.node_type === "store");
+    if (storeNodes.length) {
+      let hash = 0;
+      for (let i = 0; i < targetKey.length; i++) hash = (hash * 31 + targetKey.charCodeAt(i)) >>> 0;
+      return storeNodes[hash % storeNodes.length].id;
+    }
+    const corridor = pool.find((n) => n.node_type === "corridor" || n.node_type === "qr_point");
+    return corridor?.id ?? pool[0]?.id ?? null;
+  };
+
+  const mergedByKey = new Map<string, WayfindingStore>();
+  for (const st of rawWayfindingStores) {
+    mergedByKey.set(normKey(st.name), st);
   }
+
+  for (const item of (cmsStoresRes.data ?? []) as Array<Record<string, unknown>>) {
+    const title = str(item.title);
+    if (!title) continue;
+    const d = (item.data ?? {}) as Record<string, unknown>;
+    const key = normKey(title);
+    const cmsLogo = str(d.logo) ?? str(d.imagem);
+    const cmsStorefront = str(d.imagem) ?? str(d.fachada);
+    const cmsCategory = str(d.segmento) ?? str(d.categoria) ?? str(d.tipo) ?? "Geral";
+    const cmsUnit = str(d.numero) ?? str(d.luc);
+    const cmsPiso = str(d.piso);
+    const cmsHours = str(d.horario) ?? brand.openingHours;
+    const cmsWa = str(d.whatsapp) ?? str(d.telefone);
+    const cmsDesc = str(d.descricao);
+    const cmsTags = [
+      str(d.segmento),
+      str(d.tipo),
+      cmsPiso,
+      cmsUnit ? `Loja ${cmsUnit}` : null,
+      ...(Array.isArray(d.tags) ? d.tags.map(String) : []),
+    ].filter((v): v is string => Boolean(v));
+
+    const existing = mergedByKey.get(key);
+    if (existing) {
+      mergedByKey.set(key, {
+        ...existing,
+        category: existing.category && existing.category !== "Geral" ? existing.category : cmsCategory,
+        unit_number: existing.unit_number ?? cmsUnit,
+        logo_url: existing.logo_url ?? cmsLogo,
+        storefront_image_url: existing.storefront_image_url ?? cmsStorefront,
+        opening_hours: existing.opening_hours ?? cmsHours,
+        whatsapp: existing.whatsapp ?? cmsWa,
+        description: existing.description ?? cmsDesc,
+        search_tags: existing.search_tags.length ? existing.search_tags : cmsTags,
+        floor_id: existing.floor_id ?? resolveFloorId(cmsPiso),
+        node_id: existing.node_id ?? resolveFallbackNodeId(title, existing.floor_id ?? resolveFloorId(cmsPiso)),
+      });
+    } else {
+      const flId = resolveFloorId(cmsPiso);
+      mergedByKey.set(key, {
+        id: String(item.id),
+        enterprise_id: enterpriseId,
+        floor_id: flId,
+        node_id: resolveFallbackNodeId(title, flId),
+        name: title,
+        category: cmsCategory,
+        search_tags: cmsTags,
+        unit_number: cmsUnit,
+        logo_url: cmsLogo,
+        storefront_image_url: cmsStorefront,
+        description: cmsDesc,
+        opening_hours: cmsHours,
+        whatsapp: cmsWa,
+        is_featured: Boolean(item.featured),
+        is_active: true,
+      });
+    }
+  }
+
+  const stores = Array.from(mergedByKey.values()).sort((a, b) => {
+    if (a.is_featured !== b.is_featured) return a.is_featured ? -1 : 1;
+    return a.name.localeCompare(b.name, "pt-BR");
+  });
 
   const now = Date.now();
   const resolvedAds = ((adsRes.data ?? []) as Array<Record<string, unknown>>)
@@ -420,12 +555,12 @@ export async function loadPublicWayfindingPayload(rawSlug: string): Promise<Publ
     .map(mapCmsAdItem);
 
   return {
-    brand: extractBrandTheme(site, empRow, cleanSlug),
-    floors: ((floorsRes.data ?? []) as Array<Record<string, unknown>>).map(mapFloor),
-    nodes: ((nodesRes.data ?? []) as Array<Record<string, unknown>>).map(mapNode),
-    edges: ((edgesRes.data ?? []) as Array<Record<string, unknown>>).map(mapEdge),
-    stores: ((storesRes.data ?? []) as Array<Record<string, unknown>>).map(mapStore),
-    totems: ((totemsRes.data ?? []) as Array<Record<string, unknown>>).map(mapTotem),
+    brand,
+    floors,
+    nodes,
+    edges,
+    stores,
+    totems,
     resolvedAds,
   };
 }

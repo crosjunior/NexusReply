@@ -145,6 +145,7 @@ export interface EnterpriseBrandTheme {
   whatsapp: string | null;
   openingHours: string | null;
   address: string | null;
+  map3dUrl?: string | null;
 }
 
 export interface PublicWayfindingPayload {

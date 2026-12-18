@@ -500,6 +500,15 @@
     }
 
     sections.forEach(function (s) {
+      var adCfg = s && s.data && s.data._ad_section && typeof s.data._ad_section === "object"
+        ? s.data._ad_section
+        : null;
+      if (adCfg && adCfg.format === "ad_fullpage_modal") {
+        if (s.visible !== false) {
+          renderFullpageAdModal(s, adCfg, resolvedSlug);
+        }
+        return;
+      }
       var meta = getCustomMeta(s);
       var el = document.getElementById(s.key);
       if (meta.isCustom && !el && box) {
@@ -519,7 +528,9 @@
         });
         return;
       }
-      if (s.type === "native" && !el.hasAttribute("data-cms-custom")) {
+      if (adCfg) {
+        renderAdSection(el, s, adCfg, resolvedSlug);
+      } else if (s.type === "native" && !el.hasAttribute("data-cms-custom")) {
         fill(el, s.data || {}, resolvedSlug);
       } else {
         render(el, s, items, resolvedSlug, meta);
@@ -924,6 +935,306 @@
     el.innerHTML = h;
   }
 
+  function renderAdSection(el, s, cfg, resolvedSlug) {
+    var items = (Array.isArray(cfg.items) ? cfg.items : []).filter(function (it) {
+      return it && it.image && it.active !== false;
+    });
+    if (!items.length) {
+      el.style.display = "none";
+      return;
+    }
+    var fmt = cfg.format || "ad_banner";
+    var heading = (s.data && s.data.title) || "";
+    var showBadge = cfg.show_sponsored_badge !== false;
+    var badgeHtml = showBadge ? '<span class="cmsad-badge">Publicidade</span>' : "";
+    var resolveImg = function (u) {
+      return normAsset(u || "", resolvedSlug);
+    };
+    var isExternal = function (u) {
+      return /^https?:\/\//i.test(String(u || ""));
+    };
+    var linkAttrs = function (u) {
+      var href = safeUrl(u);
+      return 'href="' + esc(href) + '"' + (isExternal(href) ? ' target="_blank" rel="noopener noreferrer"' : "");
+    };
+
+    el.className = "cmsx cmsad cmsad-" + esc(fmt);
+    el.setAttribute("data-ad-section", fmt);
+
+    var headerHtml = heading
+      ? '<div class="cmsad-head"><h2>' + esc(heading) + "</h2></div>"
+      : "";
+
+    if (fmt === "ad_banner") {
+      var one = items[0];
+      var src = resolveImg(one.image);
+      var inner =
+        '<div class="cmsad-banner-frame">' +
+        '<img src="' + esc(src) + '" alt="' + esc(one.title || one.advertiser || s.label || "Anúncio") + '" loading="lazy">' +
+        badgeHtml +
+        (one.cta_label && one.link
+          ? '<span class="cmsad-cta-pill">' + esc(one.cta_label) + " →</span>"
+          : "") +
+        "</div>";
+      el.innerHTML =
+        '<div class="cmsx-w">' +
+        headerHtml +
+        (one.link
+          ? '<a class="cmsad-link" data-ad-id="' + esc(one.id || s.id || "") + '" ' + linkAttrs(one.link) + ">" + inner + "</a>"
+          : '<div class="cmsad-link" data-ad-id="' + esc(one.id || s.id || "") + '">' + inner + "</div>") +
+        "</div>";
+      return;
+    }
+
+    if (fmt === "ad_banner_carousel") {
+      var slidesHtml = items
+        .map(function (it, idx) {
+          var src = resolveImg(it.image);
+          var body =
+            '<div class="cmsad-banner-frame">' +
+            '<img src="' + esc(src) + '" alt="' + esc(it.title || it.advertiser || "Banner " + (idx + 1)) + '" loading="' + (idx === 0 ? "eager" : "lazy") + '">' +
+            badgeHtml +
+            (it.cta_label && it.link
+              ? '<span class="cmsad-cta-pill">' + esc(it.cta_label) + " →</span>"
+              : "") +
+            "</div>";
+          return (
+            '<div class="cmsad-bcar-slide' + (idx === 0 ? " is-active" : "") + '" data-slide-idx="' + idx + '">' +
+            (it.link
+              ? '<a class="cmsad-link" data-ad-id="' + esc(it.id || s.id || "") + '" ' + linkAttrs(it.link) + ">" + body + "</a>"
+              : '<div class="cmsad-link" data-ad-id="' + esc(it.id || s.id || "") + '">' + body + "</div>") +
+            "</div>"
+          );
+        })
+        .join("");
+      var dotsHtml =
+        items.length > 1
+          ? '<div class="cmsad-dots">' +
+            items
+              .map(function (_, idx) {
+                return '<button type="button" class="cmsad-dot' + (idx === 0 ? " is-active" : "") + '" data-dot-idx="' + idx + '" aria-label="Slide ' + (idx + 1) + '"></button>';
+              })
+              .join("") +
+            "</div>"
+          : "";
+      var navHtml =
+        items.length > 1
+          ? '<button type="button" class="cmsad-arrow cmsad-prev" aria-label="Banner anterior">‹</button>' +
+            '<button type="button" class="cmsad-arrow cmsad-next" aria-label="Próximo banner">›</button>'
+          : "";
+      el.innerHTML =
+        '<div class="cmsx-w">' +
+        headerHtml +
+        '<div class="cmsad-bcar">' +
+        '<div class="cmsad-bcar-stage">' + slidesHtml + "</div>" +
+        navHtml +
+        dotsHtml +
+        "</div></div>";
+
+      if (items.length > 1) {
+        var cur = 0;
+        var slideEls = el.querySelectorAll(".cmsad-bcar-slide");
+        var dotEls = el.querySelectorAll(".cmsad-dot");
+        var goTo = function (next) {
+          cur = (next + items.length) % items.length;
+          slideEls.forEach(function (n, i) {
+            n.classList.toggle("is-active", i === cur);
+          });
+          dotEls.forEach(function (n, i) {
+            n.classList.toggle("is-active", i === cur);
+          });
+        };
+        var prevBtn = el.querySelector(".cmsad-prev");
+        var nextBtn = el.querySelector(".cmsad-next");
+        prevBtn && prevBtn.addEventListener("click", function () { goTo(cur - 1); });
+        nextBtn && nextBtn.addEventListener("click", function () { goTo(cur + 1); });
+        dotEls.forEach(function (btn, i) {
+          btn.addEventListener("click", function () { goTo(i); });
+        });
+        var sec = Number(cfg.autoplay_seconds != null ? cfg.autoplay_seconds : 6);
+        if (sec > 0) {
+          var paused = false;
+          el.addEventListener("mouseenter", function () { paused = true; });
+          el.addEventListener("mouseleave", function () { paused = false; });
+          setInterval(function () {
+            if (!paused && document.visibilityState === "visible") goTo(cur + 1);
+          }, sec * 1000);
+        }
+      }
+      return;
+    }
+
+    if (fmt === "ad_vertical_grid") {
+      var cols = cfg.columns === 1 ? 1 : 2;
+      var gridItems = items.slice(0, 5);
+      var cardsHtml = gridItems
+        .map(function (it) {
+          var src = resolveImg(it.image);
+          var inner =
+            '<div class="cmsad-sq-frame">' +
+            '<img src="' + esc(src) + '" alt="' + esc(it.title || it.advertiser || "Anúncio") + '" loading="lazy">' +
+            badgeHtml +
+            "</div>" +
+            (it.title || it.advertiser || (it.cta_label && it.link)
+              ? '<div class="cmsad-card-meta">' +
+                (it.advertiser ? '<span class="cmsad-adv">' + esc(it.advertiser) + "</span>" : "") +
+                (it.title ? "<h3>" + esc(it.title) + "</h3>" : "") +
+                (it.cta_label && it.link ? '<span class="cmsad-cta-txt">' + esc(it.cta_label) + " →</span>" : "") +
+                "</div>"
+              : "");
+          return it.link
+            ? '<a class="cmsad-sq-card" data-ad-id="' + esc(it.id || s.id || "") + '" ' + linkAttrs(it.link) + ">" + inner + "</a>"
+            : '<article class="cmsad-sq-card" data-ad-id="' + esc(it.id || s.id || "") + '">' + inner + "</article>";
+        })
+        .join("");
+      el.innerHTML =
+        '<div class="cmsx-w">' +
+        headerHtml +
+        '<div class="cmsad-vgrid cmsad-cols-' + cols + '">' +
+        cardsHtml +
+        "</div></div>";
+      return;
+    }
+
+    if (fmt === "ad_horizontal_carousel") {
+      var hCards = items
+        .map(function (it) {
+          var src = resolveImg(it.image);
+          var inner =
+            '<div class="cmsad-p34-frame">' +
+            '<img src="' + esc(src) + '" alt="' + esc(it.title || it.advertiser || "Anúncio") + '" loading="lazy">' +
+            badgeHtml +
+            "</div>" +
+            (it.title || it.advertiser || (it.cta_label && it.link)
+              ? '<div class="cmsad-card-meta">' +
+                (it.advertiser ? '<span class="cmsad-adv">' + esc(it.advertiser) + "</span>" : "") +
+                (it.title ? "<h3>" + esc(it.title) + "</h3>" : "") +
+                (it.cta_label && it.link ? '<span class="cmsad-cta-txt">' + esc(it.cta_label) + " →</span>" : "") +
+                "</div>"
+              : "");
+          return it.link
+            ? '<a class="cmsad-p34-card" data-ad-id="' + esc(it.id || s.id || "") + '" ' + linkAttrs(it.link) + ">" + inner + "</a>"
+            : '<article class="cmsad-p34-card" data-ad-id="' + esc(it.id || s.id || "") + '">' + inner + "</article>";
+        })
+        .join("");
+      el.innerHTML =
+        '<div class="cmsx-w">' +
+        '<div class="cmsad-hcar-head">' +
+        (heading ? "<h2>" + esc(heading) + "</h2>" : "<div></div>") +
+        (items.length > 1
+          ? '<div class="cmsx-car-nav">' +
+            '<button type="button" class="cmsx-car-btn cmsad-hprev" aria-label="Anúncio anterior">‹</button>' +
+            '<button type="button" class="cmsx-car-btn cmsad-hnext" aria-label="Próximo anúncio">›</button>' +
+            "</div>"
+          : "") +
+        "</div>" +
+        '<div class="cmsad-hcar-track">' + hCards + "</div>" +
+        "</div>";
+
+      var trackEl = el.querySelector(".cmsad-hcar-track");
+      var stepScroll = function (dir) {
+        if (!trackEl) return;
+        var cardEl = trackEl.querySelector(".cmsad-p34-card");
+        var step = cardEl ? cardEl.getBoundingClientRect().width + 18 : 280;
+        if (dir > 0 && trackEl.scrollLeft + trackEl.clientWidth >= trackEl.scrollWidth - 8) {
+          trackEl.scrollTo({ left: 0, behavior: "smooth" });
+        } else if (dir < 0 && trackEl.scrollLeft <= 4) {
+          trackEl.scrollTo({ left: trackEl.scrollWidth, behavior: "smooth" });
+        } else {
+          trackEl.scrollBy({ left: dir * step, behavior: "smooth" });
+        }
+      };
+      var hp = el.querySelector(".cmsad-hprev");
+      var hn = el.querySelector(".cmsad-hnext");
+      hp && hp.addEventListener("click", function () { stepScroll(-1); });
+      hn && hn.addEventListener("click", function () { stepScroll(1); });
+
+      var hSec = Number(cfg.autoplay_seconds != null ? cfg.autoplay_seconds : 5);
+      if (hSec > 0 && items.length > 1) {
+        var hPaused = false;
+        el.addEventListener("mouseenter", function () { hPaused = true; });
+        el.addEventListener("mouseleave", function () { hPaused = false; });
+        setInterval(function () {
+          if (!hPaused && document.visibilityState === "visible") stepScroll(1);
+        }, hSec * 1000);
+      }
+    }
+  }
+
+  function renderFullpageAdModal(s, cfg, resolvedSlug) {
+    var items = (Array.isArray(cfg.items) ? cfg.items : []).filter(function (it) {
+      return it && it.image && it.active !== false;
+    });
+    if (!items.length) return;
+    var ad = items[0];
+    var storageKey = "nexus_ad_fp_" + resolvedSlug + "_" + (s.id || s.key || "modal");
+    if (cfg.dismiss_mode !== "always") {
+      try {
+        if (sessionStorage.getItem(storageKey) === "1") return;
+      } catch (e) {}
+    }
+    var prev = document.getElementById("nexus-ad-fullpage-modal");
+    if (prev) prev.remove();
+
+    var src = normAsset(ad.image, resolvedSlug);
+    var href = ad.link ? safeUrl(ad.link) : "";
+    var isExt = /^https?:\/\//i.test(href);
+    var showBadge = cfg.show_sponsored_badge !== false;
+
+    var modal = document.createElement("div");
+    modal.id = "nexus-ad-fullpage-modal";
+    modal.className = "cmsad-fp-overlay";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", ad.title || s.label || "Anúncio em destaque");
+    modal.setAttribute("data-ad-id", ad.id || s.id || "");
+
+    var mediaHtml =
+      '<img class="cmsad-fp-img" src="' + esc(src) + '" alt="' + esc(ad.title || ad.advertiser || s.label || "Anúncio") + '">';
+    var actionHtml = href
+      ? '<a class="cmsad-fp-cta" href="' + esc(href) + '"' + (isExt ? ' target="_blank" rel="noopener noreferrer"' : "") + ">" +
+        esc(ad.cta_label || "Ver detalhes") +
+        " →</a>"
+      : "";
+
+    modal.innerHTML =
+      '<div class="cmsad-fp-shell">' +
+      (showBadge ? '<span class="cmsad-fp-badge">Publicidade</span>' : "") +
+      '<button type="button" class="cmsad-fp-close" aria-label="Fechar anúncio">×</button>' +
+      (href
+        ? '<a class="cmsad-fp-link" href="' + esc(href) + '"' + (isExt ? ' target="_blank" rel="noopener noreferrer"' : "") + ">" + mediaHtml + "</a>"
+        : '<div class="cmsad-fp-link">' + mediaHtml + "</div>") +
+      (ad.title || actionHtml
+        ? '<div class="cmsad-fp-bar">' +
+          '<div class="cmsad-fp-bar-txt">' +
+          (ad.advertiser ? '<span class="cmsad-fp-adv">' + esc(ad.advertiser) + "</span>" : "") +
+          (ad.title ? "<strong>" + esc(ad.title) + "</strong>" : "") +
+          "</div>" +
+          actionHtml +
+          "</div>"
+        : "") +
+      "</div>";
+
+    var closeModal = function () {
+      try {
+        if (cfg.dismiss_mode !== "always") sessionStorage.setItem(storageKey, "1");
+      } catch (e) {}
+      modal.remove();
+      document.documentElement.style.overflow = "";
+      document.removeEventListener("keydown", onKey);
+    };
+    var onKey = function (ev) {
+      if (ev.key === "Escape") closeModal();
+    };
+    modal.querySelector(".cmsad-fp-close").addEventListener("click", closeModal);
+    modal.addEventListener("click", function (ev) {
+      if (ev.target === modal) closeModal();
+    });
+    document.addEventListener("keydown", onKey);
+    document.documentElement.style.overflow = "hidden";
+    document.body.appendChild(modal);
+  }
+
   function renderCarousels(list, resolvedSlug) {
     var box = document.querySelector("main") || document.body;
     if (!box) return;
@@ -1089,6 +1400,44 @@
     ".nx-lead-actions{display:flex;flex-wrap:wrap;gap:10px}" +
     ".nx-wa-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 18px;border-radius:999px;background:#25D366;color:#fff !important;font:700 14px/1.2 system-ui,sans-serif;text-decoration:none !important;box-shadow:0 8px 20px -6px rgba(37,211,102,.55);transition:transform .2s,filter .2s}" +
     ".nx-wa-btn:hover{transform:translateY(-1px);filter:brightness(1.05)}" +
+    ".cmsad{padding:clamp(28px,4vw,52px) max(4vw,16px)}" +
+    ".cmsad-head{margin-bottom:16px}.cmsad-head h2{margin:0;font-size:clamp(22px,2.8vw,34px)}" +
+    ".cmsad-badge{position:absolute;left:12px;top:12px;z-index:2;padding:3px 10px;border-radius:999px;background:rgba(15,23,42,.72);color:#fff;font:700 10px/1.4 system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;backdrop-filter:blur(6px)}" +
+    ".cmsad-cta-pill{position:absolute;right:16px;bottom:16px;z-index:2;padding:8px 16px;border-radius:999px;background:rgba(255,255,255,.94);color:#0f172a;font:700 13px/1.2 system-ui,sans-serif;box-shadow:0 8px 24px -8px rgba(0,0,0,.45)}" +
+    ".cmsad-link{display:block;text-decoration:none;color:inherit}" +
+    ".cmsad-banner-frame{position:relative;width:100%;aspect-ratio:32/9;border-radius:20px;overflow:hidden;background:rgba(15,23,42,.08);box-shadow:0 16px 38px -22px rgba(0,0,0,.38)}" +
+    ".cmsad-banner-frame img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .45s ease}" +
+    ".cmsad-link:hover .cmsad-banner-frame img{transform:scale(1.02)}" +
+    ".cmsad-bcar{position:relative}.cmsad-bcar-stage{position:relative;overflow:hidden;border-radius:20px}" +
+    ".cmsad-bcar-slide{display:none}.cmsad-bcar-slide.is-active{display:block;animation:cmsadfade .35s ease}" +
+    "@keyframes cmsadfade{from{opacity:.45}to{opacity:1}}" +
+    ".cmsad-arrow{position:absolute;top:50%;transform:translateY(-50%);z-index:4;width:44px;height:44px;border:0;border-radius:999px;background:rgba(15,23,42,.62);color:#fff;font-size:26px;line-height:1;cursor:pointer;display:grid;place-items:center;backdrop-filter:blur(6px);transition:background .2s,transform .2s}" +
+    ".cmsad-arrow:hover{background:rgba(15,23,42,.88);transform:translateY(-50%) scale(1.05)}.cmsad-prev{left:14px}.cmsad-next{right:14px}" +
+    ".cmsad-dots{display:flex;justify-content:center;gap:8px;margin-top:12px}" +
+    ".cmsad-dot{width:10px;height:10px;border:0;border-radius:999px;background:rgba(127,127,127,.35);cursor:pointer;padding:0;transition:width .2s,background .2s}" +
+    ".cmsad-dot.is-active{width:26px;background:currentColor}" +
+    ".cmsad-vgrid{display:grid;gap:20px;margin:0 auto}.cmsad-vgrid.cmsad-cols-1{grid-template-columns:1fr;max-width:640px}.cmsad-vgrid.cmsad-cols-2{grid-template-columns:repeat(2,minmax(0,1fr));max-width:960px}" +
+    ".cmsad-sq-card,.cmsad-p34-card{display:flex;flex-direction:column;border-radius:18px;overflow:hidden;background:rgba(127,127,127,.07);border:1px solid rgba(127,127,127,.18);text-decoration:none;color:inherit;transition:transform .25s,box-shadow .25s}" +
+    ".cmsad-sq-card:hover,.cmsad-p34-card:hover{transform:translateY(-4px);box-shadow:0 16px 34px -18px rgba(0,0,0,.35)}" +
+    ".cmsad-sq-frame{position:relative;width:100%;aspect-ratio:1/1;overflow:hidden;background:rgba(15,23,42,.08)}" +
+    ".cmsad-sq-frame img,.cmsad-p34-frame img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .4s ease}" +
+    ".cmsad-sq-card:hover .cmsad-sq-frame img,.cmsad-p34-card:hover .cmsad-p34-frame img{transform:scale(1.04)}" +
+    ".cmsad-card-meta{padding:12px 14px 14px;display:flex;flex-direction:column;gap:4px}.cmsad-card-meta h3{margin:0;font-size:15.5px;line-height:1.3}.cmsad-adv{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;opacity:.65}.cmsad-cta-txt{margin-top:4px;font-size:13px;font-weight:700}" +
+    ".cmsad-hcar-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.cmsad-hcar-head h2{margin:0;font-size:clamp(22px,2.8vw,34px)}" +
+    ".cmsad-hcar-track{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 54px) / 4);gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px;scrollbar-width:thin}" +
+    ".cmsad-p34-card{scroll-snap-align:start}.cmsad-p34-frame{position:relative;width:100%;aspect-ratio:3/4;overflow:hidden;background:rgba(15,23,42,.08)}" +
+    ".cmsad-fp-overlay{position:fixed;inset:0;z-index:99999;background:rgba(6,10,22,.88);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:clamp(12px,3vw,28px);animation:cmsadfade .25s ease}" +
+    ".cmsad-fp-shell{position:relative;width:min(96vw,1360px);height:min(92vh,860px);border-radius:22px;overflow:hidden;background:#0b1120;box-shadow:0 32px 90px -20px rgba(0,0,0,.75);display:flex;flex-direction:column}" +
+    ".cmsad-fp-badge{position:absolute;left:18px;top:18px;z-index:5;padding:5px 12px;border-radius:999px;background:rgba(15,23,42,.75);color:#fff;font:700 11px/1.3 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;backdrop-filter:blur(6px)}" +
+    ".cmsad-fp-close{position:absolute;right:16px;top:16px;z-index:6;width:44px;height:44px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(15,23,42,.82);color:#fff;font-size:28px;line-height:1;cursor:pointer;display:grid;place-items:center;transition:background .2s,transform .2s}" +
+    ".cmsad-fp-close:hover{background:#fff;color:#0f172a;transform:scale(1.06)}" +
+    ".cmsad-fp-link{flex:1;min-height:0;display:block;width:100%;height:100%;overflow:hidden}" +
+    ".cmsad-fp-img{width:100%;height:100%;object-fit:cover;display:block}" +
+    ".cmsad-fp-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;background:rgba(15,23,42,.95);color:#fff;font-family:system-ui,sans-serif}" +
+    ".cmsad-fp-bar-txt{display:flex;flex-direction:column;gap:2px}.cmsad-fp-adv{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.7}" +
+    ".cmsad-fp-cta{display:inline-flex;align-items:center;gap:6px;padding:10px 20px;border-radius:999px;background:#fff;color:#0f172a;font:700 14px/1.2 system-ui,sans-serif;text-decoration:none;transition:transform .2s}.cmsad-fp-cta:hover{transform:translateY(-1px)}" +
+    "@media(max-width:1024px){.cmsad-hcar-track{grid-auto-columns:calc((100% - 18px) / 2)}}" +
+    "@media(max-width:640px){.cmsad-vgrid.cmsad-cols-2{grid-template-columns:1fr}.cmsad-hcar-track{grid-auto-columns:76vw}.cmsad-banner-frame{aspect-ratio:16/7}}" +
     "@media(max-width:800px){.cmsx-ti{grid-template-columns:1fr}.cmsx-ti.left img{order:0}}";
   document.head.appendChild(css);
 })();

@@ -5,6 +5,14 @@ import { cmsApi } from "@/lib/cms-v2/api-client";
 import { toast } from "@/lib/cms-v2/store";
 import { imgSrc, type FieldDef, type Item, type MediaFile, type Section, type Site } from "@/lib/cms-v2/types";
 import { Btn, cn, Empty, inputCls, Label, Modal, Spinner, Toggle } from "./ui";
+import {
+  compressImageFile,
+  DEFAULT_MAX_AD_BYTES,
+  fmtBytes,
+  ImageCropCompressModal,
+  inspectImageAgainstSpec,
+  type ImageUploadSpec,
+} from "./ImageCropCompressModal";
 
 const EMOJIS =
   "🛍️ 🏬 🎬 🍽️ ☕ 🍦 🎁 🎄 🎉 🎭 🎵 🧸 👶 🐾 🚗 ⚡ 🅿️ ♿ 🍼 🩺 💳 📶 🛒 🏀 🎮 🌈 🚁 🛡️ 🛎️ 🏛️ 🛗 🕐 📍 📞 ✉️ ⭐ ✨ 🔥 💎 🏷️ 📣 📅 💬 🧩 🌿 🏖️ 🎓 💼 🏥".split(
@@ -17,17 +25,20 @@ export function MediaPicker({
   onPick,
   accept = "image/*",
   title = "Escolher imagem",
+  imageSpec,
 }: {
   open: boolean;
   onClose: () => void;
   onPick: (url: string) => void;
   accept?: string;
   title?: string;
+  imageSpec?: ImageUploadSpec;
 }) {
   const [tab, setTab] = useState<"upload" | "lib" | "url">("upload");
   const [files, setFiles] = useState<MediaFile[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
+  const [pendingCrop, setPendingCrop] = useState<{ file: File; reason: string; spec: ImageUploadSpec } | null>(null);
   const inp = useRef<HTMLInputElement>(null);
   const isImage = accept === "image/*";
 
@@ -43,12 +54,11 @@ export function MediaPicker({
     }
   }, [open, tab, files]);
 
-  const up = async (list: FileList | null) => {
-    if (!list?.length) return;
+  const uploadFinalFile = async (finalFile: File, infoNote?: string) => {
     setBusy(true);
     try {
-      const u = await cmsApi.upload(list[0]);
-      toast("Arquivo enviado");
+      const u = await cmsApi.upload(finalFile);
+      toast(infoNote || "Arquivo enviado");
       setFiles(null);
       onPick(u);
       onClose();
@@ -57,6 +67,53 @@ export function MediaPicker({
     } finally {
       setBusy(false);
     }
+  };
+
+  const up = async (list: FileList | null) => {
+    if (!list?.length) return;
+    const rawFile = list[0];
+    if (inp.current) inp.current.value = "";
+
+    // Enforce crop & 5MB compression for images when imageSpec is provided OR file > 5MB
+    const isRasterImage = isImage && rawFile.type.startsWith("image/") && !rawFile.type.includes("svg") && !rawFile.type.includes("gif");
+    const effectiveSpec: ImageUploadSpec | null = imageSpec
+      ? imageSpec
+      : isRasterImage && rawFile.size > DEFAULT_MAX_AD_BYTES
+        ? {
+            aspectRatio: null,
+            maxWidth: 2000,
+            maxHeight: 2000,
+            maxBytes: DEFAULT_MAX_AD_BYTES,
+            label: "Máx. 2000×2000 px · 5 MB",
+          }
+        : null;
+
+    if (isRasterImage && effectiveSpec) {
+      setBusy(true);
+      try {
+        const check = await inspectImageAgainstSpec(rawFile, effectiveSpec);
+        if (check.needsCrop) {
+          setBusy(false);
+          setPendingCrop({ file: rawFile, reason: check.reason, spec: effectiveSpec });
+          return;
+        }
+        if (check.needsCompress) {
+          const compressed = await compressImageFile(rawFile, effectiveSpec);
+          await uploadFinalFile(
+            compressed.file,
+            `Imagem reduzida automaticamente de ${fmtBytes(rawFile.size)} para ${fmtBytes(compressed.file.size)} e enviada`,
+          );
+          return;
+        }
+      } catch (e: any) {
+        toast(e?.message || "Erro ao validar imagem", "error");
+        setBusy(false);
+        return;
+      }
+      setBusy(false);
+    }
+
+    await uploadFinalFile(rawFile);
   };
 
   return (
@@ -93,7 +150,9 @@ export function MediaPicker({
           </Btn>
           <p className="text-xs text-gray-400">
             {isImage
-              ? "JPG, PNG ou WebP. Prefira imagens com até 1600 px de largura."
+              ? imageSpec
+                ? `${imageSpec.label ? imageSpec.label + " · " : ""}Máx. ${imageSpec.maxWidth}×${imageSpec.maxHeight} px e ${fmtBytes(imageSpec.maxBytes ?? DEFAULT_MAX_AD_BYTES)}. Imagens maiores abrem a ferramenta de corte ou são reduzidas automaticamente.`
+                : "JPG, PNG ou WebP (até 5 MB). Imagens acima de 5 MB são comprimidas automaticamente."
               : "MP4, WebM, MP3 ou PDF (até 50 MB). Você também pode colar uma URL externa ou do YouTube."}
           </p>
         </div>
@@ -146,11 +205,38 @@ export function MediaPicker({
           </Btn>
         </div>
       )}
+      {pendingCrop && (
+        <ImageCropCompressModal
+          open={Boolean(pendingCrop)}
+          file={pendingCrop.file}
+          spec={pendingCrop.spec}
+          reason={pendingCrop.reason}
+          onCancel={() => setPendingCrop(null)}
+          onConfirm={async (res) => {
+            const origSize = pendingCrop.file.size;
+            setPendingCrop(null);
+            await uploadFinalFile(
+              res.file,
+              `Imagem recortada (${res.width}×${res.height} px · ${fmtBytes(res.file.size)}${
+                res.compressed ? `, reduzida de ${fmtBytes(origSize)}` : ""
+              }) e enviada`,
+            );
+          }}
+        />
+      )}
     </Modal>
   );
 }
 
-export function ImageInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function ImageInput({
+  value,
+  onChange,
+  imageSpec,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  imageSpec?: ImageUploadSpec;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex items-center gap-3">
@@ -169,7 +255,7 @@ export function ImageInput({ value, onChange }: { value: string; onChange: (v: s
           onChange={(e) => onChange(e.target.value)}
           placeholder="Nenhuma imagem"
         />
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Btn size="sm" variant="outline" onClick={() => setOpen(true)}>
             Escolher
           </Btn>
@@ -178,9 +264,12 @@ export function ImageInput({ value, onChange }: { value: string; onChange: (v: s
               Remover
             </Btn>
           )}
+          {imageSpec?.label && (
+            <span className="text-[11px] text-gray-500 dark:text-gray-400">{imageSpec.label}</span>
+          )}
         </div>
       </div>
-      <MediaPicker open={open} onClose={() => setOpen(false)} onPick={onChange} />
+      <MediaPicker open={open} onClose={() => setOpen(false)} onPick={onChange} imageSpec={imageSpec} />
     </div>
   );
 }
@@ -594,7 +683,23 @@ export function FieldInput({
       );
     }
     case "image":
-      return <ImageInput value={value ?? ""} onChange={onChange} />;
+      return (
+        <ImageInput
+          value={value ?? ""}
+          onChange={onChange}
+          imageSpec={
+            context?.collectionKey === "anuncios"
+              ? {
+                  aspectRatio: null,
+                  maxWidth: 2000,
+                  maxHeight: 2000,
+                  maxBytes: DEFAULT_MAX_AD_BYTES,
+                  label: "Anúncio · máx. 2000×2000 px · 5 MB",
+                }
+              : undefined
+          }
+        />
+      );
     case "gallery": {
       const v: string[] = Array.isArray(value) ? value : [];
       return (

@@ -258,7 +258,9 @@ body.bm-open{overflow:hidden}
 .bm-map-label{font:700 .94rem/1.3 Mont,sans-serif;color:var(--navy)}
 .bm-zoom-btn{font:700 .82rem/1 Mont,sans-serif;color:var(--mar);background:var(--espuma);border:1px solid #bfe0f6;border-radius:999px;padding:7px 14px;cursor:pointer;transition:.2s}
 .bm-zoom-btn:hover,.bm-zoom-btn[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
-.bm-map-frame{position:relative;border-radius:16px;border:1px solid var(--linha);background:#f6fafd;overflow:hidden;cursor:zoom-in}
+.bm-map-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.bm-map-frame{position:relative;border-radius:16px;border:1px solid var(--linha);background:#0c1440;overflow:hidden}
+.bm-map-frame iframe{display:block;width:100%;height:380px;border:0;background:#0c1440}
 .bm-map-frame img{width:100%;max-height:360px;object-fit:contain;padding:10px;transition:transform .3s ease}
 .bm-map-frame.is-zoomed{cursor:zoom-out;overflow:auto;max-height:440px}
 .bm-map-frame.is-zoomed img{max-height:none;width:165%;max-width:none}

@@ -316,10 +316,13 @@ const ensureBrandModal=()=>{
       <div class="bm-map-section">
         <div class="bm-map-head">
           <span class="bm-map-label" id="bm-map-label"></span>
-          <button type="button" class="bm-zoom-btn" id="bm-zoom-btn" aria-pressed="false">Ampliar mapa</button>
+          <div class="bm-map-tabs" id="bm-map-tabs">
+            <button type="button" class="bm-zoom-btn" id="bm-tab-3d" aria-pressed="true">Mapa 3D</button>
+            <button type="button" class="bm-zoom-btn" id="bm-tab-route" aria-pressed="false">Traçar rota</button>
+          </div>
         </div>
-        <div class="bm-map-frame" id="bm-map-frame">
-          <img id="bm-map-img" src="" alt="" loading="lazy">
+        <div class="bm-map-frame bm-map-3d-wrap" id="bm-map-frame">
+          <iframe id="bm-map-iframe" title="Mapa 3D interativo do Villamar Shopping" loading="lazy" allow="fullscreen"></iframe>
           <span class="bm-map-pin" id="bm-map-pin"></span>
         </div>
         <div class="bm-actions" id="bm-actions"></div>
@@ -330,14 +333,6 @@ const ensureBrandModal=()=>{
   el.addEventListener('click',e=>{
     if(e.target.closest('[data-bm-close]'))closeBrandModal();
   });
-  const zoomBtn=$('#bm-zoom-btn',el),mapFrame=$('#bm-map-frame',el);
-  const toggleZoom=()=>{
-    const z=mapFrame.classList.toggle('is-zoomed');
-    zoomBtn.setAttribute('aria-pressed',String(z));
-    zoomBtn.textContent=z?'Reduzir mapa':'Ampliar mapa';
-  };
-  if(zoomBtn)zoomBtn.onclick=toggleZoom;
-  if(mapFrame)mapFrame.onclick=toggleZoom;
   brandModal=el;
   return el;
 };
@@ -346,10 +341,8 @@ const closeBrandModal=()=>{
   if(!brandModal||brandModal.hidden)return;
   brandModal.hidden=true;
   document.body.classList.remove('bm-open');
-  const mapFrame=$('#bm-map-frame',brandModal);
-  const zoomBtn=$('#bm-zoom-btn',brandModal);
-  if(mapFrame)mapFrame.classList.remove('is-zoomed');
-  if(zoomBtn){zoomBtn.setAttribute('aria-pressed','false');zoomBtn.textContent='Ampliar mapa'}
+  const ifr=$('#bm-map-iframe',brandModal);
+  if(ifr)ifr.src='about:blank';
   if(lastFocusEl&&typeof lastFocusEl.focus==='function'){lastFocusEl.focus();lastFocusEl=null}
 };
 
@@ -374,14 +367,37 @@ const openBrandModal=storeItem=>{
     (storeItem.segmento&&storeItem.segmento!==storeItem.floorLabel?`<span class="bm-pill bm-pill-seg">${esc(storeItem.segmento)}</span>`:'');
   $('#bm-title',modal).textContent=storeItem.name;
   $('#bm-subtitle',modal).textContent=storeItem.descricao||fMeta.subtitle;
-  $('#bm-map-label',modal).textContent=`Localização no mapa · ${storeItem.floorLabel}${storeItem.numero?' — '+storeItem.numero:''}`;
-  const mapImg=$('#bm-map-img',modal);
-  mapImg.src=fMeta.mapImg;
-  mapImg.alt=`Planta de localização ${storeItem.floorLabel} — ${storeItem.name}`;
+  $('#bm-map-label',modal).textContent=`Mapa 3D · ${storeItem.floorLabel}${storeItem.numero?' — '+storeItem.numero:''}`;
+
+  const qParams=new URLSearchParams({embed:'1',store:storeItem.name});
+  if(storeItem.numero)qParams.set('unit',storeItem.numero);
+  if(storeItem.piso)qParams.set('floor',storeItem.piso);
+  const map3dEmbedUrl=`/cms-sites/villamar/mapa-3d/index.html?${qParams.toString()}`;
+  const map3dFullParams=new URLSearchParams({store:storeItem.name});
+  if(storeItem.numero)map3dFullParams.set('unit',storeItem.numero);
+  if(storeItem.piso)map3dFullParams.set('floor',storeItem.piso);
+  const map3dFullUrl=`/cms-sites/villamar/mapa-3d/index.html?${map3dFullParams.toString()}`;
+  const routeEmbedUrl=`/diretorio/villamar?embed=1&q=${encodeURIComponent(storeItem.name)}`;
+  const routeFullUrl=`/diretorio/villamar?q=${encodeURIComponent(storeItem.name)}`;
+
+  const ifr=$('#bm-map-iframe',modal);
+  const tab3d=$('#bm-tab-3d',modal);
+  const tabRoute=$('#bm-tab-route',modal);
+  const setMode=mode=>{
+    const isRoute=mode==='route';
+    if(ifr)ifr.src=isRoute?routeEmbedUrl:map3dEmbedUrl;
+    if(tab3d)tab3d.setAttribute('aria-pressed',String(!isRoute));
+    if(tabRoute)tabRoute.setAttribute('aria-pressed',String(isRoute));
+    $('#bm-map-label',modal).textContent=(isRoute?'Trajeto até a loja · ':'Mapa 3D · ')+`${storeItem.floorLabel}${storeItem.numero?' — '+storeItem.numero:''}`;
+  };
+  if(tab3d)tab3d.onclick=()=>setMode('3d');
+  if(tabRoute)tabRoute.onclick=()=>setMode('route');
+  setMode('3d');
+
   $('#bm-map-pin',modal).textContent=`${storeItem.floorLabel}${storeItem.numero?' · '+storeItem.numero:''}`;
   const actions=$('#bm-actions',modal);
-  actions.innerHTML=(fMeta.mapPdf?`<a class="btn btn-navy bm-btn-sm" href="${esc(fMeta.mapPdf)}" target="_blank" rel="noopener">Abrir planta em PDF</a>`:'')+
-    `<a class="btn btn-ciano bm-btn-sm" href="/cms-sites/villamar/mapa-3d/index.html" target="_blank" rel="noopener">Explorar no Mapa 3D</a>`;
+  actions.innerHTML=`<a class="btn btn-ciano bm-btn-sm" href="${esc(map3dFullUrl)}" target="_blank" rel="noopener">Explorar no Mapa 3D ↗</a>`+
+    `<a class="btn btn-navy bm-btn-sm" href="${esc(routeFullUrl)}" target="_blank" rel="noopener">📍 Traçar rota em tela cheia</a>`;
   modal.hidden=false;
   document.body.classList.add('bm-open');
   const closeBtn=$('.bm-close',modal);

@@ -826,6 +826,56 @@
             window.addEventListener('resize', onWindowResize);
             setupPointerInteractions();
             animate();
+            applyInitialUrlFocus();
+        }
+
+        function applyInitialUrlFocus() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const isEmbed = params.get('embed') === '1';
+                const rawStore = (params.get('store') || params.get('q') || '').trim();
+                const rawUnit = (params.get('unit') || params.get('loja') || '').trim();
+                const rawFloor = (params.get('floor') || params.get('piso') || '').trim();
+
+                if (isEmbed) {
+                    const hdr = document.querySelector('header.hdr');
+                    if (hdr) hdr.style.display = 'none';
+                    const back = document.getElementById('voltar-site');
+                    if (back) back.style.display = 'none';
+                }
+
+                const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+                let target = null;
+
+                if (rawUnit) {
+                    const unitTokens = rawUnit.replace(/^loja\s*/i, '').replace(/^suc\s*/i, '').split(/[/\-\s,]+/).filter(Boolean);
+                    target = STORES_DATA.find(s => {
+                        const sid = String(s.id || '').trim();
+                        const scode = normTxt(s.code || '');
+                        return unitTokens.some(t => sid === t || scode.includes(normTxt(t)));
+                    });
+                }
+                if (!target && rawStore) {
+                    const qn = normTxt(rawStore);
+                    target = STORES_DATA.find(s => normTxt(s.name) === qn)
+                        || STORES_DATA.find(s => normTxt(s.name).includes(qn) || qn.includes(normTxt(s.name)));
+                }
+
+                if (target) {
+                    autoOrbit = false;
+                    updateOrbitBtnUI();
+                    selectStoreById(target.id);
+                    if (isEmbed) {
+                        closeStoreDrawer();
+                    }
+                } else if (rawFloor && /^[123]$/.test(rawFloor)) {
+                    autoOrbit = false;
+                    updateOrbitBtnUI();
+                    setFloorView(parseInt(rawFloor, 10));
+                }
+            } catch (e) {
+                console.warn('applyInitialUrlFocus error:', e);
+            }
         }
 
         function buildUrbanSurroundings() {

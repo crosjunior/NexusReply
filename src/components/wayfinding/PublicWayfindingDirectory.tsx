@@ -97,6 +97,8 @@ export function PublicWayfindingDirectory({
 
   const [originNodeId, setOriginNodeId] = useState<string | null>(initialOriginNodeId);
   const [showOriginPicker, setShowOriginPicker] = useState(false);
+  const [brandLogoFailed, setBrandLogoFailed] = useState(false);
+  const [failedStoreImages, setFailedStoreImages] = useState<Record<string, true>>({});
 
   // Busca & Filtros (visual BH Shopping)
   const [search, setSearch] = useState(() => initialSearch?.trim() || "");
@@ -118,6 +120,13 @@ export function PublicWayfindingDirectory({
     return null;
   });
   const [requireAccessible, setRequireAccessible] = useState(false);
+  const [modalMapTab, setModalMapTab] = useState<"route" | "3d">(() => (brand.map3dUrl ? "3d" : "route"));
+
+  useEffect(() => {
+    if (selectedStore) {
+      setModalMapTab(brand.map3dUrl && !originNodeId ? "3d" : "route");
+    }
+  }, [selectedStore, brand.map3dUrl, originNodeId]);
 
   // Modo Totem: Screensaver / Ociosidade & Carrossel de Anunciantes
   const [isIdle, setIsIdle] = useState(false);
@@ -384,8 +393,13 @@ export function PublicWayfindingDirectory({
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className={`mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 ${embedded ? "py-2.5" : "py-3.5"}`}>
           <div className="flex items-center gap-3">
-            {brand.logoUrl ? (
-              <img src={brand.logoUrl} alt={brand.name} className="h-9 max-w-[150px] object-contain" />
+            {brand.logoUrl && !brandLogoFailed ? (
+              <img
+                src={brand.logoUrl}
+                alt={brand.name}
+                onError={() => setBrandLogoFailed(true)}
+                className="h-9 max-w-[150px] object-contain"
+              />
             ) : (
               <span
                 className="flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-xs"
@@ -715,11 +729,12 @@ export function PublicWayfindingDirectory({
                 >
                   {/* Foto da fachada ou Vitrine estilizada com cores do shopping */}
                   <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
-                    {store.storefront_image_url ? (
+                    {store.storefront_image_url && !failedStoreImages[`sf:${store.id}`] ? (
                       <img
                         src={store.storefront_image_url}
                         alt={store.name}
                         loading="lazy"
+                        onError={() => setFailedStoreImages((prev) => ({ ...prev, [`sf:${store.id}`]: true }))}
                         className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                       />
                     ) : (
@@ -729,11 +744,13 @@ export function PublicWayfindingDirectory({
                           background: `linear-gradient(135deg, ${brand.primaryColor}14, ${brand.accentColor}22)`,
                         }}
                       >
-                        {store.logo_url ? (
+                        {store.logo_url && !failedStoreImages[`lg:${store.id}`] ? (
                           <img
                             src={store.logo_url}
                             alt={store.name}
-                            className="max-h-16 max-w-[75%] object-contain"
+                            loading="lazy"
+                            onError={() => setFailedStoreImages((prev) => ({ ...prev, [`lg:${store.id}`]: true }))}
+                            className="max-h-20 max-w-[78%] rounded-lg object-contain"
                           />
                         ) : (
                           <span
@@ -962,6 +979,60 @@ export function PublicWayfindingDirectory({
 
               {/* Coluna Direita: Mini-Mapa Interativo + Filtro Acessível + Passo a Passo */}
               <div className="space-y-4 lg:col-span-7">
+                {brand.map3dUrl && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setModalMapTab("route")}
+                        className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                          modalMapTab === "route"
+                            ? "text-white shadow-xs"
+                            : "bg-white text-slate-600 hover:bg-slate-100"
+                        }`}
+                        style={modalMapTab === "route" ? { backgroundColor: brand.primaryColor } : undefined}
+                      >
+                        📍 Trajeto & Rota
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModalMapTab("3d")}
+                        className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                          modalMapTab === "3d"
+                            ? "text-white shadow-xs"
+                            : "bg-white text-slate-600 hover:bg-slate-100"
+                        }`}
+                        style={modalMapTab === "3d" ? { backgroundColor: brand.primaryColor } : undefined}
+                      >
+                        🧊 Mapa 3D Interativo
+                      </button>
+                    </div>
+                    <a
+                      href={`${brand.map3dUrl}?store=${encodeURIComponent(selectedStore.name)}${
+                        selectedStore.unit_number ? `&unit=${encodeURIComponent(selectedStore.unit_number)}` : ""
+                      }`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-semibold text-slate-600 underline hover:text-slate-900"
+                    >
+                      Abrir 3D em tela cheia ↗
+                    </a>
+                  </div>
+                )}
+
+                {brand.map3dUrl && modalMapTab === "3d" ? (
+                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 shadow-xs">
+                    <iframe
+                      title={`Mapa 3D — ${selectedStore.name}`}
+                      src={`${brand.map3dUrl}?embed=1&store=${encodeURIComponent(selectedStore.name)}${
+                        selectedStore.unit_number ? `&unit=${encodeURIComponent(selectedStore.unit_number)}` : ""
+                      }`}
+                      className="h-[430px] w-full border-0"
+                      allow="fullscreen"
+                    />
+                  </div>
+                ) : (
+                <>
                 {/* Barra de origem + Toggle Rota Acessível */}
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1077,6 +1148,8 @@ export function PublicWayfindingDirectory({
                     </div>
                   )}
                 </div>
+                </>
+                )}
               </div>
             </div>
           </div>
