@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 650" width="1000" height="650">
+  <defs>
+    <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse">
+      <path d="M 25 0 L 0 0 0 25" fill="none" stroke="#e2e8f0" stroke-width="0.7" />
+    </pattern>
+  </defs>
+  <!-- Fundo e contorno do empreendimento -->
+  <rect width="1000" height="650" fill="#f8fafc" />
+  <rect x="30" y="30" width="940" height="590" rx="28" fill="#ffffff" stroke="#cbd5e1" stroke-width="4" />
+  <rect x="30" y="30" width="940" height="590" rx="28" fill="url(#grid)" opacity="0.45" />
+
+  <!-- Corredores caminháveis (faixas claras) -->
+  <path d="M 80 330 L 920 330" stroke="#f1f5f9" stroke-width="110" stroke-linecap="round" />
+  <path d="M 500 175 L 500 540" stroke="#f1f5f9" stroke-width="96" stroke-linecap="round" />
+  <circle cx="500" cy="330" r="82" fill="#eef2ff" stroke="#c7d2fe" stroke-width="2" />
+  <text x="500" y="335" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#475569">PRAÇA CENTRAL</text>
+
+  <!-- Lojas Ala Norte (Topo) -->
+  <g fill="#f8fafc" stroke="#94a3b8" stroke-width="2">
+    <rect x="120" y="58" width="170" height="140" rx="10" fill="#eff6ff" stroke="#60a5fa" />
+    <rect x="305" y="58" width="140" height="140" rx="10" />
+    <rect x="555" y="58" width="140" height="140" rx="10" />
+    <rect x="710" y="58" width="180" height="140" rx="10" fill="#eff6ff" stroke="#60a5fa" />
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#334155" text-anchor="middle">
+    <text x="205" y="122">ÂNCORA 101</text>
+    <text x="205" y="142" font-size="11" font-weight="500" fill="#64748b">Moda / Depto</text>
+    <text x="375" y="130">LOJA 102</text>
+    <text x="625" y="130">LOJA 103</text>
+    <text x="800" y="122">ÂNCORA 104</text>
+    <text x="800" y="142" font-size="11" font-weight="500" fill="#64748b">Esportes</text>
+  </g>
+
+  <!-- Lojas Ala Sul (Base) -->
+  <g fill="#f8fafc" stroke="#94a3b8" stroke-width="2">
+    <rect x="120" y="452" width="150" height="140" rx="10" />
+    <rect x="285" y="452" width="140" height="140" rx="10" />
+    <rect x="575" y="452" width="140" height="140" rx="10" />
+    <rect x="730" y="452" width="160" height="140" rx="10" />
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#334155" text-anchor="middle">
+    <text x="195" y="526">LOJA 105</text>
+    <text x="355" y="526">LOJA 106</text>
+    <text x="645" y="526">LOJA 107</text>
+    <text x="810" y="526">LOJA 108</text>
+  </g>
+
+  <!-- Acessos verticais (Elevador e Escada Rolante) -->
+  <rect x="462" y="465" width="76" height="62" rx="10" fill="#ede9fe" stroke="#8b5cf6" stroke-width="2" />
+  <text x="500" y="500" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#5b21b6">ELEVADOR</text>
+
+  <rect x="795" y="294" width="96" height="72" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="2" />
+  <text x="843" y="326" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#92400e">ESCADA</text>
+  <text x="843" y="341" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#92400e">ROLANTE</text>
+
+  <!-- Entradas -->
+  <rect x="18" y="290" width="46" height="80" rx="8" fill="#d1fae5" stroke="#10b981" stroke-width="2" />
+  <text x="41" y="335" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#065f46" transform="rotate(-90 41 335)">ENTRADA A</text>
+
+  <rect x="450" y="582" width="100" height="44" rx="8" fill="#cffafe" stroke="#06b6d4" stroke-width="2" />
+  <text x="500" y="608" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#155e75">ENTRADA SUL</text>
+
+  <!-- Título da planta -->
+  <text x="56" y="64" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#0f172a">PISO 1 · TÉRREO</text>
+</svg>

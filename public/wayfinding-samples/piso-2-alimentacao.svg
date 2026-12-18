@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 650" width="1000" height="650">
+  <defs>
+    <pattern id="grid2" width="25" height="25" patternUnits="userSpaceOnUse">
+      <path d="M 25 0 L 0 0 0 25" fill="none" stroke="#e2e8f0" stroke-width="0.7" />
+    </pattern>
+  </defs>
+  <!-- Fundo e contorno do empreendimento -->
+  <rect width="1000" height="650" fill="#f8fafc" />
+  <rect x="30" y="30" width="940" height="590" rx="28" fill="#ffffff" stroke="#cbd5e1" stroke-width="4" />
+  <rect x="30" y="30" width="940" height="590" rx="28" fill="url(#grid2)" opacity="0.45" />
+
+  <!-- Corredores Piso 2 -->
+  <path d="M 130 330 L 900 330" stroke="#f1f5f9" stroke-width="106" stroke-linecap="round" />
+  <path d="M 500 185 L 500 520" stroke="#f1f5f9" stroke-width="96" stroke-linecap="round" />
+
+  <!-- Vão central (atrium) -->
+  <circle cx="500" cy="330" r="52" fill="#e2e8f0" stroke="#94a3b8" stroke-dasharray="6,4" stroke-width="2" />
+  <text x="500" y="334" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#475569">VÃO CENTRAL</text>
+
+  <!-- Praça de Alimentação & Restaurantes (Ala Norte) -->
+  <rect x="110" y="58" width="240" height="150" rx="12" fill="#fff7ed" stroke="#fb923c" stroke-width="2" />
+  <text x="230" y="128" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#9a3412">PRAÇA DE ALIMENTAÇÃO</text>
+  <text x="230" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#c2410c">Restaurantes &amp; Fast-Food</text>
+
+  <rect x="370" y="58" width="240" height="150" rx="12" fill="#fef2f2" stroke="#f87171" stroke-width="2" />
+  <text x="490" y="135" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#991b1b">RESTAURANTE 201</text>
+
+  <rect x="630" y="58" width="270" height="150" rx="12" fill="#faf5ff" stroke="#a855f7" stroke-width="2" />
+  <text x="765" y="128" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#6b21a8">CINEMA &amp; LAZER 202</text>
+  <text x="765" y="148" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#7e22ce">6 Salas Stadium</text>
+
+  <!-- Lojas Ala Sul Piso 2 -->
+  <g fill="#f8fafc" stroke="#94a3b8" stroke-width="2">
+    <rect x="120" y="452" width="160" height="140" rx="10" />
+    <rect x="295" y="452" width="140" height="140" rx="10" />
+    <rect x="565" y="452" width="150" height="140" rx="10" />
+    <rect x="730" y="452" width="160" height="140" rx="10" />
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#334155" text-anchor="middle">
+    <text x="200" y="526">LOJA 203</text>
+    <text x="365" y="526">LOJA 204</text>
+    <text x="640" y="526">LOJA 205</text>
+    <text x="810" y="526">ACADEMIA 206</text>
+  </g>
+
+  <!-- Elevador e Escada Rolante alinhados com Piso 1 -->
+  <rect x="462" y="465" width="76" height="62" rx="10" fill="#ede9fe" stroke="#8b5cf6" stroke-width="2" />
+  <text x="500" y="500" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#5b21b6">ELEVADOR</text>
+
+  <rect x="795" y="294" width="96" height="72" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="2" />
+  <text x="843" y="326" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#92400e">ESCADA</text>
+  <text x="843" y="341" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#92400e">ROLANTE</text>
+
+  <!-- Título da planta -->
+  <text x="56" y="64" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#0f172a">PISO 2 · ALIMENTAÇÃO &amp; LAZER</text>
+</svg>

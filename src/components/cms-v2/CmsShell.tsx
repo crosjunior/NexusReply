@@ -118,7 +118,31 @@ function CmsShellInner({ children }: { children: ReactNode }) {
 
       <div>
         <p className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
-          Gestão & Sistema
+          Diretório, Mapa &amp; Totens
+        </p>
+        <div className="space-y-0.5">
+          <Link
+            href={cmsHref("/wayfinding")}
+            onClick={() => setNavOpen(false)}
+            className={navLinkCls(isActive("/wayfinding"))}
+          >
+            <span aria-hidden>🗺️</span>
+            <span>Mapa &amp; Diretório</span>
+          </Link>
+          <Link
+            href={cmsHref("/totens")}
+            onClick={() => setNavOpen(false)}
+            className={navLinkCls(isActive("/totens"))}
+          >
+            <span aria-hidden>🖥️</span>
+            <span>Gestão de Totens</span>
+          </Link>
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
+          Publicidade &amp; Mídia
         </p>
         <div className="space-y-0.5">
           <Link
@@ -127,7 +151,7 @@ function CmsShellInner({ children }: { children: ReactNode }) {
             className={navLinkCls(isActive("/publicidade"))}
           >
             <span aria-hidden>📣</span>
-            <span>Publicidade</span>
+            <span>Publicidade &amp; Anunciantes</span>
           </Link>
           <Link
             href={cmsHref("/midia")}
@@ -137,6 +161,14 @@ function CmsShellInner({ children }: { children: ReactNode }) {
             <span aria-hidden>🖼️</span>
             <span>Biblioteca de mídia</span>
           </Link>
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
+          Governança &amp; Sistema
+        </p>
+        <div className="space-y-0.5">
           {isOwner && (
             <Link
               href={cmsHref("/colecoes")}

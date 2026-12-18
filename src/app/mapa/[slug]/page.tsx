@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { Building2, Film, ImageIcon, Layers, MessageCircle } from "lucide-react";
 import { getPublicMapPayload } from "@/lib/maps/public-map";
 import { InteractiveMapLoader } from "@/components/maps/InteractiveMapLoader";
+import { loadPublicWayfindingPayload } from "@/lib/wayfinding/server";
+import { PublicWayfindingDirectory } from "@/components/wayfinding/PublicWayfindingDirectory";
 
 export const dynamic = "force-dynamic";
 
@@ -13,21 +15,67 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const data = await getPublicMapPayload(slug);
-  if (!data) return { title: "Mapa não encontrado" };
-  return {
-    title: `Mapa Interativo — ${data.workspaceName}`,
-    description: `Explore as plantas por piso, disponibilidade em tempo real e solicite uma proposta para unidades em ${data.workspaceName}.`,
-  };
+  if (data) {
+    return {
+      title: `Mapa Interativo — ${data.workspaceName}`,
+      description: `Explore as plantas por piso, disponibilidade em tempo real e solicite uma proposta para unidades em ${data.workspaceName}.`,
+    };
+  }
+  const wf = await loadPublicWayfindingPayload(slug);
+  if (wf) {
+    return {
+      title: `Diretório de Lojas & Rotas — ${wf.brand.name}`,
+      description: `Encontre lojas e trace a menor rota dentro do ${wf.brand.name}.`,
+    };
+  }
+  return { title: "Mapa não encontrado" };
 }
 
 export default async function PublicMapPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { slug } = await params;
+  const sp = await searchParams;
+  const pick = (k: string) => {
+    const v = sp[k];
+    return Array.isArray(v) ? v[0] ?? null : v ?? null;
+  };
+
+  const hasWayfindingIntent = Boolean(
+    pick("origem") || pick("totem") || pick("destino") || pick("device") || pick("modo") === "diretorio",
+  );
+
+  if (hasWayfindingIntent) {
+    const wfPayload = await loadPublicWayfindingPayload(slug);
+    if (wfPayload) {
+      const deviceParam = pick("device");
+      const deviceType: "totem" | "mobile" =
+        deviceParam === "totem" || (Boolean(pick("totem")) && deviceParam !== "mobile") ? "totem" : "mobile";
+
+      return (
+        <PublicWayfindingDirectory
+          payload={wfPayload}
+          initialOriginSlug={pick("origem")}
+          initialTotemCode={pick("totem")}
+          initialDestinationStoreId={pick("destino")}
+          deviceType={deviceType}
+        />
+      );
+    }
+  }
+
   const payload = await getPublicMapPayload(slug);
-  if (!payload) notFound();
+  if (!payload) {
+    const wfFallback = await loadPublicWayfindingPayload(slug);
+    if (wfFallback) {
+      return <PublicWayfindingDirectory payload={wfFallback} deviceType="mobile" />;
+    }
+    notFound();
+  }
 
   const availableCount = payload.units.filter((u) => u.status === "available").length;
   const reservedCount = payload.units.filter((u) => u.status === "reserved").length;

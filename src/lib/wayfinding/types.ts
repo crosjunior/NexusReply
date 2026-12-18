@@ -1,0 +1,224 @@
+export type MapNodeType =
+  | "corridor"
+  | "store"
+  | "totem"
+  | "qr_point"
+  | "elevator"
+  | "escalator"
+  | "stairs"
+  | "entrance";
+
+export type EdgeTransitionType = "walk" | "elevator" | "escalator" | "stairs";
+
+export type TotemStatus = "online" | "offline" | "maintenance";
+export type TotemOrientation = "vertical" | "horizontal";
+export type TotemIdleAnimation = "fade" | "slide" | "ken_burns" | "pulse" | "none";
+export type TotemAdDisplayFormat =
+  | "fullscreen_carousel"
+  | "split_banner"
+  | "sidebar_ticker"
+  | "corner_card";
+
+export const NODE_TYPE_META: Record<
+  MapNodeType,
+  { label: string; shortLabel: string; color: string; bg: string; icon: string }
+> = {
+  corridor: { label: "Corredor", shortLabel: "Corredor", color: "#64748b", bg: "#f1f5f9", icon: "•" },
+  store: { label: "Loja", shortLabel: "Loja", color: "#0f172a", bg: "#e2e8f0", icon: "🛍️" },
+  totem: { label: "Totem", shortLabel: "Totem", color: "#10b981", bg: "#d1fae5", icon: "🖥️" },
+  qr_point: { label: "Ponto QR Code", shortLabel: "QR Point", color: "#0ea5e9", bg: "#e0f2fe", icon: "📱" },
+  elevator: { label: "Elevador", shortLabel: "Elevador", color: "#8b5cf6", bg: "#ede9fe", icon: "🛗" },
+  escalator: { label: "Escada Rolante", shortLabel: "Esc. Rolante", color: "#f59e0b", bg: "#fef3c7", icon: "↗️" },
+  stairs: { label: "Escada", shortLabel: "Escada", color: "#ea580c", bg: "#ffedd5", icon: "🪜" },
+  entrance: { label: "Entrada / Acesso", shortLabel: "Entrada", color: "#06b6d4", bg: "#cffafe", icon: "🚪" },
+};
+
+export interface WayfindingFloor {
+  id: string;
+  enterprise_id: string;
+  name: string;
+  level_order: number;
+  svg_url: string;
+  width_px: number;
+  height_px: number;
+  meters_per_px: number;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface WayfindingNode {
+  id: string;
+  enterprise_id: string;
+  floor_id: string;
+  node_type: MapNodeType;
+  label: string;
+  pos_x: number;
+  pos_y: number;
+  qr_slug: string | null;
+  created_at?: string;
+}
+
+export interface WayfindingEdge {
+  id: string;
+  enterprise_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  distance_weight: number;
+  is_accessible: boolean;
+  is_bidirectional: boolean;
+  transition_type: EdgeTransitionType;
+  created_at?: string;
+}
+
+export interface WayfindingStore {
+  id: string;
+  enterprise_id: string;
+  floor_id: string | null;
+  node_id: string | null;
+  name: string;
+  category: string;
+  search_tags: string[];
+  unit_number: string | null;
+  logo_url: string | null;
+  storefront_image_url: string | null;
+  description: string | null;
+  opening_hours: string | null;
+  whatsapp: string | null;
+  is_featured: boolean;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface TotemAdvertiserSlide {
+  id?: string;
+  advertiser_name: string;
+  title: string;
+  subtitle?: string;
+  media_url: string;
+  cta_label?: string;
+  store_id?: string | null;
+  duration_seconds?: number;
+  is_highlight?: boolean;
+  cms_item_id?: string | null;
+}
+
+export interface TotemHighlightItem {
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  image_url?: string;
+  store_id?: string | null;
+}
+
+export interface WayfindingTotem {
+  id: string;
+  enterprise_id: string;
+  node_id: string | null;
+  code: string;
+  name: string;
+  location_description: string | null;
+  description: string | null;
+  status: TotemStatus;
+  orientation: TotemOrientation;
+  idle_timeout_seconds: number;
+  idle_animation: TotemIdleAnimation;
+  idle_headline: string | null;
+  idle_media_url: string | null;
+  ads_enabled: boolean;
+  ad_item_ids: string[];
+  ad_advertisers: TotemAdvertiserSlide[];
+  ad_display_format: TotemAdDisplayFormat;
+  ad_rotation_seconds: number;
+  highlights: TotemHighlightItem[];
+  last_heartbeat_at: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface EnterpriseBrandTheme {
+  slug: string;
+  enterpriseId: string;
+  name: string;
+  primaryColor: string;
+  accentColor: string;
+  logoUrl: string | null;
+  whatsapp: string | null;
+  openingHours: string | null;
+  address: string | null;
+}
+
+export interface PublicWayfindingPayload {
+  brand: EnterpriseBrandTheme;
+  floors: WayfindingFloor[];
+  nodes: WayfindingNode[];
+  edges: WayfindingEdge[];
+  stores: WayfindingStore[];
+  totems: WayfindingTotem[];
+  resolvedAds: TotemAdvertiserSlide[];
+}
+
+export interface RouteStep {
+  index: number;
+  floorId: string;
+  floorName: string;
+  nodeId: string;
+  kind: "start" | "walk" | "turn_left" | "turn_right" | "transition" | "arrive";
+  instruction: string;
+  distanceMeters: number;
+  transitionType?: EdgeTransitionType;
+}
+
+export interface RouteFloorSegment {
+  floorId: string;
+  floorName: string;
+  levelOrder: number;
+  nodeIds: string[];
+  distanceMeters: number;
+}
+
+export interface RouteResult {
+  found: boolean;
+  nodeIds: string[];
+  nodes: WayfindingNode[];
+  edges: WayfindingEdge[];
+  totalDistanceMeters: number;
+  estimatedWalkSeconds: number;
+  estimatedWalkLabel: string;
+  steps: RouteStep[];
+  floorSegments: RouteFloorSegment[];
+  isAccessible: boolean;
+  /** True quando requireAccessible=true falhou, mas existe rota sem filtro de acessibilidade. */
+  nonAccessibleFallbackExists: boolean;
+}
+
+export interface GraphValidationIssue {
+  id: string;
+  severity: "error" | "warning";
+  code:
+    | "STORE_NO_NODE"
+    | "STORE_UNREACHABLE"
+    | "ORIGIN_ISOLATED"
+    | "ORPHAN_NODE"
+    | "NO_FLOOR_TRANSITION"
+    | "NO_ACCESSIBLE_TRANSITION"
+    | "MISSING_QR_SLUG"
+    | "DUPLICATE_QR_SLUG";
+  message: string;
+  nodeId?: string;
+  storeId?: string;
+  floorId?: string;
+}
+
+export interface GraphValidationReport {
+  valid: boolean;
+  issues: GraphValidationIssue[];
+  summary: {
+    errors: number;
+    warnings: number;
+    totalNodes: number;
+    totalEdges: number;
+    totalStores: number;
+    reachableStores: number;
+    originCount: number;
+  };
+}

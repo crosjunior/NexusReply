@@ -5,7 +5,7 @@ import { CMS_MEDIA_BUCKET, requireCmsApiAuth } from "@/lib/cms-v2/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const ALLOWED_FOLDERS = new Set(["uploads", "lojas", "eventos", "campanhas", "anuncios", "paginas"]);
+const ALLOWED_FOLDERS = new Set(["uploads", "lojas", "eventos", "campanhas", "anuncios", "paginas", "plantas", "totens", "wayfinding"]);
 
 function sanitizeFolder(raw: string | null): string {
   const f = (raw ?? "uploads").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");

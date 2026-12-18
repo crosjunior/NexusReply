@@ -104,6 +104,43 @@ export function CmsLpAnalyticsDashboard() {
     setPeriod(defaultPeriod);
   };
 
+  const mergedPages = useMemo(() => {
+    if (!report) return [];
+    const map = new Map<
+      string,
+      { pagePath: string; visits: number; clicks: number; avgDwellSeconds: number; totalDwellSeconds: number }
+    >();
+    for (const p of report.timeByPage) {
+      map.set(p.pagePath, {
+        pagePath: p.pagePath,
+        visits: p.visits,
+        clicks: 0,
+        avgDwellSeconds: p.avgDwellSeconds,
+        totalDwellSeconds: p.totalDwellSeconds,
+      });
+    }
+    for (const c of report.clicksByPage) {
+      const existing = map.get(c.pagePath);
+      if (existing) {
+        existing.clicks = c.clicks;
+        if (!existing.avgDwellSeconds && c.avgDwellSeconds) {
+          existing.avgDwellSeconds = c.avgDwellSeconds;
+        }
+      } else {
+        map.set(c.pagePath, {
+          pagePath: c.pagePath,
+          visits: 0,
+          clicks: c.clicks,
+          avgDwellSeconds: c.avgDwellSeconds,
+          totalDwellSeconds: 0,
+        });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.visits - a.visits || b.clicks - a.clicks || b.avgDwellSeconds - a.avgDwellSeconds,
+    );
+  }, [report]);
+
   if (!loaded) {
     return (
       <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-white/[0.03]">
@@ -155,43 +192,6 @@ export function CmsLpAnalyticsDashboard() {
   const maxVisits = Math.max(1, ...(report?.accessSeries.map((b) => b.visits) ?? [1]));
   const maxLinkClicks = Math.max(1, ...(report?.clicksByLink.map((l) => l.clicks) ?? [1]));
   const maxSectionClicks = Math.max(1, ...(report?.clicksBySection.map((s) => s.clicks) ?? [1]));
-
-  const mergedPages = useMemo(() => {
-    if (!report) return [];
-    const map = new Map<
-      string,
-      { pagePath: string; visits: number; clicks: number; avgDwellSeconds: number; totalDwellSeconds: number }
-    >();
-    for (const p of report.timeByPage) {
-      map.set(p.pagePath, {
-        pagePath: p.pagePath,
-        visits: p.visits,
-        clicks: 0,
-        avgDwellSeconds: p.avgDwellSeconds,
-        totalDwellSeconds: p.totalDwellSeconds,
-      });
-    }
-    for (const c of report.clicksByPage) {
-      const existing = map.get(c.pagePath);
-      if (existing) {
-        existing.clicks = c.clicks;
-        if (!existing.avgDwellSeconds && c.avgDwellSeconds) {
-          existing.avgDwellSeconds = c.avgDwellSeconds;
-        }
-      } else {
-        map.set(c.pagePath, {
-          pagePath: c.pagePath,
-          visits: 0,
-          clicks: c.clicks,
-          avgDwellSeconds: c.avgDwellSeconds,
-          totalDwellSeconds: 0,
-        });
-      }
-    }
-    return Array.from(map.values()).sort(
-      (a, b) => b.visits - a.visits || b.clicks - a.clicks || b.avgDwellSeconds - a.avgDwellSeconds,
-    );
-  }, [report]);
 
   return (
     <section className="mb-8 space-y-5">
