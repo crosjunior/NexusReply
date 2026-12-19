@@ -339,7 +339,15 @@ function normalizeRecordAssets(obj: Record<string, unknown> | null | undefined, 
         }
       }
       out[k] = mapped;
-    } else if ((k === "items" || k === "slides" || k === "galeria" || k === "gallery") && Array.isArray(val)) {
+    } else if (
+      (k === "items" ||
+        k === "slides" ||
+        k === "galeria" ||
+        k === "gallery" ||
+        k === "ofertas" ||
+        k === "promocoes") &&
+      Array.isArray(val)
+    ) {
       out[k] = val.map((entry) => {
         if (typeof entry === "string") return normalizeCmsAssetUrl(entry, siteSlug);
         if (entry && typeof entry === "object") return normalizeRecordAssets(entry as Record<string, unknown>, siteSlug);

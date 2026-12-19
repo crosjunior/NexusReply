@@ -8,6 +8,12 @@ import {
   requireCmsApiAuth,
   resolveCmsSiteSlug,
 } from "@/lib/cms-v2/server";
+import {
+  parseStoreLpActive,
+  sanitizeStoreOffers,
+  sanitizeStoreOtherUnits,
+  slugifyStoreName,
+} from "@/lib/portal/store-lp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -82,22 +88,96 @@ export async function POST(req: NextRequest) {
   }
 
   const db = admin();
+  let existingRow: { sites?: unknown; collection?: unknown; data?: unknown; title?: unknown } | null = null;
+  if (payload.id) {
+    const { data: existing } = await db
+      .from("cms_items")
+      .select("sites, collection, data, title")
+      .eq("id", String(payload.id))
+      .maybeSingle();
+    existingRow = existing;
+  }
+
   if (!auth.isUnrestricted) {
-    if (payload.id) {
-      const { data: existing } = await db
-        .from("cms_items")
-        .select("sites")
-        .eq("id", String(payload.id))
-        .maybeSingle();
-      if (existing) {
-        const existingSites = Array.isArray(existing.sites) ? (existing.sites as string[]) : [];
-        const deniedExisting = await assertCmsSitesAccess(auth, existingSites);
-        if (deniedExisting) return deniedExisting;
-      }
+    if (existingRow) {
+      const existingSites = Array.isArray(existingRow.sites) ? (existingRow.sites as string[]) : [];
+      const deniedExisting = await assertCmsSitesAccess(auth, existingSites);
+      if (deniedExisting) return deniedExisting;
     }
     const targetSites = Array.isArray(payload.sites) ? (payload.sites as string[]) : [];
     const deniedTarget = await assertCmsSitesAccess(auth, targetSites);
     if (deniedTarget) return deniedTarget;
+  }
+
+  // Para coleção `lojas`: garante slug único por empreendimento, lp_ativa=false por padrão na criação,
+  // e sanitização de ofertas (máx. 8 cards, descrição até 400 caracteres) e outras unidades.
+  const effectiveCollection = String(payload.collection ?? existingRow?.collection ?? "");
+  if (effectiveCollection === "lojas") {
+    const prevData =
+      existingRow?.data && typeof existingRow.data === "object"
+        ? (existingRow.data as Record<string, unknown>)
+        : {};
+    const incomingData =
+      payload.data && typeof payload.data === "object"
+        ? (payload.data as Record<string, unknown>)
+        : payload.id
+          ? prevData
+          : {};
+    const mergedData: Record<string, unknown> = { ...prevData, ...incomingData };
+    const effectiveTitle = String(payload.title ?? existingRow?.title ?? "loja").trim() || "loja";
+    const effectiveSites = Array.isArray(payload.sites)
+      ? (payload.sites as string[])
+      : Array.isArray(existingRow?.sites)
+        ? (existingRow.sites as string[])
+        : [];
+
+    if (mergedData.lp_ativa === undefined) {
+      mergedData.lp_ativa = false;
+    } else {
+      mergedData.lp_ativa = parseStoreLpActive(mergedData);
+    }
+
+    const baseSlug = slugifyStoreName(
+      typeof mergedData.slug === "string" && mergedData.slug.trim() ? mergedData.slug : effectiveTitle,
+    );
+
+    // Garante unicidade do slug entre lojas do(s) mesmo(s) empreendimento(s)
+    const { data: siblings } = await db
+      .from("cms_items")
+      .select("id, sites, data")
+      .eq("collection", "lojas")
+      .range(0, 4999);
+    const usedSlugs = new Set<string>();
+    for (const s of siblings ?? []) {
+      if (payload.id && String(s.id) === String(payload.id)) continue;
+      const sSites = Array.isArray(s.sites) ? (s.sites as string[]) : [];
+      const overlaps =
+        effectiveSites.length === 0 ||
+        sSites.length === 0 ||
+        sSites.some((slug) => effectiveSites.includes(slug));
+      if (!overlaps) continue;
+      const sSlug =
+        s.data && typeof s.data === "object" && typeof (s.data as Record<string, unknown>).slug === "string"
+          ? String((s.data as Record<string, unknown>).slug).trim().toLowerCase()
+          : "";
+      if (sSlug) usedSlugs.add(sSlug);
+    }
+    let finalSlug = baseSlug;
+    let suffix = 2;
+    while (usedSlugs.has(finalSlug)) {
+      finalSlug = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+    mergedData.slug = finalSlug;
+
+    if (Array.isArray(mergedData.ofertas)) {
+      mergedData.ofertas = sanitizeStoreOffers(mergedData.ofertas);
+    }
+    if (Array.isArray(mergedData.outras_unidades)) {
+      mergedData.outras_unidades = sanitizeStoreOtherUnits(mergedData.outras_unidades);
+    }
+
+    payload.data = sanitizeStorageUrlsDeep(mergedData);
   }
 
   const { data, error: dbErr } = await db

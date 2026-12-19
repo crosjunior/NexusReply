@@ -489,12 +489,17 @@ export function RepeaterInput({
   fields,
   value,
   onChange,
+  maxItems,
+  itemContext,
 }: {
   fields: FieldDef[];
   value: any[];
   onChange: (v: any[]) => void;
+  maxItems?: number;
+  itemContext?: FieldGridContext;
 }) {
   const rows = Array.isArray(value) ? value : [];
+  const atLimit = typeof maxItems === "number" && rows.length >= maxItems;
   const set = (i: number, k: string, v: any) =>
     onChange(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const move = (i: number, d: number) => {
@@ -509,7 +514,10 @@ export function RepeaterInput({
       {rows.map((r, i) => (
         <div key={i} className="rounded-xl border border-gray-200 p-4 dark:border-gray-800">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Item {i + 1}</span>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Item {i + 1}
+              {maxItems ? ` de ${maxItems}` : ""}
+            </span>
             <div className="flex gap-1">
               <Btn size="sm" variant="ghost" onClick={() => move(i, -1)} title="Subir">
                 ↑
@@ -527,11 +535,11 @@ export function RepeaterInput({
               </Btn>
             </div>
           </div>
-          <FieldGrid fields={fields} data={r} onChange={(k, v) => set(i, k, v)} />
+          <FieldGrid fields={fields} data={r} onChange={(k, v) => set(i, k, v)} context={itemContext} />
         </div>
       ))}
-      <Btn size="sm" variant="outline" onClick={() => onChange([...rows, {}])}>
-        ＋ Adicionar item
+      <Btn size="sm" variant="outline" disabled={atLimit} onClick={() => !atLimit && onChange([...rows, {}])}>
+        {atLimit ? `Limite de ${maxItems} itens atingido` : "＋ Adicionar item"}
       </Btn>
     </div>
   );
@@ -562,16 +570,27 @@ export function FieldInput({
   }
   switch (f.type) {
     case "textarea":
-    case "richtext":
+    case "richtext": {
+      const isOfferDesc = context?.collectionKey === "lojas_ofertas" && f.key === "descricao";
+      const strVal = String(value ?? "");
       return (
-        <textarea
-          id={id}
-          rows={f.type === "richtext" ? 8 : 4}
-          className={cn(inputCls, "h-auto")}
-          value={value ?? ""}
-          onChange={(e) => onChange(e.target.value)}
-        />
+        <div>
+          <textarea
+            id={id}
+            rows={f.type === "richtext" ? 8 : 4}
+            maxLength={isOfferDesc ? 400 : undefined}
+            className={cn(inputCls, "h-auto")}
+            value={strVal}
+            onChange={(e) => onChange(isOfferDesc ? e.target.value.slice(0, 400) : e.target.value)}
+          />
+          {isOfferDesc && (
+            <p className="mt-1 text-right text-[11px] tabular-nums text-gray-400">
+              {strVal.length} / 400 caracteres
+            </p>
+          )}
+        </div>
       );
+    }
     case "number":
       return (
         <input
@@ -689,15 +708,23 @@ export function FieldInput({
           value={value ?? ""}
           onChange={onChange}
           imageSpec={
-            context?.collectionKey === "anuncios"
+            context?.collectionKey === "lojas_ofertas"
               ? {
-                  aspectRatio: null,
-                  maxWidth: 2000,
-                  maxHeight: 2000,
+                  aspectRatio: 1,
+                  maxWidth: 1080,
+                  maxHeight: 1080,
                   maxBytes: DEFAULT_MAX_AD_BYTES,
-                  label: "Anúncio · máx. 2000×2000 px · 5 MB",
+                  label: "Oferta / Cupom · 1:1 (1080×1080 px)",
                 }
-              : undefined
+              : context?.collectionKey === "anuncios"
+                ? {
+                    aspectRatio: null,
+                    maxWidth: 2000,
+                    maxHeight: 2000,
+                    maxBytes: DEFAULT_MAX_AD_BYTES,
+                    label: "Anúncio · máx. 2000×2000 px · 5 MB",
+                  }
+                : undefined
           }
         />
       );
@@ -722,8 +749,18 @@ export function FieldInput({
     }
     case "relation":
       return <RelationInput collection={f.collection || "lojas"} value={value ?? ""} onChange={onChange} />;
-    case "repeater":
-      return <RepeaterInput fields={f.fields || []} value={value} onChange={onChange} />;
+    case "repeater": {
+      const isStoreOffers = context?.collectionKey === "lojas" && f.key === "ofertas";
+      return (
+        <RepeaterInput
+          fields={f.fields || []}
+          value={value}
+          onChange={onChange}
+          maxItems={isStoreOffers ? 8 : undefined}
+          itemContext={isStoreOffers ? { ...context, collectionKey: "lojas_ofertas" } : context}
+        />
+      );
+    }
     default:
       return (
         <>

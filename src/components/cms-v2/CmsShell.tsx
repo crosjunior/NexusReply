@@ -122,6 +122,14 @@ function CmsShellInner({ children }: { children: ReactNode }) {
         </p>
         <div className="space-y-0.5">
           <Link
+            href={cmsHref("/lojistas")}
+            onClick={() => setNavOpen(false)}
+            className={navLinkCls(isActive("/lojistas"))}
+          >
+            <span aria-hidden>🏪</span>
+            <span>Landing Pages de Lojistas</span>
+          </Link>
+          <Link
             href={cmsHref("/wayfinding")}
             onClick={() => setNavOpen(false)}
             className={navLinkCls(isActive("/wayfinding"))}

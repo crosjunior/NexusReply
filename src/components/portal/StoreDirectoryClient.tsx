@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import type { PortalStoreEntry, PortalStoresPayload } from "@/lib/portal/stores";
 
 function norm(s: string): string {
@@ -408,6 +409,7 @@ export default function StoreDirectoryClient({
               <StoreCard
                 key={st.id}
                 store={st}
+                portalSlug={payload.portalSlug}
                 theme={theme}
                 mapaBaseHref={mapaBaseHref}
                 highlightSponsored={
@@ -445,18 +447,23 @@ export default function StoreDirectoryClient({
 
 function StoreCard({
   store,
+  portalSlug,
   theme,
   mapaBaseHref,
   highlightSponsored,
 }: {
   store: PortalStoreEntry;
+  portalSlug: string;
   theme: PortalStoresPayload["theme"];
   mapaBaseHref: string;
   highlightSponsored: boolean;
 }) {
   const isDark = theme.mode === "dark";
   const [imgFailed, setImgFailed] = useState(false);
-  const showImage = Boolean(store.imageUrl && !imgFailed);
+  const cardImg = store.imageUrl || store.logoUrl;
+  const showImage = Boolean(cardImg && !imgFailed);
+  const canOpenLp = Boolean(store.lpActive && store.slug);
+  const storeLpHref = `/lp/${encodeURIComponent(portalSlug)}/lojas/${encodeURIComponent(store.slug)}`;
 
   const unitLabel = store.unit
     ? store.kind === "Q"
@@ -474,15 +481,26 @@ function StoreCard({
 
   return (
     <article
-      className="group relative flex flex-col overflow-hidden rounded-2xl transition duration-300 hover:-translate-y-1 hover:shadow-lg"
+      className={`group relative flex flex-col overflow-hidden rounded-2xl transition duration-300 ${
+        canOpenLp ? "hover:-translate-y-1 hover:shadow-lg cursor-pointer" : ""
+      }`}
       style={{
         background: theme.cardBg,
         border: highlightSponsored ? `2px solid ${theme.accent}` : `1px solid ${theme.border}`,
       }}
     >
+      {/* Overlay clicável somente quando a Landing Page da loja estiver ativa */}
+      {canOpenLp && (
+        <Link
+          href={storeLpHref}
+          aria-label={`Abrir página da loja ${store.name}`}
+          className="absolute inset-0 z-10 rounded-2xl focus:outline-none focus-visible:ring-2"
+        />
+      )}
+
       {highlightSponsored && (
         <span
-          className="absolute left-2.5 top-2.5 z-10 rounded-full px-2.5 py-1 text-[11px] font-extrabold shadow-sm"
+          className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-full px-2.5 py-1 text-[11px] font-extrabold shadow-sm"
           style={{
             background: theme.accent,
             color: theme.accentText,
@@ -492,7 +510,19 @@ function StoreCard({
         </span>
       )}
 
-      {/* Fachada / Monograma (somente para shoppings ou quando houver imagem) */}
+      {canOpenLp && store.offers.length > 0 && (
+        <span
+          className="pointer-events-none absolute right-2.5 top-2.5 z-20 rounded-full px-2.5 py-1 text-[11px] font-extrabold shadow-sm"
+          style={{
+            background: theme.primary,
+            color: "#ffffff",
+          }}
+        >
+          🏷️ {store.offers.length} {store.offers.length === 1 ? "oferta" : "ofertas"}
+        </span>
+      )}
+
+      {/* Fachada / Logo / Monograma */}
       {(showImage || store.kind !== "E") && (
         <div
           className="relative aspect-[4/3] w-full overflow-hidden"
@@ -505,11 +535,13 @@ function StoreCard({
           {showImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={store.imageUrl!}
+              src={cardImg!}
               alt={`Fachada ${store.name}`}
               loading="lazy"
               onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+              className={`h-full w-full ${
+                !store.imageUrl && store.logoUrl ? "object-contain p-6" : "object-cover"
+              } transition duration-500 ${canOpenLp ? "group-hover:scale-105" : ""}`}
             />
           ) : (
             <div
@@ -526,15 +558,26 @@ function StoreCard({
       )}
 
       <div className="flex flex-1 flex-col p-4">
-        <h2
-          className="text-[15.5px] font-bold leading-snug"
-          style={{
-            color: theme.ink,
-            fontFamily: "Sora, Manrope, system-ui, sans-serif",
-          }}
-        >
-          {store.name}
-        </h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2
+            className="text-[15.5px] font-bold leading-snug"
+            style={{
+              color: theme.ink,
+              fontFamily: "Sora, Manrope, system-ui, sans-serif",
+            }}
+          >
+            {store.name}
+          </h2>
+          {canOpenLp && (
+            <span
+              className="shrink-0 text-xs font-bold transition-transform group-hover:translate-x-0.5"
+              style={{ color: theme.primary }}
+              aria-hidden="true"
+            >
+              →
+            </span>
+          )}
+        </div>
 
         {store.segment && (
           <p className="mt-1 text-xs sm:text-[13px] leading-snug" style={{ color: theme.muted }}>
@@ -568,10 +611,17 @@ function StoreCard({
         </div>
 
         <div className="mt-auto pt-3 flex flex-wrap items-center justify-between gap-2">
-          {store.phone ? (
+          {canOpenLp ? (
+            <span
+              className="text-xs font-bold"
+              style={{ color: theme.primary }}
+            >
+              Ver página da loja
+            </span>
+          ) : store.phone ? (
             <a
               href={`tel:+55${store.phone.replace(/\D/g, "")}`}
-              className="text-xs sm:text-[13px] font-bold hover:underline"
+              className="relative z-20 text-xs sm:text-[13px] font-bold hover:underline"
               style={{ color: theme.primary, textDecoration: "none" }}
             >
               {store.phone}
@@ -582,7 +632,7 @@ function StoreCard({
 
           <a
             href={`${mapaBaseHref}?destino=${encodeURIComponent(store.name)}`}
-            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition hover:opacity-90"
+            className="relative z-20 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition hover:opacity-90"
             style={{
               background: isDark ? "rgba(212,175,106,0.16)" : "#f6f3ec",
               color: isDark ? theme.accent : theme.primary,

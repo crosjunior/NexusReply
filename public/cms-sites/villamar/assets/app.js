@@ -699,11 +699,29 @@ window.CMS_HOOKS={
   diferenciais(list){
     if(!list||!list.length)return;
     const ul=$('.motivos');if(!ul)return;
-    ul.innerHTML=list.map((i,idx)=>{
+    const MOTIVO_IMGS=[
+      '/cms-sites/villamar/assets/img/motivo-fluxo.webp',
+      '/cms-sites/villamar/assets/img/motivo-visibilidade.webp',
+      '/cms-sites/villamar/assets/img/motivo-regiao.webp',
+      '/cms-sites/villamar/assets/img/motivo-localizacao.webp',
+      '/cms-sites/villamar/assets/img/motivo-infra.webp',
+      '/cms-sites/villamar/assets/img/motivo-mix.webp'
+    ];
+    const withImgs=list.filter(i=>{const d=i.data||{};return !!(d.imagem||d.image||d.foto)});
+    const itemsToRender=withImgs.length>=4?withImgs:list;
+    ul.innerHTML=itemsToRender.map((i,idx)=>{
       const d=i.data||{};
-      const img=d.imagem||`/cms-sites/villamar/assets/img/motivo-${(idx%6)+1}.webp`;
-      return `<li class="${idx===0?'on':''}"><img src="${esc(img)}" alt="" loading="lazy"><button aria-expanded="${idx===0?'true':'false'}"><strong>${esc(i.title)}</strong><span>${esc(d.texto||'')}</span></button></li>`;
+      const fallback=MOTIVO_IMGS[idx%MOTIVO_IMGS.length];
+      let img=String(d.imagem||d.image||d.foto||'').trim();
+      if(!img||/motivo-\d+\.webp$/i.test(img))img=fallback;
+      return `<li class="${idx===0?'on':''}"><img src="${esc(img)}" alt="${esc(i.title||'')}" loading="lazy" data-fallback="${esc(fallback)}"><button aria-expanded="${idx===0?'true':'false'}"><strong>${esc(i.title)}</strong><span>${esc(d.texto||d.descricao||'')}</span></button></li>`;
     }).join('');
+    $$('img[data-fallback]',ul).forEach(im=>{
+      im.onerror=()=>{
+        const fb=im.dataset.fallback;
+        if(fb&&im.src!==fb&&!im.dataset.fbApplied){im.dataset.fbApplied='1';im.src=fb;}
+      };
+    });
     bindMotivos();
   },
   marcas(list){
@@ -765,6 +783,10 @@ window.CMS_HOOKS={
         descricao:String(d.descricao||d.texto||'').trim()
       };
     }).filter(s=>s.name);
+    const countEl=$('#lojas-convite-count');
+    if(countEl&&storesCatalog.length>0){
+      countEl.textContent=`${storesCatalog.length} lojas e operações confirmadas`;
+    }
     filtrar();
   },
   marcos(list){

@@ -389,3 +389,16 @@ body:has(#nexus-webchat-launcher) .zap,body.has-nexus-chat .zap{bottom:90px;righ
 .m3d-acoes button[hidden]{display:none}
 @media (max-width:640px){.m3d-capa img{aspect-ratio:4/5}}
 .mapa3d .fonte{color:#b4c0e8}
+/* convite para conhecer todas as lojas */
+.lojas-convite{margin-top:44px}
+.lojas-convite-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px 36px;padding:clamp(28px,4.5vw,48px);border-radius:26px;background:linear-gradient(135deg,var(--navy) 0%,#132054 58%,#0a5ea8 100%);color:#fff;box-shadow:0 28px 60px -28px rgba(12,20,64,.65);position:relative;overflow:hidden}
+.lojas-convite-card::before{content:"";position:absolute;inset:auto -80px -120px auto;width:320px;height:320px;border-radius:50%;background:radial-gradient(circle,rgba(0,174,239,.35),transparent 70%);pointer-events:none}
+.lojas-convite-texto{max-width:620px;position:relative;z-index:1}
+.lojas-convite-kicker{display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:rgba(0,174,239,.2);border:1px solid rgba(0,174,239,.45);color:#8ee4ff;font:700 .84rem/1.2 Mont,sans-serif;letter-spacing:.02em;margin-bottom:14px}
+.lojas-convite-card h3{font-size:clamp(1.5rem,3vw,2.2rem);line-height:1.15;color:#fff;margin-bottom:12px}
+.lojas-convite-card p{font-size:1.02rem;line-height:1.58;color:#d6e4ff;margin:0}
+.lojas-convite-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:12px;position:relative;z-index:1}
+@media (max-width:640px){
+ .lojas-convite-acoes{width:100%}
+ .lojas-convite-acoes .btn{width:100%;justify-content:center}
+}

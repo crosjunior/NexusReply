@@ -8,7 +8,8 @@ import { BrandLogoThumb } from "@/components/cms-v2/BrandLogoThumb";
 import { Badge, Btn, Card, cn, Empty, fmtDate, inputCls, PageHeader, Spinner } from "@/components/cms-v2/ui";
 import { cmsApi } from "@/lib/cms-v2/api-client";
 import { setCurrent, sitesFor, toast, useCmsHref, useMeta } from "@/lib/cms-v2/store";
-import { STATUS_LABEL, type Item } from "@/lib/cms-v2/types";
+import { STATUS_LABEL, type Item, type Status } from "@/lib/cms-v2/types";
+import { parseStoreLpActive } from "@/lib/portal/store-lp";
 
 const PAGE = 50;
 const subtitle = (i: Item) =>
@@ -156,6 +157,24 @@ function CollectionListInner() {
     }
   };
 
+  const toggleStoreActive = async (i: Item) => {
+    const nextStatus: Status = i.status === "published" ? "draft" : "published";
+    setItems(items.map((x) => (x.id === i.id ? { ...x, status: nextStatus } : x)));
+    try {
+      await cmsApi.saveItem({
+        id: i.id,
+        collection: i.collection,
+        title: i.title,
+        sites: i.sites,
+        status: nextStatus,
+      });
+      toast(nextStatus === "published" ? `Loja "${i.title}" ativada no site.` : `Loja "${i.title}" desativada no site.`);
+    } catch (e: any) {
+      toast(e?.message || String(e), "error");
+      load();
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -167,13 +186,20 @@ function CollectionListInner() {
         }
         desc={col.description}
         actions={
-          <Btn
-            onClick={() =>
-              router.push(cmsHref(`/c/${key}/novo${site && site !== "_none" ? `?site=${encodeURIComponent(site)}` : ""}`))
-            }
-          >
-            ＋ Novo {col.singular?.toLowerCase() || "item"}
-          </Btn>
+          <>
+            {key === "lojas" && (
+              <Btn variant="outline" onClick={() => router.push(cmsHref("/lojistas"))}>
+                🏪 Landing Pages &amp; Lojistas
+              </Btn>
+            )}
+            <Btn
+              onClick={() =>
+                router.push(cmsHref(`/c/${key}/novo${site && site !== "_none" ? `?site=${encodeURIComponent(site)}` : ""}`))
+              }
+            >
+              ＋ Novo {col.singular?.toLowerCase() || "item"}
+            </Btn>
+          </>
         }
       />
 
@@ -393,18 +419,58 @@ function CollectionListInner() {
                       </div>
                     </td>
                     <td className="py-3">
-                      <div className="flex flex-wrap gap-1">
-                        <Badge
-                          color={
-                            i.status === "published"
-                              ? "success"
-                              : i.status === "draft"
-                                ? "warning"
-                                : "gray"
-                          }
-                        >
-                          {STATUS_LABEL[i.status]}
-                        </Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {key === "lojas" ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => toggleStoreActive(i)}
+                              title={
+                                i.status === "published"
+                                  ? "Clique para desativar e ocultar a loja na página de lojas"
+                                  : "Clique para ativar e exibir a loja na página de lojas"
+                              }
+                              className={cn(
+                                "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold transition",
+                                i.status === "published"
+                                  ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                  : "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300",
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "h-1.5 w-1.5 rounded-full",
+                                  i.status === "published" ? "bg-emerald-500" : "bg-amber-500",
+                                )}
+                              />
+                              {i.status === "published" ? "Ativa" : "Inativa"}
+                            </button>
+                            <Link
+                              href={cmsHref(`/lojistas?store=${encodeURIComponent(i.id)}`)}
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-[11px] font-semibold transition",
+                                parseStoreLpActive(i.data)
+                                  ? "bg-brand-50 text-brand-700 hover:bg-brand-100 dark:bg-brand-500/15 dark:text-brand-300"
+                                  : "bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-white/10 dark:text-gray-400",
+                              )}
+                              title="Gerenciar Landing Page e acesso do lojista"
+                            >
+                              {parseStoreLpActive(i.data) ? "LP Ativa" : "LP Off"}
+                            </Link>
+                          </>
+                        ) : (
+                          <Badge
+                            color={
+                              i.status === "published"
+                                ? "success"
+                                : i.status === "draft"
+                                  ? "warning"
+                                  : "gray"
+                            }
+                          >
+                            {STATUS_LABEL[i.status]}
+                          </Badge>
+                        )}
                         {i.ends_at && Date.parse(i.ends_at) < Date.now() && (
                           <Badge color="error">Expirado</Badge>
                         )}

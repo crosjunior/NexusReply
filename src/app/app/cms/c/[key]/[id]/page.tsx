@@ -9,6 +9,7 @@ import { cmsApi } from "@/lib/cms-v2/api-client";
 import { fromLocalDateTimeInput, toLocalDateTimeInput } from "@/lib/cms-v2/datetime";
 import { sitesFor, toast, useCmsHref, useMeta } from "@/lib/cms-v2/store";
 import { STATUS_LABEL, type Item, type Status } from "@/lib/cms-v2/types";
+import { parseStoreLpActive, slugifyStoreName } from "@/lib/portal/store-lp";
 
 const toLocal = toLocalDateTimeInput;
 const fromLocal = fromLocalDateTimeInput;
@@ -33,7 +34,7 @@ function ItemEditorInner() {
       id: "",
       collection: key,
       title: "",
-      data: {},
+      data: key === "lojas" ? { lp_ativa: false } : {},
       categories: [],
       sites:
         qsSite && qsSite !== "_none"
@@ -204,7 +205,7 @@ function ItemEditorInner() {
           <Card title="Publicação">
             <div className="space-y-4">
               <div>
-                <Label htmlFor="st">Status</Label>
+                <Label htmlFor="st">{key === "lojas" ? "Status da loja no site" : "Status"}</Label>
                 <select
                   id="st"
                   className={inputCls}
@@ -213,7 +214,13 @@ function ItemEditorInner() {
                 >
                   {Object.entries(STATUS_LABEL).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {v}
+                      {key === "lojas"
+                        ? k === "published"
+                          ? "Ativa no site (Publicado)"
+                          : k === "draft"
+                            ? "Inativa / oculta no site (Rascunho)"
+                            : "Arquivada"
+                        : v}
                     </option>
                   ))}
                 </select>
@@ -285,6 +292,35 @@ function ItemEditorInner() {
               </div>
             </div>
           </Card>
+
+          {key === "lojas" && !isNew && (
+            <Card title="Landing Page & Portal do Lojista">
+              <div className="space-y-3 text-xs text-gray-600 dark:text-gray-400">
+                <p>
+                  Status da Landing Page:{" "}
+                  <strong className={parseStoreLpActive(it.data) ? "text-emerald-600" : "text-amber-600"}>
+                    {parseStoreLpActive(it.data) ? "Ativa (card clicável)" : "Desativada (padrão)"}
+                  </strong>
+                </p>
+                <p className="break-all">
+                  URL:{" "}
+                  <code>
+                    /lp/{it.sites[0] || current || "villamar"}/lojas/
+                    {typeof it.data?.slug === "string" && it.data.slug.trim()
+                      ? it.data.slug.trim()
+                      : slugifyStoreName(it.title)}
+                  </code>
+                </p>
+                <Btn
+                  size="sm"
+                  variant="outline"
+                  onClick={() => router.push(cmsHref(`/lojistas?store=${encodeURIComponent(it.id)}`))}
+                >
+                  🏪 Gerenciar LP, Ofertas e Login do Lojista
+                </Btn>
+              </div>
+            </Card>
+          )}
 
           {key !== "categorias" && (
             <Card title="Categorias">

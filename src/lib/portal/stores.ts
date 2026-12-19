@@ -2,18 +2,42 @@ import "server-only";
 import { loadPublicCmsBundle } from "@/lib/cms-v2/server";
 import { rewriteInternalStorageUrl } from "@/lib/supabase/storage-url";
 import type { EnterpriseBrandTheme } from "@/lib/wayfinding/types";
+import {
+  deduplicateStoreSlugs,
+  parseStoreLpActive,
+  sanitizeExternalUrl,
+  sanitizeSocialUrl,
+  sanitizeStoreOffers,
+  sanitizeStoreOtherUnits,
+  slugifyStoreName,
+  type StoreOfferCard,
+  type StoreOtherUnit,
+  type StoreSocialLinks,
+} from "./store-lp";
 import fallbackCatalog from "./fallback-stores.json";
 
 export interface PortalStoreEntry {
   id: string;
+  slug: string;
   name: string;
   imageUrl: string | null;
+  logoUrl: string | null;
+  bannerUrl: string | null;
   kind: "L" | "Q" | "E";
   category: string;
   segment: string;
   floor: string;
   unit: string;
   phone: string;
+  whatsapp: string;
+  email: string;
+  website: string;
+  description: string;
+  openingHours: string;
+  socials: StoreSocialLinks;
+  otherUnits: StoreOtherUnit[];
+  offers: StoreOfferCard[];
+  lpActive: boolean;
   sponsored: boolean;
 }
 
@@ -59,6 +83,13 @@ type FallbackData = {
 };
 
 const FALLBACK = fallbackCatalog as unknown as FallbackData;
+
+const EMPTY_SOCIALS: StoreSocialLinks = {
+  instagram: "",
+  facebook: "",
+  tiktok: "",
+  youtube: "",
+};
 
 function resolveStoreImage(rawImg: unknown, siteSlug: string): string | null {
   if (typeof rawImg !== "string") return null;
@@ -209,7 +240,6 @@ function getEnterpriseMeta(slug: string, siteName?: string, enterpriseId?: strin
     };
   }
 
-  // Praiamar Shopping (padrão ou qualquer outro shopping)
   return {
     brand: {
       enterpriseId: enterpriseId || slug,
@@ -261,14 +291,26 @@ function buildFallbackStores(slug: string, sponsorName: string | null): PortalSt
         const [name, unit, phone] = rows[idx];
         out.push({
           id: `brisamar-${floorName}-${idx}`,
+          slug: slugifyStoreName(name),
           name,
           imageUrl: null,
+          logoUrl: null,
+          bannerUrl: null,
           kind: isKiosk ? "Q" : "L",
           category: isKiosk ? "Quiosques" : "Lojas e Serviços",
           segment: isKiosk ? "Quiosque" : "Loja",
           floor: floorName,
           unit: unit || "",
           phone: phone || "",
+          whatsapp: "",
+          email: "",
+          website: "",
+          description: "",
+          openingHours: "",
+          socials: { ...EMPTY_SOCIALS },
+          otherUnits: [],
+          offers: [],
+          lpActive: false,
           sponsored: Boolean(sponsorName && name.toUpperCase() === sponsorName.toUpperCase()),
         });
       }
@@ -287,14 +329,26 @@ function buildFallbackStores(slug: string, sponsorName: string | null): PortalSt
         seen.add(key);
         out.push({
           id: `corp-${segName}-${idx}`,
+          slug: slugifyStoreName(name),
           name,
           imageUrl: null,
+          logoUrl: null,
+          bannerUrl: null,
           kind: "E",
           category: segName,
           segment: segName,
           floor: "",
           unit: room || "",
           phone: "",
+          whatsapp: "",
+          email: "",
+          website: "",
+          description: "",
+          openingHours: "",
+          socials: { ...EMPTY_SOCIALS },
+          otherUnits: [],
+          offers: [],
+          lpActive: false,
           sponsored: Boolean(sponsorName && name.toUpperCase() === sponsorName.toUpperCase()),
         });
       }
@@ -307,14 +361,26 @@ function buildFallbackStores(slug: string, sponsorName: string | null): PortalSt
       const [name, imgSlug, kind, cat, seg, floor, unit, phone] = row;
       return {
         id: `praiamar-${idx}`,
+        slug: slugifyStoreName(name),
         name,
         imageUrl: imgSlug ? resolveStoreImage(imgSlug, "praiamarshopping") : null,
+        logoUrl: null,
+        bannerUrl: null,
         kind: kind === "Q" ? "Q" : "L",
         category: cat || "Outros",
         segment: seg || cat || "",
         floor: floor || "",
         unit: unit || "",
         phone: phone || "",
+        whatsapp: "",
+        email: "",
+        website: "",
+        description: "",
+        openingHours: "",
+        socials: { ...EMPTY_SOCIALS },
+        otherUnits: [],
+        offers: [],
+        lpActive: false,
         sponsored: Boolean(sponsorName && name.toUpperCase() === sponsorName.toUpperCase()),
       };
     });
@@ -339,8 +405,11 @@ function sortFloors(floors: string[]): string[] {
   });
 }
 
-export async function loadPortalStoresPayload(rawSlug: string): Promise<PortalStoresPayload | null> {
-  const bundle = await loadPublicCmsBundle(rawSlug);
+export async function loadPortalStoresPayload(
+  rawSlug: string,
+  opts?: { preview?: boolean },
+): Promise<PortalStoresPayload | null> {
+  const bundle = await loadPublicCmsBundle(rawSlug, opts);
   const siteSlug = bundle?.site.slug || rawSlug.trim().toLowerCase();
   const isKnownPortal = /praiamar|brisamar|villamar/i.test(siteSlug);
   if (!bundle && !isKnownPortal) return null;
@@ -367,6 +436,13 @@ export async function loadPortalStoresPayload(rawSlug: string): Promise<PortalSt
 
   if (cmsStores.length > 0) {
     const isCorporate = siteSlug.toLowerCase().includes("corporate");
+    const slugMap = deduplicateStoreSlugs(
+      cmsStores.map((it) => ({
+        id: it.id,
+        title: it.title,
+        rawSlug: typeof it.data?.slug === "string" ? it.data.slug : null,
+      })),
+    );
     stores = cmsStores.map((it) => {
       const d = it.data || {};
       const resolvedCats = (Array.isArray(it.categories) ? it.categories : [])
@@ -379,16 +455,37 @@ export async function loadPortalStoresPayload(rawSlug: string): Promise<PortalSt
         : /quiosque/i.test(String(d.tipo || ""))
           ? "Q"
           : "L";
+      const logoUrl = resolveStoreImage(d.logo || "", siteSlug);
+      const bannerUrl = resolveStoreImage(d.banner || "", siteSlug);
+      const imageUrl = resolveStoreImage(d.imagem || d.logo || "", siteSlug);
+
       return {
         id: it.id,
+        slug: slugMap.get(it.id) || slugifyStoreName(it.title),
         name: it.title,
-        imageUrl: resolveStoreImage(d.imagem || d.logo || "", siteSlug),
+        imageUrl,
+        logoUrl,
+        bannerUrl,
         kind,
         category: primaryCat,
         segment,
         floor: String(d.piso || "").trim(),
         unit: String(d.numero || "").trim(),
         phone: String(d.telefone || "").trim(),
+        whatsapp: String(d.whatsapp || "").trim(),
+        email: String(d.email || "").trim(),
+        website: sanitizeExternalUrl(d.site || d.website || d.link || ""),
+        description: String(d.descricao || d.texto || "").trim(),
+        openingHours: String(d.horario || d.horario_funcionamento || "").trim(),
+        socials: {
+          instagram: sanitizeSocialUrl(d.instagram || "", "instagram"),
+          facebook: sanitizeSocialUrl(d.facebook || "", "facebook"),
+          tiktok: sanitizeSocialUrl(d.tiktok || "", "tiktok"),
+          youtube: sanitizeSocialUrl(d.youtube || "", "youtube"),
+        },
+        otherUnits: sanitizeStoreOtherUnits(d.outras_unidades),
+        offers: sanitizeStoreOffers(d.ofertas, (u) => resolveStoreImage(u, siteSlug)),
+        lpActive: parseStoreLpActive(d),
         sponsored: Boolean(
           sponsorName && it.title.trim().toUpperCase() === sponsorName.trim().toUpperCase(),
         ),
@@ -400,26 +497,45 @@ export async function loadPortalStoresPayload(rawSlug: string): Promise<PortalSt
 
   // Fallback para Villamar usando coleção `marcas` caso não haja `lojas` cadastradas ainda
   if (stores.length === 0 && items.some((it) => it.collection === "marcas")) {
-    stores = items
-      .filter((it) => it.collection === "marcas")
-      .map((it) => {
-        const d = it.data || {};
-        const resolvedCats = (Array.isArray(it.categories) ? it.categories : [])
-          .map((cid) => catMap.get(cid))
-          .filter((v): v is string => Boolean(v));
-        return {
-          id: it.id,
-          name: it.title,
-          imageUrl: resolveStoreImage(d.logo || d.imagem || "", siteSlug),
-          kind: "L" as const,
-          category: resolvedCats[0] || String(d.segmento || "Marcas confirmadas"),
-          segment: String(d.segmento || "Marca confirmada"),
-          floor: String(d.piso || ""),
-          unit: String(d.numero || ""),
-          phone: String(d.telefone || ""),
-          sponsored: Boolean(it.featured),
-        };
-      });
+    const brandItems = items.filter((it) => it.collection === "marcas");
+    const slugMap = deduplicateStoreSlugs(
+      brandItems.map((it) => ({
+        id: it.id,
+        title: it.title,
+        rawSlug: typeof it.data?.slug === "string" ? it.data.slug : null,
+      })),
+    );
+    stores = brandItems.map((it) => {
+      const d = it.data || {};
+      const resolvedCats = (Array.isArray(it.categories) ? it.categories : [])
+        .map((cid) => catMap.get(cid))
+        .filter((v): v is string => Boolean(v));
+      const logoUrl = resolveStoreImage(d.logo || "", siteSlug);
+      return {
+        id: it.id,
+        slug: slugMap.get(it.id) || slugifyStoreName(it.title),
+        name: it.title,
+        imageUrl: resolveStoreImage(d.logo || d.imagem || "", siteSlug),
+        logoUrl,
+        bannerUrl: resolveStoreImage(d.banner || "", siteSlug),
+        kind: "L" as const,
+        category: resolvedCats[0] || String(d.segmento || "Marcas confirmadas"),
+        segment: String(d.segmento || "Marca confirmada"),
+        floor: String(d.piso || ""),
+        unit: String(d.numero || ""),
+        phone: String(d.telefone || ""),
+        whatsapp: String(d.whatsapp || ""),
+        email: String(d.email || ""),
+        website: sanitizeExternalUrl(d.site || d.website || ""),
+        description: String(d.descricao || "").trim(),
+        openingHours: String(d.horario || "").trim(),
+        socials: { ...EMPTY_SOCIALS },
+        otherUnits: [],
+        offers: [],
+        lpActive: false,
+        sponsored: Boolean(it.featured),
+      };
+    });
   }
 
   const floorSet = new Set<string>();
@@ -445,5 +561,31 @@ export async function loadPortalStoresPayload(rawSlug: string): Promise<PortalSt
     stores,
     floors: sortFloors(Array.from(floorSet)),
     categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b, "pt")),
+  };
+}
+
+export async function loadPortalStoreDetail(
+  rawPortalSlug: string,
+  rawStoreSlug: string,
+  opts?: { allowInactivePreview?: boolean },
+): Promise<{ payload: PortalStoresPayload; store: PortalStoreEntry; isPreview: boolean } | null> {
+  const allowPreview = Boolean(opts?.allowInactivePreview);
+  const payload = await loadPortalStoresPayload(rawPortalSlug, { preview: allowPreview });
+  if (!payload) return null;
+
+  const target = rawStoreSlug.trim().toLowerCase();
+  if (!target) return null;
+
+  const store = payload.stores.find((s) => s.slug.toLowerCase() === target);
+  if (!store) return null;
+
+  if (!store.lpActive && !allowPreview) {
+    return null;
+  }
+
+  return {
+    payload,
+    store,
+    isPreview: allowPreview && !store.lpActive,
   };
 }
