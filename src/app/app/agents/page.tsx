@@ -20,6 +20,7 @@ import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { getCrmContext } from "@/lib/crm/context";
 import { env } from "@/lib/env";
+import { isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
 import { AREA_META, resolveChannelRouting } from "@/lib/crm/areas";
 import {
   getVersionStatus,
@@ -731,6 +732,7 @@ export default async function AgentsPage({
     </div>
   );
 
+  const relationshipEnabled = isGlobalModuleEnabled(ctx.settings, "relationship");
   const channelsPanel = (
     <ChannelsConfigPanel
       initialChannel={initialChannelSubtab}
@@ -738,11 +740,12 @@ export default async function AgentsPage({
       instagramChannels={instagramChannels}
       webchatChannel={webchatChannel}
       webchatEnabled={webchatEnabled}
-      queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
+      queues={relationshipEnabled ? ((queuesRes.data ?? []) as { id: string; name: string }[]) : []}
       agents={routingAgents}
       empreendimentos={(empRes.error ? [] : (empRes.data ?? [])) as { id: string; nome: string }[]}
       forms={((formsRes as { data?: FormOptionItem[] | null })?.data ?? [])}
       formTriggers={((formTriggersRes as { data?: ChannelFormTriggerRecord[] | null })?.data ?? [])}
+      relationshipEnabled={relationshipEnabled}
       webchatConfigSlot={
         <WebchatConnectionCard
           appUrl={env.appUrl}

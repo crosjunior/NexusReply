@@ -173,6 +173,7 @@ export function Inbox({
   initialTemplates,
   initialMessages,
   isAdmin = false,
+  relationshipEnabled = true,
 }: {
   workspaceId: string;
   workspaceIds?: string[];
@@ -186,7 +187,9 @@ export function Inbox({
   initialTemplates?: InboxTemplate[];
   initialMessages?: InboxMsg[];
   isAdmin?: boolean;
+  relationshipEnabled?: boolean;
 }) {
+  const availableAreas: readonly ServiceArea[] = relationshipEnabled ? SERVICE_AREAS : ["commercial"];
   const effectiveWorkspaceIds = useMemo(
     () => (workspaceIds && workspaceIds.length > 0 ? workspaceIds : [workspaceId]),
     [workspaceIds, workspaceId],
@@ -719,7 +722,7 @@ export function Inbox({
           </div>
 
           {/* Filtro por Fila Operacional */}
-          {queues.length > 0 && (
+          {relationshipEnabled && queues.length > 0 && (
             <div className="flex items-center gap-1.5">
               <Layers className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
               <select
@@ -779,7 +782,8 @@ export function Inbox({
             })}
           </div>
 
-          {/* Seletor de Área abaixo dos canais (grid 2x2 sem cortar nomes) */}
+          {/* Seletor de Área abaixo dos canais (oculto quando módulo Relacionamento estiver desativado) */}
+          {relationshipEnabled && (
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1">
             <button
               type="button"
@@ -793,7 +797,7 @@ export function Inbox({
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400" />
               <span>Todas as áreas</span>
             </button>
-            {SERVICE_AREAS.map((ak) => {
+            {availableAreas.map((ak) => {
               const meta = AREA_META[ak];
               const isSelected = areaFilter === ak;
               return (
@@ -813,6 +817,7 @@ export function Inbox({
               );
             })}
           </div>
+          )}
 
           {/* Filtro por Tipo de Atendimento: ícone contextual + quantidade total (sem texto) + tooltip */}
           <div className="grid grid-cols-6 gap-1">

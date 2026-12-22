@@ -434,28 +434,9 @@ export function TopBar({
             )}
 
             <div className="min-w-0">
-              {accessibleCompanies.length > 1 ? (
-                <label className="flex items-center gap-1">
-                  <span className="sr-only">Selecionar empresa</span>
-                  <select
-                    value={activeWorkspaceId ?? accessibleCompanies[0]?.workspaceId ?? ""}
-                    disabled={switchingCompany}
-                    onChange={(e) => onCompanyChange(e.target.value)}
-                    aria-label="Filtrar aplicação por empresa"
-                    className="max-w-52 cursor-pointer truncate bg-transparent text-sm font-bold text-navy-900 outline-none disabled:opacity-60 dark:text-white"
-                  >
-                    {accessibleCompanies.map((c) => (
-                      <option key={c.workspaceId} value={c.workspaceId}>
-                        {c.tradeName || c.name} ({accessLevelLabel(c.accessLevel)})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <div className="truncate text-sm font-bold leading-tight text-navy-900 dark:text-white">
-                  {companyDisplayName}
-                </div>
-              )}
+              <div className="truncate text-sm font-bold leading-tight text-navy-900 dark:text-white">
+                {companyDisplayName}
+              </div>
               {companyFullName && companyFullName !== companyDisplayName && (
                 <div className="truncate text-[11px] font-medium leading-tight text-gray-500 dark:text-gray-400">
                   {companyFullName}

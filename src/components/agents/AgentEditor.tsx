@@ -95,12 +95,15 @@ export function AgentEditor({
   knowledgeBases,
   calendars,
   isCompanyAdmin = false,
+  relationshipEnabled = true,
 }: {
   agent: AgentData;
   knowledgeBases: KnowledgeBaseItem[];
   calendars: CalendarItem[];
   isCompanyAdmin?: boolean;
+  relationshipEnabled?: boolean;
 }) {
+  const availableAreas: readonly ServiceArea[] = relationshipEnabled ? SERVICE_AREAS : ["commercial"];
   const confirmDialog = useConfirm();
   const router = useRouter();
   const [tab, setTab] = useState<"edit" | "history">("edit");
@@ -1195,7 +1198,7 @@ export function AgentEditor({
                   Áreas de Atuação ({areas.length} {areas.length === 1 ? "selecionada" : "selecionadas"})
                 </label>
                 <div className="mt-1.5 flex flex-wrap gap-2">
-                  {SERVICE_AREAS.map((ak) => {
+                  {availableAreas.map((ak) => {
                     const selected = areas.includes(ak);
                     return (
                       <button

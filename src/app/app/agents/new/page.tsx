@@ -1,9 +1,12 @@
-import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
+import { getCrmContext } from "@/lib/crm/context";
+import { isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
 import { AgentWizard } from "@/components/agents/AgentWizard";
 
 export default async function NewAgentPage() {
-  const { workspaceId } = await requireSession();
+  const ctx = await getCrmContext();
+  const workspaceId = ctx.workspaceId;
+  const relationshipEnabled = isGlobalModuleEnabled(ctx.settings, "relationship");
   const db = admin();
 
   const [kbRes, calRes] = await Promise.all([
@@ -38,8 +41,11 @@ export default async function NewAgentPage() {
         </p>
       </div>
 
-      <AgentWizard knowledgeBases={knowledgeBases} calendars={calendars} />
+      <AgentWizard
+        knowledgeBases={knowledgeBases}
+        calendars={calendars}
+        relationshipEnabled={relationshipEnabled}
+      />
     </div>
   );
 }
-

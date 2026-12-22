@@ -58,6 +58,7 @@ function SingleChannelRoutingCard({
   defaultOrchestrator,
   forms,
   formTriggers,
+  relationshipEnabled = true,
 }: {
   initialRow: UnifiedChannelItem;
   queues: RoutingQueueOption[];
@@ -66,7 +67,9 @@ function SingleChannelRoutingCard({
   defaultOrchestrator: RoutingAgentOption | null;
   forms: FormOptionItem[];
   formTriggers: ChannelFormTriggerRecord[];
+  relationshipEnabled?: boolean;
 }) {
+  const availableAreas: readonly ServiceArea[] = relationshipEnabled ? SERVICE_AREAS : ["commercial"];
   const [row, setRow] = useState<UnifiedChannelItem>(initialRow);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,7 +195,7 @@ function SingleChannelRoutingCard({
             Áreas de atendimento ({row.areas.length})
           </label>
           <div className="flex flex-wrap gap-1.5">
-            {SERVICE_AREAS.map((ak) => {
+            {availableAreas.map((ak) => {
               const active = row.areas.includes(ak);
               const meta = AREA_META[ak];
               return (
@@ -274,26 +277,28 @@ function SingleChannelRoutingCard({
           )}
         </div>
 
-        <div>
-          <label className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase text-zinc-400">
-            <span>Fila padrão</span>
-            <Link href="/app/queues" className="text-[10px] font-semibold text-brand-600 hover:underline normal-case">
-              Gerenciar filas →
-            </Link>
-          </label>
-          <select
-            value={row.queueId ?? ""}
-            onChange={(e) => setRow((cur) => ({ ...cur, queueId: e.target.value || null }))}
-            className="input w-full py-2 text-xs"
-          >
-            <option value="">Sem fila fixa (Triagem automática)</option>
-            {queues.map((q) => (
-              <option key={q.id} value={q.id}>
-                {q.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {relationshipEnabled && (
+          <div>
+            <label className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase text-zinc-400">
+              <span>Fila padrão</span>
+              <Link href="/app/queues" className="text-[10px] font-semibold text-brand-600 hover:underline normal-case">
+                Gerenciar filas →
+              </Link>
+            </label>
+            <select
+              value={row.queueId ?? ""}
+              onChange={(e) => setRow((cur) => ({ ...cur, queueId: e.target.value || null }))}
+              className="input w-full py-2 text-xs"
+            >
+              <option value="">Sem fila fixa (Triagem automática)</option>
+              {queues.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {empreendimentos.length > 0 && (
@@ -365,6 +370,7 @@ export function ChannelsConfigPanel({
   forms = [],
   formTriggers = [],
   webchatConfigSlot,
+  relationshipEnabled = true,
 }: {
   initialChannel?: ChannelSubtabKey;
   whatsappChannels: UnifiedChannelItem[];
@@ -377,6 +383,7 @@ export function ChannelsConfigPanel({
   forms?: FormOptionItem[];
   formTriggers?: ChannelFormTriggerRecord[];
   webchatConfigSlot: ReactNode;
+  relationshipEnabled?: boolean;
 }) {
   const [activeChannel, setActiveChannel] = useState<ChannelSubtabKey>(initialChannel);
 
@@ -543,6 +550,7 @@ export function ChannelsConfigPanel({
               defaultOrchestrator={defaultOrchestrator}
               forms={forms}
               formTriggers={formTriggers}
+              relationshipEnabled={relationshipEnabled}
             />
           ))
         )}
@@ -579,6 +587,7 @@ export function ChannelsConfigPanel({
               defaultOrchestrator={defaultOrchestrator}
               forms={forms}
               formTriggers={formTriggers}
+              relationshipEnabled={relationshipEnabled}
             />
           ))
         )}
@@ -594,6 +603,7 @@ export function ChannelsConfigPanel({
           defaultOrchestrator={defaultOrchestrator}
           forms={forms}
           formTriggers={formTriggers}
+          relationshipEnabled={relationshipEnabled}
         />
         {webchatConfigSlot}
       </div>

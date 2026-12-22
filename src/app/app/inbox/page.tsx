@@ -3,6 +3,8 @@ import { getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { Inbox, type InboxConv, type InboxMsg, type InboxQueue, type InboxTemplate } from "@/components/inbox/Inbox";
 import { isValidAreaFilter } from "@/lib/crm/areas";
+import { isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
+import { isAnyWorkspaceModuleEnabled } from "@/lib/workspace/features";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +18,14 @@ export default async function InboxPage({
 }) {
   const [{ workspaceId }, ctx, params] = await Promise.all([requireSession(), getCrmContext(), searchParams]);
   const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [workspaceId];
-  const initialArea = isValidAreaFilter(params.area) ? params.area : "all";
-  const initialQueueId = params.queue || null;
+  const relationshipEnabled =
+    ctx.viewMode === "workspace"
+      ? await isAnyWorkspaceModuleEnabled(scopeIds, "relationship")
+      : isGlobalModuleEnabled(ctx.settings, "relationship");
+  const rawArea = isValidAreaFilter(params.area) ? params.area : "all";
+  const initialArea =
+    !relationshipEnabled && (rawArea === "relationship" || rawArea === "public") ? "commercial" : rawArea;
+  const initialQueueId = relationshipEnabled ? params.queue || null : null;
   const initialConversationId = params.conversation || null;
 
   const db = admin();
@@ -91,11 +99,12 @@ export default async function InboxPage({
       initialArea={initialArea}
       initialQueueId={initialQueueId}
       initialConversationId={initialConversationId}
-      queues={queues}
+      queues={relationshipEnabled ? queues : []}
       initialConversations={convRes.error ? undefined : initialConversations}
       initialTemplates={tplRes.error ? undefined : initialTemplates}
       initialMessages={initMsgsRes.error ? undefined : initialMessages}
       isAdmin={isAdminUser(ctx)}
+      relationshipEnabled={relationshipEnabled}
     />
   );
 }

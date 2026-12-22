@@ -34,10 +34,13 @@ interface KnowledgeBaseItem {
 export function AgentWizard({
   knowledgeBases,
   calendars,
+  relationshipEnabled = true,
 }: {
   knowledgeBases: KnowledgeBaseItem[];
   calendars: Array<{ id: string; provider: string; account_email: string }>;
+  relationshipEnabled?: boolean;
 }) {
+  const availableAreas: readonly ServiceArea[] = relationshipEnabled ? SERVICE_AREAS : ["commercial"];
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -294,7 +297,7 @@ export function AgentWizard({
                 Áreas de Atuação ({areas.length} {areas.length === 1 ? "selecionada" : "selecionadas"})
               </label>
               <div className="mt-1.5 flex flex-wrap gap-2">
-                {SERVICE_AREAS.map((ak) => {
+                {availableAreas.map((ak) => {
                   const selected = areas.includes(ak);
                   return (
                     <button
