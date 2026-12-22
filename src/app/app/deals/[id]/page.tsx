@@ -14,6 +14,7 @@ import { fmtDateTime, fmtMoney } from "@/lib/crm/format";
 import { parseProductDetails } from "@/lib/crm/products";
 import { isMissingProposalsTableError, type ProposalRow, type ProposalTemplateRow } from "@/lib/crm/proposals";
 import { isWorkspaceFeatureEnabled } from "@/lib/workspace/features";
+import { isTimeoutOverdue } from "@/lib/crm/brand-routing";
 
 export const dynamic = "force-dynamic";
 
@@ -134,6 +135,50 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
 
   const stages = stagesRes.data ?? [];
   const stage = stages.find((s) => s.id === deal.stage_id);
+  let brandName: string | null = (deal.brand_name_raw as string | null) ?? null;
+  let occupancy: {
+    operational_status: string | null;
+    timeout_date: string | null;
+    timeout_completed: boolean;
+    dashboard_note: string | null;
+    sucs: string[];
+  } | null = null;
+  try {
+    if (deal.brand_id) {
+      const bRes = await db.from("brands").select("name").eq("id", deal.brand_id).eq("workspace_id", ctx.workspaceId).maybeSingle();
+      if (!bRes.error && bRes.data?.name) brandName = String(bRes.data.name);
+    }
+    const oRes = await db
+      .from("occupancies")
+      .select("id, operational_status, timeout_date, timeout_completed, dashboard_note")
+      .eq("deal_id", deal.id)
+      .eq("workspace_id", ctx.workspaceId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!oRes.error && oRes.data?.id) {
+      const lRes = await db
+        .from("occupancy_units")
+        .select("commercial_units(suc)")
+        .eq("occupancy_id", oRes.data.id)
+        .eq("workspace_id", ctx.workspaceId);
+      const sucs = (lRes.data ?? [])
+        .map((r) => (r.commercial_units as unknown as { suc?: string } | null)?.suc)
+        .filter((s): s is string => Boolean(s));
+      occupancy = {
+        operational_status: (oRes.data.operational_status as string | null) ?? null,
+        timeout_date: (oRes.data.timeout_date as string | null) ?? null,
+        timeout_completed: Boolean(oRes.data.timeout_completed),
+        dashboard_note: (oRes.data.dashboard_note as string | null) ?? null,
+        sucs,
+      };
+    }
+  } catch {
+    // degradado de forma segura caso migration 0068 não esteja aplicada
+  }
+  const dealAlerts = Array.isArray(deal.alerts) ? (deal.alerts as string[]) : [];
+  const timeoutOverdue = isTimeoutOverdue(occupancy?.timeout_date, occupancy?.timeout_completed);
+
   const stageName = (sid?: string | null) => stages.find((s) => s.id === sid)?.name ?? "—";
   const probability = deal.probability ?? stage?.probability ?? 0;
   const contact = deal.contacts as {
@@ -258,6 +303,57 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
             {contact && <div className="flex justify-between gap-2"><span className="text-zinc-500">Contato</span><Link href={`/app/contacts/${contact.id}`} className="truncate text-brand-700 hover:underline">{contact.name || contact.username || contact.phone_number}</Link></div>}
             {company && <div className="flex justify-between gap-2"><span className="text-zinc-500">Empresa</span><Link href={`/app/crm/companies/${company.id}`} className="truncate text-brand-700 hover:underline">{company.trade_name || company.name}</Link></div>}
           </div>
+
+          {(brandName || occupancy || dealAlerts.length > 0) && (
+            <div className="card space-y-2 p-5 text-sm">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Prospecção &amp; Ocupação</h3>
+              {brandName && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-500">Marca</span>
+                  <span className="font-medium text-zinc-900">{brandName}</span>
+                </div>
+              )}
+              {occupancy?.operational_status && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-500">Ocupação</span>
+                  <span className="font-medium text-zinc-800">{occupancy.operational_status}</span>
+                </div>
+              )}
+              {occupancy && occupancy.sucs.length > 0 && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-500">SUC</span>
+                  <span className="font-mono text-xs text-zinc-800">{occupancy.sucs.join(", ")}</span>
+                </div>
+              )}
+              {occupancy?.timeout_date && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Prazo</span>
+                  <span className="flex items-center gap-1.5 text-xs">
+                    <span>{occupancy.timeout_date}</span>
+                    {timeoutOverdue && (
+                      <Badge className="bg-red-100 text-red-700">Vencido</Badge>
+                    )}
+                    {occupancy.timeout_completed && (
+                      <Badge className="bg-emerald-50 text-emerald-700">Concluído</Badge>
+                    )}
+                  </span>
+                </div>
+              )}
+              {occupancy?.dashboard_note && (
+                <div className="rounded-md bg-zinc-50 p-2 text-xs text-zinc-700">{occupancy.dashboard_note}</div>
+              )}
+              {dealAlerts.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  <span className="text-xs font-medium text-amber-800">Alertas</span>
+                  <ul className="list-disc space-y-0.5 pl-4 text-xs text-amber-700">
+                    {dealAlerts.map((a, i) => (
+                      <li key={i}>{a}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="card p-5">
             <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-brand-600" /> Histórico</h2>
