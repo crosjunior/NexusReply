@@ -67,7 +67,7 @@ export function OriginBadge({
   return (
     <span
       title={`Origem: ${meta.label}`}
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
     >
       <OriginIcon origin={resolved} className="h-3 w-3 shrink-0" />
       <span>{compact ? meta.shortLabel : meta.label}</span>

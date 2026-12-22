@@ -7,6 +7,7 @@ import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { getEnabledGlobalModules } from "@/lib/workspace/global-modules";
 import {
   AdminModulesManager,
+  type AdminModuleEmpreendimentoRow,
   type AdminModuleWorkspaceRow,
 } from "@/components/admin/AdminModulesManager";
 
@@ -20,12 +21,17 @@ export default async function AdminModulesPage() {
   }
 
   const db = admin();
-  const [wsRes, authUsersRes] = await Promise.all([
+  const [wsRes, authUsersRes, empsRes] = await Promise.all([
     db
       .from("workspaces")
-      .select("id, name, trade_name, slug, owner_id, settings, created_at")
+      .select("id, name, trade_name, slug, owner_id, settings, is_active, created_at")
       .order("name", { ascending: true }),
     db.auth.admin.listUsers({ perPage: 1000 }),
+    db
+      .from("empreendimentos")
+      .select("id, workspace_id, nome, slug, ativo, modulo_relacionamento")
+      .order("nome", { ascending: true })
+      .then((res) => (res.error ? { data: [] as Array<Record<string, unknown>> } : res)),
   ]);
 
   const emailMap = new Map<string, string>();
@@ -33,12 +39,27 @@ export default async function AdminModulesPage() {
     if (u.id && u.email) emailMap.set(u.id, u.email);
   }
 
-  const rows: AdminModuleWorkspaceRow[] = (wsRes.data ?? []).map((w) => ({
-    workspaceId: String(w.id),
-    workspaceName: String(w.trade_name || w.name || "Empresa"),
-    slug: w.slug ? String(w.slug) : null,
-    ownerEmail: emailMap.get(String(w.owner_id)) || "sem-email",
-    modules: getEnabledGlobalModules(w.settings),
+  const wsNameMap = new Map<string, string>();
+  const rows: AdminModuleWorkspaceRow[] = (wsRes.data ?? []).map((w) => {
+    const label = String(w.trade_name || w.name || "Empresa");
+    wsNameMap.set(String(w.id), label);
+    return {
+      workspaceId: String(w.id),
+      workspaceName: label,
+      slug: w.slug ? String(w.slug) : null,
+      ownerEmail: emailMap.get(String(w.owner_id)) || "sem-email",
+      isActive: w.is_active !== false,
+      modules: getEnabledGlobalModules(w.settings),
+    };
+  });
+
+  const empreendimentoRows: AdminModuleEmpreendimentoRow[] = (empsRes.data ?? []).map((e) => ({
+    id: String(e.id),
+    nome: String(e.nome ?? "Empreendimento"),
+    slug: String(e.slug ?? ""),
+    workspaceName: wsNameMap.get(String(e.workspace_id ?? "")) || "Workspace",
+    ativo: e.ativo !== false,
+    relationshipEnabled: Boolean(e.modulo_relacionamento),
   }));
 
   return (
@@ -56,16 +77,16 @@ export default async function AdminModulesPage() {
               <Blocks className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-zinc-900">Módulos por Empresa</h1>
+              <h1 className="text-2xl font-bold text-zinc-900">Módulos por Empresa e Empreendimento</h1>
               <p className="text-sm text-zinc-500">
-                Decida individualmente quais empresas têm acesso a módulos opcionais da plataforma.
+                Decida individualmente quais empresas e empreendimentos têm acesso aos módulos opcionais da plataforma, incluindo o módulo de Relacionamento.
               </p>
             </div>
           </div>
         </div>
       </div>
 
-      <AdminModulesManager initialWorkspaces={rows} />
+      <AdminModulesManager initialWorkspaces={rows} initialEmpreendimentos={empreendimentoRows} />
     </div>
   );
 }

@@ -23,7 +23,7 @@ interface PortalHeaderPreset {
   items: NavItem[];
 }
 
-export type PortalActivePage = "mapa" | "lojas";
+export type PortalActivePage = "mapa" | "lojas" | "grupo-mendes";
 
 function resolvePortalPreset(
   portalSlug: string,
@@ -57,7 +57,7 @@ function resolvePortalPreset(
         { label: "Lojas e Serviços", href: lojasHref, active: activePage === "lojas" },
         { label: "Mapa Virtual", href: mapaHref, active: activePage === "mapa" },
         { label: "Campanhas", href: `${base}#campanhas` },
-        { label: "Grupo Mendes", href: `${base}#grupo` },
+        { label: "Grupo Mendes", href: `${base}/grupo-mendes`, active: activePage === "grupo-mendes" },
         { label: "Notícias", href: `${base}#noticias` },
         { label: "Localização", href: `${base}#local` },
         { label: "Fale conosco", href: `${base}#contato` },
@@ -147,7 +147,7 @@ function resolvePortalPreset(
         { label: "Mercado", href: `${base}#mercado` },
         { label: "Marcas", href: `${base}#marcas` },
         { label: "Galeria", href: `${base}#galeria` },
-        { label: "Grupo Mendes", href: `${base}#grupo` },
+        { label: "Grupo Mendes", href: `${base}/grupo-mendes`, active: activePage === "grupo-mendes" },
         { label: "Imprensa", href: `${base}#imprensa` },
         { label: "Contato", href: `${base}#contato` },
       ],

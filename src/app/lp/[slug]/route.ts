@@ -100,9 +100,9 @@ export async function GET(
   } else if (site.slug !== layout) {
     html = html.replace(/data-site="[^"]*"/, `data-site="${safeSlug}"`);
   }
-  // Garante que links de páginas do portal (Mapa Virtual e Lojas) preservem o slug ativo na URL (ex: /lp/brisamarshopping vs /lp/brisamar)
+  // Garante que links de páginas do portal (Mapa Virtual, Lojas e Grupo Mendes) preservem o slug ativo na URL (ex: /lp/brisamarshopping vs /lp/brisamar)
   html = html.replace(
-    /\/lp\/(?:brisamar|brisamarshopping|praiamarshopping|villamar|villamarshopping|praiamarcorporate)\/(mapa|lojas)/gi,
+    /\/lp\/(?:brisamar|brisamarshopping|praiamarshopping|villamar|villamarshopping|praiamarcorporate)\/(mapa|lojas|grupo-mendes)/gi,
     (_m, sub: string) => `/lp/${activePortalSlug}/${sub.toLowerCase()}`,
   );
 

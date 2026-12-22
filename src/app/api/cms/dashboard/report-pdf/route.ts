@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { requireCmsApiAuth } from "@/lib/cms-v2/server";
+import { getSessionContext } from "@/lib/supabase/server";
+import { filterActiveCompanies } from "@/lib/company/rules";
+import { isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
+import { isAnyWorkspaceModuleEnabled, isWorkspaceModuleEnabled } from "@/lib/workspace/features";
+import { formatTrackedLinkDisplay } from "@/lib/cms/link-display";
 import {
   computeRecurrenceDashboard,
   resolveCmsAllowedEmpreendimentos,
+  type CompanyScopeDescriptor,
   type DashboardPeriod,
 } from "@/lib/cms/recurrence-dashboard";
 
@@ -28,7 +34,7 @@ function formatBrl(value: number): string {
 }
 
 export async function GET(req: NextRequest) {
-  const { auth, error } = await requireCmsApiAuth();
+  const [{ auth, error }, session] = await Promise.all([requireCmsApiAuth(), getSessionContext()]);
   if (error) return error;
 
   const url = new URL(req.url);
@@ -38,7 +44,38 @@ export async function GET(req: NextRequest) {
   const startDate = url.searchParams.get("startDate")?.trim() || null;
   const endDate = url.searchParams.get("endDate")?.trim() || null;
 
-  const allowedContext = await resolveCmsAllowedEmpreendimentos(auth);
+  const viewMode = session?.viewMode === "workspace" ? "workspace" : "company";
+  const activeCompaniesRaw = filterActiveCompanies(session?.accessibleCompanies ?? []);
+  const selectedIds = session?.selectedWorkspaceIds?.length
+    ? session.selectedWorkspaceIds
+    : [auth.workspaceId];
+
+  const [allowedContext, activeCompaniesWithFlags, relationshipEnabled] = await Promise.all([
+    resolveCmsAllowedEmpreendimentos(auth),
+    Promise.all(
+      activeCompaniesRaw.map(async (c): Promise<CompanyScopeDescriptor> => ({
+        workspaceId: c.workspaceId,
+        slug: c.slug ?? null,
+        name: c.name,
+        tradeName: c.tradeName,
+        isActive: c.isActive !== false,
+        relationshipEnabled: await isWorkspaceModuleEnabled(c.workspaceId, "relationship"),
+      })),
+    ),
+    viewMode === "workspace"
+      ? isAnyWorkspaceModuleEnabled(selectedIds, "relationship")
+      : Promise.resolve(isGlobalModuleEnabled(session?.settings, "relationship")),
+  ]);
+
+  const activeCompany: CompanyScopeDescriptor = {
+    workspaceId: auth.workspaceId,
+    slug: session?.activeSlug ?? null,
+    name: session?.workspaceName ?? null,
+    tradeName: session?.workspaceName ?? null,
+    isActive: true,
+    relationshipEnabled: isGlobalModuleEnabled(session?.settings, "relationship"),
+  };
+
   const data = await computeRecurrenceDashboard({
     workspaceId: auth.workspaceId,
     empreendimentoId,
@@ -46,6 +83,10 @@ export async function GET(req: NextRequest) {
     period,
     startDate,
     endDate,
+    viewMode,
+    activeCompany,
+    activeCompanies: activeCompaniesWithFlags,
+    relationshipEnabled,
   });
 
   const pdfDoc = await PDFDocument.create();
@@ -133,16 +174,18 @@ export async function GET(req: NextRequest) {
     y -= boxHeight + 12;
   };
 
+  let sectionIndex = 1;
+
   // KPI 1
   const topLinkLines =
     data.kpi1Cliques.topLinks.length > 0
-      ? data.kpi1Cliques.topLinks.map(
-          (l, idx) =>
-            `${idx + 1}. /r/${l.codigo_curto} (${l.origem_tipo}) - ${l.total_cliques} cliques | ${l.url_destino_original.slice(0, 48)}`,
-        )
+      ? data.kpi1Cliques.topLinks.map((l, idx) => {
+          const disp = formatTrackedLinkDisplay(l);
+          return `${idx + 1}. ${disp.title} (${disp.categoryLabel}) - ${l.total_cliques} cliques | ${disp.displayUrl.slice(0, 44)}`;
+        })
       : ["Nenhum link rastreado clicado no periodo."];
   drawSection(
-    "1. Cliques Rastreados (Prova de Trafego)",
+    `${sectionIndex++}. Cliques Rastreados (Prova de Trafego)`,
     [
       `Total de Cliques: ${data.kpi1Cliques.totalCliques}   |   Envios: ${data.kpi1Cliques.totalEnvios}   |   CTR: ${data.kpi1Cliques.ctrPercent}%`,
       "Top 3 Links:",
@@ -150,47 +193,50 @@ export async function GET(req: NextRequest) {
     ],
   );
 
-  // KPI 2
-  const catSummary =
-    data.kpi2Chamados.byCategory.length > 0
-      ? data.kpi2Chamados.byCategory.map((c) => `${c.category}: ${c.count}`).join(" | ")
-      : "Sem chamados registrados no periodo.";
-  drawSection("2. Chamados Abertos via IA & SLA", [
-    `Total de Chamados via IA: ${data.kpi2Chamados.total}   |   Dentro do SLA: ${data.kpi2Chamados.dentroSlaPercent}%`,
-    `Por categoria: ${catSummary}`,
-  ]);
+  // KPI 2 (somente se modulo Relacionamento estiver ativo)
+  if (data.relationshipEnabled) {
+    const catSummary =
+      data.kpi2Chamados.byCategory.length > 0
+        ? data.kpi2Chamados.byCategory.map((c) => `${c.category}: ${c.count}`).join(" | ")
+        : "Sem chamados registrados no periodo.";
+    drawSection(`${sectionIndex++}. Chamados Abertos via IA & SLA`, [
+      `Total de Chamados via IA: ${data.kpi2Chamados.total}   |   Dentro do SLA: ${data.kpi2Chamados.dentroSlaPercent}%`,
+      `Por categoria: ${catSummary}`,
+    ]);
+  }
 
   // KPI 3
-  drawSection("3. Reunioes Agendadas & Funil Comercial", [
+  drawSection(`${sectionIndex++}. Reunioes Agendadas & Funil Comercial`, [
     `Reunioes: ${data.kpi3Reunioes.totalReunioes} (${data.kpi3Reunioes.reunioesSolicitadas} solicitadas, ${data.kpi3Reunioes.reunioesConfirmadas} confirmadas)`,
     `Leads capturados: ${data.kpi3Reunioes.totalLeads}   |   Conversao do funil: ${data.kpi3Reunioes.conversaoPercent}%`,
   ]);
 
-  // KPI 4
-  const demandLines =
-    data.kpi4RadarDemandas.topDemands.length > 0
-      ? data.kpi4RadarDemandas.topDemands.map(
-          (d, idx) => `${idx + 1}. (${d.occurrences}x) ${d.question.slice(0, 74)}`,
-        )
-      : ["Nenhuma pergunta sem resposta pendente no periodo."];
-  drawSection("4. Perguntas Sem Resposta (Radar de Demandas)", [
-    `Total de fallbacks registrados: ${data.kpi4RadarDemandas.totalFallbacks} (${data.kpi4RadarDemandas.openQuestionsCount} topicos em aberto)`,
-    ...demandLines,
-  ]);
+  // KPI 4 & KPI 5 (somente se modulo Relacionamento estiver ativo)
+  if (data.relationshipEnabled) {
+    const demandLines =
+      data.kpi4RadarDemandas.topDemands.length > 0
+        ? data.kpi4RadarDemandas.topDemands.map(
+            (d, idx) => `${idx + 1}. (${d.occurrences}x) ${d.question.slice(0, 74)}`,
+          )
+        : ["Nenhuma pergunta sem resposta pendente no periodo."];
+    drawSection(`${sectionIndex++}. Perguntas Sem Resposta (Radar de Melhorias)`, [
+      `Total de fallbacks registrados: ${data.kpi4RadarDemandas.totalFallbacks} (${data.kpi4RadarDemandas.openQuestionsCount} topicos em aberto)`,
+      ...demandLines,
+    ]);
 
-  // KPI 5
-  const ecoLines = data.kpi5Economia.breakdown.map(
-    (b) =>
-      `- ${b.cargo}: ${b.atendimentos} atend. x ${b.minutos_poupados} min @ ${formatBrl(b.custo_hora)}/h = ${b.horas_poupadas}h (${formatBrl(b.valor_economizado)})`,
-  );
-  drawSection(
-    "5. Economia de Atendimento (ROI Operacional)",
-    [
-      `Atendimentos 100% resolvidos pela IA: ${data.kpi5Economia.totalAtendimentosIa}`,
-      ...ecoLines,
-    ],
-    `Total Economizado: ${formatBrl(data.kpi5Economia.valorEconomizadoBrl)}   |   Horas Poupadas: ${data.kpi5Economia.horasPoupadas}h`,
-  );
+    const ecoLines = data.kpi5Economia.breakdown.map(
+      (b) =>
+        `- ${b.cargo}: ${b.atendimentos} atend. x ${b.minutos_poupados} min @ ${formatBrl(b.custo_hora)}/h = ${b.horas_poupadas}h (${formatBrl(b.valor_economizado)})`,
+    );
+    drawSection(
+      `${sectionIndex++}. Economia de Atendimento (ROI Operacional)`,
+      [
+        `Atendimentos 100% resolvidos pela IA: ${data.kpi5Economia.totalAtendimentosIa}`,
+        ...ecoLines,
+      ],
+      `Total Economizado: ${formatBrl(data.kpi5Economia.valorEconomizadoBrl)}   |   Horas Poupadas: ${data.kpi5Economia.horasPoupadas}h`,
+    );
+  }
 
   // Rodapé
   page.drawText(

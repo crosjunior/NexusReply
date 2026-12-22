@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { requireCmsApiAuth } from "@/lib/cms-v2/server";
 import { resolveCmsAllowedEmpreendimentos } from "@/lib/cms/recurrence-dashboard";
+import { appendDemandHistory } from "@/lib/security/demand-radar";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,10 +13,13 @@ export async function POST(req: NextRequest) {
 
   let body: {
     demandId?: string;
-    target?: "faq" | "diretorio";
+    target?: "faq" | "diretorio" | "manual";
     empreendimentoId?: string | null;
     title?: string;
     answerOrKeywords?: string;
+    resolutionNote?: string;
+    aiSuggestion?: string | null;
+    aiSuggestionAuthorized?: boolean | null;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -24,13 +28,21 @@ export async function POST(req: NextRequest) {
   }
 
   const demandId = body.demandId?.trim();
-  const target = body.target === "diretorio" ? "diretorio" : "faq";
+  const target =
+    body.target === "diretorio" ? "diretorio" : body.target === "manual" ? "manual" : "faq";
   const title = body.title?.trim();
   const answerOrKeywords = body.answerOrKeywords?.trim();
+  const resolutionNote = body.resolutionNote?.trim() || answerOrKeywords || "";
 
-  if (!demandId || !title || !answerOrKeywords) {
+  if (!demandId || (!resolutionNote && (!title || !answerOrKeywords))) {
     return NextResponse.json(
-      { error: "demandId, title e answerOrKeywords são obrigatórios." },
+      { error: "Informe o item e a descrição da solução." },
+      { status: 400 },
+    );
+  }
+  if (target !== "manual" && (!title || !answerOrKeywords)) {
+    return NextResponse.json(
+      { error: "demandId, title e answerOrKeywords são obrigatórios para publicar no CMS." },
       { status: 400 },
     );
   }
@@ -67,7 +79,7 @@ export async function POST(req: NextRequest) {
 
   let createdId: string | null = null;
 
-  if (target === "faq") {
+  if (target === "faq" && title && answerOrKeywords) {
     // Descobre slugs do cms_sites vinculados ao empreendimento
     let siteSlugs: string[] = [];
     if (empId) {
@@ -121,7 +133,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Falha ao criar FAQ: ${faqErr.message}` }, { status: 500 });
     }
     createdId = insertedFaq?.id ? String(insertedFaq.id) : null;
-  } else {
+  } else if (target === "diretorio" && title && answerOrKeywords) {
     if (!empId) {
       return NextResponse.json(
         { error: "Selecione um empreendimento para adicionar palavra-chave ao diretório." },
@@ -181,15 +193,59 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const { error: resolveErr } = await db
+  const nowIso = new Date().toISOString();
+  const actorName = auth.email.split("@")[0] || auth.email || "Usuário";
+  const richUpdate: Record<string, unknown> = {
+    status: "resolved",
+    resolution_note: resolutionNote || null,
+    resolved_at: nowIso,
+    resolved_by: auth.userId,
+    resolved_by_name: actorName,
+    updated_at: nowIso,
+    ...(body.aiSuggestion ? { ai_suggestion: body.aiSuggestion } : {}),
+    ...(typeof body.aiSuggestionAuthorized === "boolean"
+      ? {
+          ai_suggestion_authorized: body.aiSuggestionAuthorized,
+          ai_suggestion_authorized_by: auth.userId,
+          ai_suggestion_authorized_by_name: actorName,
+          ai_suggestion_authorized_at: nowIso,
+        }
+      : {}),
+  };
+
+  let { error: resolveErr } = await db
     .from("unanswered_demands")
-    .update({ status: "resolved" })
+    .update(richUpdate)
     .eq("id", demandId)
     .eq("workspace_id", auth.workspaceId);
+
+  if (resolveErr && /column .* does not exist|schema cache/i.test(resolveErr.message ?? "")) {
+    const fb = await db
+      .from("unanswered_demands")
+      .update({ status: "resolved" })
+      .eq("id", demandId)
+      .eq("workspace_id", auth.workspaceId);
+    resolveErr = fb.error;
+  }
 
   if (resolveErr) {
     return NextResponse.json({ error: resolveErr.message }, { status: 500 });
   }
+
+  await appendDemandHistory({
+    workspaceId: auth.workspaceId,
+    demandId,
+    action: "resolved",
+    resolutionNote: resolutionNote || null,
+    aiSuggestion: body.aiSuggestion ?? null,
+    aiSuggestionAuthorized:
+      typeof body.aiSuggestionAuthorized === "boolean" ? body.aiSuggestionAuthorized : null,
+    targetType: target,
+    createdResourceId: createdId,
+    actorUserId: auth.userId,
+    actorName,
+    actorEmail: auth.email,
+  });
 
   return NextResponse.json({
     ok: true,

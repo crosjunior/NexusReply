@@ -12,6 +12,7 @@ function isBypassedPrefix(path: string): boolean {
   return (
     path.startsWith("/api/") ||
     path.startsWith("/auth/") ||
+    path.startsWith("/agendar/") ||
     path.startsWith("/lp/") ||
     path.startsWith("/cms-sites/") ||
     path.startsWith("/mapa/") ||
@@ -133,8 +134,13 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  // 3. Rotas internas "/app" e "/app/..."
-  if (path === "/app" || path.startsWith("/app/")) {
+  // 3. Rotas internas "/app", "/dashboard" e subrotas
+  if (
+    path === "/app" ||
+    path.startsWith("/app/") ||
+    path === "/dashboard" ||
+    path.startsWith("/dashboard/")
+  ) {
     if (!hasUser) {
       const url = request.nextUrl.clone();
       url.pathname = "/login";

@@ -15,9 +15,12 @@ export function TagEditor({ id, tags: initial }: { id: string; tags: string[] })
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1 sm:max-w-xs">
+    <div className="flex flex-wrap items-center gap-1.5 sm:max-w-md">
       {tags.map((t) => (
-        <span key={t} className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] text-brand-700">
+        <span
+          key={t}
+          className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-medium text-brand-700"
+        >
           {t}
           <button onClick={() => save(tags.filter((x) => x !== t))} aria-label={`Remover ${t}`}>
             <X className="h-3 w-3" />

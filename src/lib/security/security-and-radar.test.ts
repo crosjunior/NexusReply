@@ -16,6 +16,8 @@ import {
   isMyTicketsLookupIntent,
 } from "./ticket-isolation";
 import {
+  buildDeterministicImprovementSuggestion,
+  extractMissingItemFromQuestion,
   isUnansweredAgentReply,
   normalizeDemandQuestion,
 } from "./demand-radar";
@@ -97,7 +99,7 @@ describe("Isolamento de Chamados (Anti Prompt Injection)", () => {
   });
 });
 
-describe("Radar de Demandas", () => {
+describe("Radar de Melhorias", () => {
   it("normaliza perguntas equivalentes para agrupamento", () => {
     expect(normalizeDemandQuestion("Tem loja da Apple aí?")).toBe("tem loja da apple ai");
     expect(normalizeDemandQuestion("  TEM loja da Apple ai!! ")).toBe("tem loja da apple ai");
@@ -107,5 +109,24 @@ describe("Radar de Demandas", () => {
     expect(isUnansweredAgentReply("Não encontrei essa loja na minha base no momento.")).toBe(true);
     expect(isUnansweredAgentReply("Não tenho essa informação disponível na base.")).toBe(true);
     expect(isUnansweredAgentReply("A loja Renner fica no 1º piso.")).toBe(false);
+  });
+
+  it("extrai o item não encontrado a partir da pergunta do visitante", () => {
+    expect(extractMissingItemFromQuestion("Tem loja da Satelite aí?")).toBe("Satelite");
+    expect(extractMissingItemFromQuestion("Satelite")).toBe("Satelite");
+    expect(extractMissingItemFromQuestion("Qual o horário do estacionamento?")).toBe(
+      "estacionamento",
+    );
+  });
+
+  it("gera sugestão determinística de melhoria para perguntas sem resposta", () => {
+    const suggestion = buildDeterministicImprovementSuggestion({
+      question: "Satelite",
+      missingItem: "Satelite",
+      intent: "institucional_faq",
+      channel: "site",
+    });
+    expect(suggestion).toContain("Satelite");
+    expect(suggestion.length).toBeGreaterThan(30);
   });
 });

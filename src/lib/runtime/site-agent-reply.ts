@@ -451,6 +451,7 @@ export async function handleSiteAgentReply(opts: {
       .filter((h) => h.role === "user")
       .map((h) => h.content)
       .join(" "),
+    recentMessages: history,
   });
 
   if (pureRatingResponse !== null && conversationPolicy.ratingThanks) {
@@ -529,6 +530,7 @@ export async function handleSiteAgentReply(opts: {
           .filter((h) => h.role === "user")
           .map((h) => h.content)
           .join(" "),
+        recentMessages: history,
       });
       const siteAgentName = agent.name?.trim();
       const prompt = `${basePrompt}\n\n[ESTILO DE COMUNICAÇÃO — ÍCONES E ASSINATURA]\n- Use ícones/emojis de forma sutil e moderada, SOMENTE quando estiverem dentro do contexto (ex.: 📅 agenda/reunião, ⭐ avaliação, 🏪 loja, 🏬 shopping, 🤝 ou 🙏 agradecimento). NUNCA exagere (máx. 1 a 2 por mensagem).\n- ${siteAgentName ? `Sempre que mencionar o seu próprio nome, destaque-o em negrito: **${siteAgentName}**.` : "Sempre que mencionar o seu próprio nome, destaque-o em negrito (**Nome**)."}`;
@@ -717,6 +719,9 @@ export async function handleSiteAgentReply(opts: {
         channel: "site",
         question: opts.userMessage,
         intent: cmsResult.handled ? cmsResult.telemetry?.intencao : null,
+        agentReply: rawReply,
+        visitorName: leadState.name ?? null,
+        visitorIdentifier: leadState.email ?? null,
       });
     }
   }

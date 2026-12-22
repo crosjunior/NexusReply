@@ -17,7 +17,8 @@ import { NAV_GROUPS } from "@/components/layout/nav-config";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
 import { hasVerifiedTotpFactor, shouldRequireMfaEnrollment } from "@/lib/crm/mfa";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
-import { GLOBAL_MODULE_BY_HREF, isGlobalModuleEnabled } from "@/lib/workspace/global-modules";
+import { GLOBAL_MODULE_BY_HREF, isGlobalModuleEnabled, type GlobalModuleKey } from "@/lib/workspace/global-modules";
+import { isAnyWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import { MfaRequiredGate } from "@/components/company/MfaRequiredGate";
 import { buildBrandCssVars } from "@/lib/brand/theme";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
@@ -100,8 +101,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     : (PROFILES.find((p) => p.key === profile)?.name ?? "Administrador");
 
   // Menu e cards aparecem apenas se o perfil possuir leitura no recurso (PRD §2.7.18)
-  // e, para módulos sob controle do Administrador Global (Mapa/Plantas, Landing Institucional),
+  // e, para módulos sob controle do Administrador Global (Mapa/Plantas, Landing Institucional, Relacionamento),
   // somente se explicitamente ativados para a empresa em /app/admin/modules.
+  const relationshipEnabled =
+    viewMode === "workspace"
+      ? await isAnyWorkspaceModuleEnabled(
+          selectedWorkspaceIds.length > 0 ? selectedWorkspaceIds : [workspaceId],
+          "relationship",
+        )
+      : isGlobalModuleEnabled(settings, "relationship");
+
+  const isModuleAllowed = (mod: GlobalModuleKey) =>
+    mod === "relationship" ? relationshipEnabled : isGlobalModuleEnabled(settings, mod);
+
   const allowed = NAV_GROUPS.flatMap((g) => g.items)
     .filter((i) => {
       if (i.superAdminOnly) return false;
@@ -109,7 +121,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         return workspace.isSuperAdmin || (!isReadOnlyGroupViewer && profile === "administrador");
       }
       const globalMod = GLOBAL_MODULE_BY_HREF[i.href];
-      if (globalMod && !isGlobalModuleEnabled(settings, globalMod)) return false;
+      if (globalMod && !isModuleAllowed(globalMod)) return false;
       if (i.href === "/app/agents") {
         return (
           can(profile, "agents", "R") ||

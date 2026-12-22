@@ -8,7 +8,9 @@ import {
   buildConversationPolicyPromptSection,
   buildKbEmptyPromptSection,
   evaluateTurnPolicy,
+  formatReactivationTriggersSummary,
   resolveAgentConversationPolicy,
+  type ConversationMessageTurn,
 } from "../agents/conversation-policy";
 import type { ServiceArea } from "../crm/areas";
 
@@ -205,6 +207,7 @@ export async function buildAgentPrompt(
     qualificationSection?: string;
     channel?: "webchat" | "whatsapp" | "instagram";
     historyText?: string;
+    recentMessages?: ConversationMessageTurn[];
   },
 ): Promise<string> {
   const conversationPolicy = resolveAgentConversationPolicy(agent.guardrails);
@@ -291,6 +294,26 @@ export async function buildAgentPrompt(
     userMessage,
   });
 
+  const leadState = {
+    name: context?.contactName ?? null,
+    companyOrSegment: context?.companyName ?? null,
+    email: context?.email ?? null,
+  };
+  const turnPolicyEval = evaluateTurnPolicy({
+    policy: conversationPolicy,
+    userMessage,
+    lead: leadState,
+    historyText: context?.historyText,
+    recentMessages: context?.recentMessages,
+  });
+  const conversationPolicySection = buildConversationPolicyPromptSection({
+    policy: conversationPolicy,
+    evaluation: turnPolicyEval,
+    lead: leadState,
+    channel: context?.channel ?? "whatsapp",
+    isFirstTurn: !context?.hasHistory,
+  });
+
   const schedulingSection = buildSchedulingPromptSection({
     slots,
     upcomingAppointment,
@@ -299,6 +322,10 @@ export async function buildAgentPrompt(
     calendarConnectedLabel: calInfo
       ? `${calInfo.provider === "google" ? "Google Calendar" : "Outlook"} (${calInfo.account_email})`
       : null,
+    suppressSchedulingOffer: turnPolicyEval.suppressSchedulingOffer,
+    reactivationTriggersSummary: formatReactivationTriggersSummary(
+      conversationPolicy.ignoredQuestionPolicy,
+    ),
   });
 
   const nowBr = new Date().toLocaleString("pt-BR", {
@@ -330,25 +357,6 @@ export async function buildAgentPrompt(
     ? context.queueNames.join(", ")
     : "Comercial, Suporte, Financeiro, Relacionamento B2B, Atendimento Geral";
 
-  const leadState = {
-    name: context?.contactName ?? null,
-    companyOrSegment: context?.companyName ?? null,
-    email: context?.email ?? null,
-  };
-  const turnPolicyEval = evaluateTurnPolicy({
-    policy: conversationPolicy,
-    userMessage,
-    lead: leadState,
-    historyText: context?.historyText,
-  });
-  const conversationPolicySection = buildConversationPolicyPromptSection({
-    policy: conversationPolicy,
-    evaluation: turnPolicyEval,
-    lead: leadState,
-    channel: context?.channel ?? "whatsapp",
-    isFirstTurn: !context?.hasHistory,
-  });
-
   return `Você é ${agent.name}, assistente virtual inteligente, simpática, acolhedora e consultiva.
 Data/hora atual (Brasília): ${nowBr}
 Papel: ${agent.role || "Atendente Consultivo"}
@@ -370,7 +378,7 @@ Regras de Ouro para uma Conversa Fluida e Agradável:
       ? "Turno contínuo recente (< 2h): não repita saudações nem pergunte o nome se já conhecido; continue naturalmente."
       : `Início de nova sessão: retribua educadamente com "${sessionGreeting}" e responda de forma acolhedora e objetiva.`
   } NUNCA mencione chamados ou assuntos de atendimentos passados se o cliente não perguntou sobre chamado nesta conversa.
-2. QUALIFIQUE ANTES DE OFERECER REUNIÃO: Responda primeiro com texto curto e objetivo, sem despejar informações demais nem sugerir reunião logo no início. Antes de oferecer agenda, entenda o real interesse e maturidade do lead (dimensões/piso, se já tem empresa criada, se possui outras lojas ou é a primeira, expectativa de valor, se tem plano de negócio/planejamento e se é algo concreto ou apenas sondagem). Não repita convite de reunião se uma reunião já estiver agendada.
+2. QUALIFIQUE ANTES DE OFERECER REUNIÃO E RESPEITE MUDANÇAS DE ASSUNTO: Responda primeiro com texto curto e objetivo, sem despejar informações demais nem sugerir reunião logo no início. Antes de oferecer agenda, entenda o real interesse e maturidade do lead (dimensões/piso, se já tem empresa criada, se possui outras lojas ou é a primeira, expectativa de valor, se tem plano de negócio/planejamento e se é algo concreto ou apenas sondagem). Não repita convite de reunião se uma reunião já estiver agendada. Se o cliente ignorar uma oferta de agenda ou pergunta anterior e iniciar outras perguntas, NÃO insista na agenda — responda apenas às dúvidas dele e só retome o assunto se ele mencionar valores, agenda/reunião ou pedir para conversar com alguém.
 3. BASE DE CONHECIMENTO E RECÊNCIA: Use prioritariamente os documentos acima. Se houver informações conflitantes (ex.: datas diferentes), SEMPRE considere válida a informação do documento com data de atualização mais recente.
 4. FOTOS: Se o cliente pedir fotos/imagens e houver uma foto correspondente em "FOTOS DISPONÍVEIS", use [[SEND_IMAGE:URL_EXATA|Legenda]]. Se não houver foto disponível para aquele local/item, informe com honestidade e simpatia.
 5. AGENDAMENTO OFICIAL: Siga rigorosamente as REGRAS ESTRITAS DE AGENDAMENTO acima. Nunca escreva "[Inserir Link Virtual]", placeholders ou URLs de calendário por conta própria.

@@ -7,6 +7,7 @@ import { invalidatePlatformBrandCache } from "@/lib/platform/brand";
 import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 import { GLOBAL_MODULE_MAP, type GlobalModuleKey } from "@/lib/workspace/global-modules";
+import { buildCmsSlugCandidates } from "@/lib/cms-v2/server";
 
 function ensureSuperAdmin(email?: string | null) {
   if (!isPlatformSuperAdmin(email)) {
@@ -140,7 +141,7 @@ export async function toggleWorkspaceModuleAction(input: {
     const db = admin();
     const { data: ws, error: readErr } = await db
       .from("workspaces")
-      .select("settings")
+      .select("id, name, trade_name, slug, settings")
       .eq("id", input.workspaceId)
       .maybeSingle();
 
@@ -157,11 +158,12 @@ export async function toggleWorkspaceModuleAction(input: {
         ? (prevSettings.modules as Record<string, unknown>)
         : {};
 
+    const nextEnabled = Boolean(input.enabled);
     const nextSettings = {
       ...prevSettings,
       modules: {
         ...prevModules,
-        [input.moduleKey]: Boolean(input.enabled),
+        [input.moduleKey]: nextEnabled,
       },
     };
 
@@ -174,16 +176,132 @@ export async function toggleWorkspaceModuleAction(input: {
       return { ok: false, error: updateErr.message };
     }
 
+    // Sincroniza flag `modulo_relacionamento` em `empreendimentos` correspondentes ao workspace/slug
+    if (input.moduleKey === "relationship") {
+      try {
+        const wsCandidates = new Set<string>([
+          ...buildCmsSlugCandidates(String(ws.slug ?? "")),
+          ...buildCmsSlugCandidates(String(ws.trade_name ?? "")),
+          ...buildCmsSlugCandidates(String(ws.name ?? "")),
+        ]);
+        const { data: allEmps } = await db
+          .from("empreendimentos")
+          .select("id, workspace_id, slug, nome");
+        const matchedEmpIds = (allEmps ?? [])
+          .filter((e) => {
+            const empCandidates = [
+              ...buildCmsSlugCandidates(String(e.slug ?? "")),
+              ...buildCmsSlugCandidates(String(e.nome ?? "")),
+            ];
+            return empCandidates.some((c) => c.length >= 3 && wsCandidates.has(c));
+          })
+          .map((e) => String(e.id));
+
+        if (matchedEmpIds.length > 0) {
+          await db
+            .from("empreendimentos")
+            .update({ modulo_relacionamento: nextEnabled })
+            .in("id", matchedEmpIds);
+        }
+      } catch {
+        // Coluna opcional caso migration 0064 ainda esteja pendente
+      }
+    }
+
     invalidateWorkspaceCache(input.workspaceId);
     revalidatePath("/app", "layout");
+    revalidatePath("/app");
     revalidatePath("/app/admin");
     revalidatePath("/app/admin/modules");
     revalidatePath("/app/maps");
     revalidatePath("/app/site-builder");
+    revalidatePath("/app/tickets");
+    revalidatePath("/app/queues");
+    revalidatePath("/app/templates");
+    revalidatePath("/app/inbox");
 
-    return { ok: true, enabled: Boolean(input.enabled) };
+    return { ok: true, enabled: nextEnabled };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Erro ao atualizar módulo." };
+  }
+}
+
+export async function toggleEmpreendimentoRelationshipAction(input: {
+  empreendimentoId: string;
+  enabled: boolean;
+}): Promise<{ ok: true; enabled: boolean } | { ok: false; error: string }> {
+  try {
+    const { user } = await requireSession();
+    ensureSuperAdmin(user.email);
+
+    const db = admin();
+    const { data: emp, error: empErr } = await db
+      .from("empreendimentos")
+      .select("id, workspace_id, slug, nome")
+      .eq("id", input.empreendimentoId)
+      .maybeSingle();
+
+    if (empErr || !emp) {
+      return { ok: false, error: empErr?.message || "Empreendimento não encontrado." };
+    }
+
+    const nextEnabled = Boolean(input.enabled);
+    const { error: updEmpErr } = await db
+      .from("empreendimentos")
+      .update({ modulo_relacionamento: nextEnabled })
+      .eq("id", input.empreendimentoId);
+
+    if (updEmpErr) {
+      return { ok: false, error: updEmpErr.message };
+    }
+
+    // Sincroniza também o workspace correspondente (quando existir empresa dedicada com mesmo slug/nome)
+    const empCandidates = new Set<string>([
+      ...buildCmsSlugCandidates(String(emp.slug ?? "")),
+      ...buildCmsSlugCandidates(String(emp.nome ?? "")),
+    ]);
+    const { data: workspaces } = await db
+      .from("workspaces")
+      .select("id, name, trade_name, slug, settings");
+
+    for (const w of workspaces ?? []) {
+      const wsCandidates = [
+        ...buildCmsSlugCandidates(String(w.slug ?? "")),
+        ...buildCmsSlugCandidates(String(w.trade_name ?? "")),
+        ...buildCmsSlugCandidates(String(w.name ?? "")),
+      ];
+      if (!wsCandidates.some((c) => c.length >= 3 && empCandidates.has(c))) continue;
+
+      const prevSettings =
+        w.settings && typeof w.settings === "object" && !Array.isArray(w.settings)
+          ? (w.settings as Record<string, unknown>)
+          : {};
+      const prevModules =
+        prevSettings.modules && typeof prevSettings.modules === "object" && !Array.isArray(prevSettings.modules)
+          ? (prevSettings.modules as Record<string, unknown>)
+          : {};
+
+      await db
+        .from("workspaces")
+        .update({
+          settings: {
+            ...prevSettings,
+            modules: { ...prevModules, relationship: nextEnabled },
+          },
+        })
+        .eq("id", w.id);
+      invalidateWorkspaceCache(String(w.id));
+    }
+
+    revalidatePath("/app", "layout");
+    revalidatePath("/app");
+    revalidatePath("/app/admin/modules");
+    revalidatePath("/app/tickets");
+    revalidatePath("/app/queues");
+
+    return { ok: true, enabled: nextEnabled };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Erro ao atualizar empreendimento." };
   }
 }
 

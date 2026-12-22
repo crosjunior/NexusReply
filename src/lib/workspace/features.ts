@@ -93,3 +93,17 @@ export async function isWorkspaceModuleEnabled(
     return false;
   }
 }
+
+/**
+ * Verifica se ao menos uma empresa/workspace no escopo possui o módulo global ativo.
+ * Útil em Modo Workspace consolidado quando múltiplas empresas estão selecionadas.
+ */
+export async function isAnyWorkspaceModuleEnabled(
+  workspaceIds: string[],
+  key: GlobalModuleKey,
+): Promise<boolean> {
+  const uniqueIds = Array.from(new Set(workspaceIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return false;
+  const checks = await Promise.all(uniqueIds.map((id) => isWorkspaceModuleEnabled(id, key)));
+  return checks.some(Boolean);
+}

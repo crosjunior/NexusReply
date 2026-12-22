@@ -1,6 +1,16 @@
 import Link from "next/link";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 
+export function PageContainer({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return <div className={`app-container ${className}`}>{children}</div>;
+}
+
 export function PageHeader({
   title,
   description,

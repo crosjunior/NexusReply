@@ -41,6 +41,7 @@ import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
 import { getPageHelp } from "@/lib/help/page-help";
 import { useSidebar } from "@/context/SidebarContext";
 import { ThemeToggleButton } from "@/components/ui/ThemeToggleButton";
+import { BackButton } from "./BackButton";
 import { CenteredModalPortal } from "./CenteredModalPortal";
 import type { CompanyRoleMemberOption } from "./UserMenuModals";
 
@@ -126,11 +127,20 @@ export function TopBar({
   const [pending, start] = useTransition();
   const [switchingCompany, startSwitch] = useTransition();
   const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>(selectedWorkspaceIds);
+  const [navDepth, setNavDepth] = useState(1);
+  const lastTrackedPathRef = useRef<string>(rawPathname);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const wsFilterRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pageHelp = getPageHelp(pathname, searchParams?.toString());
+
+  useEffect(() => {
+    if (rawPathname !== lastTrackedPathRef.current) {
+      lastTrackedPathRef.current = rawPathname;
+      setNavDepth((d) => d + 1);
+    }
+  }, [rawPathname]);
 
   useEffect(() => {
     setDraftSelectedIds(
@@ -284,6 +294,10 @@ export function TopBar({
             {isMobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </span>
         </button>
+
+        <BackButton fallbackHref={toTenantHref("/app", activeSlug)} navDepth={navDepth} />
+
+        <span className="hidden h-5 w-px shrink-0 bg-gray-200 sm:block dark:bg-gray-800" aria-hidden="true" />
 
         {viewMode === "workspace" ? (
           <div className="relative flex min-w-0 items-center gap-2.5" ref={wsFilterRef}>

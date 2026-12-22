@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Ticket } from "lucide-react";
+import { Lock, Ticket } from "lucide-react";
 import { getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { isWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import { admin } from "@/lib/supabase/admin";
 import { loadMembers } from "@/lib/crm/members";
 import { listTicketCategories } from "../category-actions";
@@ -13,6 +14,29 @@ export const dynamic = "force-dynamic";
 export default async function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ctx = await getCrmContext();
+  const relationshipEnabled = await isWorkspaceModuleEnabled(ctx.workspaceId, "relationship");
+  if (!relationshipEnabled) {
+    return (
+      <div className="mx-auto max-w-3xl p-4 sm:p-8">
+        <div className="card p-8 text-center space-y-3">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-500">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h1 className="text-lg font-bold text-zinc-900">Módulo de Relacionamento desativado</h1>
+          <p className="text-sm text-zinc-500">
+            A visualização de chamados não está habilitada para esta empresa no momento.
+          </p>
+          {ctx.isSuperAdmin && (
+            <div className="pt-2">
+              <Link href="/app/admin/modules" className="btn-primary text-xs">
+                Gerenciar módulos no Console Global
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   const db = admin();
 
   const { data: ticket } = await db

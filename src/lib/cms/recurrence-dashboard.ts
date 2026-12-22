@@ -272,10 +272,160 @@ export function calculateTicketsWithinSlaPercent(tickets: TicketSlaInput[], nowM
   return Math.round((within / tickets.length) * 1000) / 10;
 }
 
+export interface AllowedEmpreendimentoItem {
+  id: string;
+  slug: string;
+  nome: string;
+  ativo?: boolean;
+  modulo_relacionamento?: boolean;
+}
+
 export interface AllowedEmpreendimentosContext {
   isFullAccess: boolean;
-  empreendimentos: Array<{ id: string; slug: string; nome: string }>;
+  empreendimentos: AllowedEmpreendimentoItem[];
   allowedIds: string[];
+}
+
+export interface CompanyScopeDescriptor {
+  workspaceId?: string;
+  slug?: string | null;
+  name?: string | null;
+  tradeName?: string | null;
+  isActive?: boolean;
+  relationshipEnabled?: boolean;
+}
+
+function normalizeMatchTokens(raw?: string | null): string[] {
+  const clean = (raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (!clean) return [];
+  return clean.split(/\s+/).filter(Boolean);
+}
+
+function compactKey(raw?: string | null): string {
+  return (raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function stripGenericWords(tokens: string[]): string[] {
+  const generic = new Set(["shopping", "center", "mall", "grupo", "unidade", "empresa"]);
+  const filtered = tokens.filter((t) => !generic.has(t));
+  return filtered.length > 0 ? filtered : tokens;
+}
+
+function stripGenericCompact(raw?: string | null): string {
+  const c = compactKey(raw);
+  if (!c) return "";
+  const stripped = c.replace(/(?:shopping|center|mall|grupo|unidade|empresa)/g, "");
+  return stripped || c;
+}
+
+/**
+ * Faz o vínculo determinístico entre a empresa selecionada no perfil do usuário
+ * e o registro correspondente na tabela `empreendimentos`, tolerando inversões
+ * de palavras genéricas (ex: "Alpha Shopping" <-> "Shopping Alpha") sem confundir
+ * unidades distintas com prefixo semelhante (ex: "Beta Shopping" vs "Beta Corporate").
+ */
+export function matchEmpreendimentoToCompany<T extends { id: string; slug: string; nome: string }>(
+  empreendimentos: T[],
+  company?: CompanyScopeDescriptor | null,
+): T | null {
+  if (!company || empreendimentos.length === 0) return null;
+
+  const companyLabels = [company.tradeName, company.name, company.slug].filter(
+    (v): v is string => Boolean(v && v.trim()),
+  );
+  if (companyLabels.length === 0) return null;
+
+  const companyLabelData = companyLabels.map((label) => {
+    const tokens = normalizeMatchTokens(label);
+    const coreTokens = stripGenericWords(tokens);
+    return {
+      compact: compactKey(label),
+      strippedCompact: stripGenericCompact(label),
+      coreSet: new Set(coreTokens),
+    };
+  });
+
+  let best: { item: T; score: number } | null = null;
+
+  for (const emp of empreendimentos) {
+    const empLabels = [emp.nome, emp.slug].filter(Boolean);
+    const empLabelData = empLabels.map((label) => {
+      const tokens = normalizeMatchTokens(label);
+      const coreTokens = stripGenericWords(tokens);
+      return {
+        compact: compactKey(label),
+        strippedCompact: stripGenericCompact(label),
+        coreSet: new Set(coreTokens),
+      };
+    });
+
+    let score = 0;
+
+    for (const c of companyLabelData) {
+      for (const e of empLabelData) {
+        let pairScore = 0;
+
+        // 1. Match exato por slug/nome compactado
+        if (c.compact && e.compact && c.compact === e.compact) {
+          pairScore += 100;
+        }
+
+        // 2. Match exato dos tokens essenciais (descartando palavras genéricas)
+        if (
+          c.coreSet.size > 0 &&
+          e.coreSet.size > 0 &&
+          c.coreSet.size === e.coreSet.size &&
+          Array.from(c.coreSet).every((t) => e.coreSet.has(t))
+        ) {
+          pairScore += 80;
+        } else if (
+          c.strippedCompact.length >= 4 &&
+          e.strippedCompact.length >= 4 &&
+          c.strippedCompact === e.strippedCompact
+        ) {
+          // 3. Match exato compacto sem palavras genéricas (ex: slug sem espaço vs nome invertido)
+          pairScore += 75;
+        }
+
+        if (pairScore > score) score = pairScore;
+      }
+    }
+
+    if (score > 0 && (!best || score > best.score)) {
+      best = { item: emp, score };
+    }
+  }
+
+  return best && best.score >= 50 ? best.item : null;
+}
+
+/**
+ * Filtra os empreendimentos visíveis no dropdown em Modo Workspace apenas para
+ * empresas ATIVAS no workspace do usuário.
+ */
+export function filterEmpreendimentosByActiveCompanies<
+  T extends { id: string; slug: string; nome: string; ativo?: boolean },
+>(empreendimentos: T[], activeCompanies: CompanyScopeDescriptor[]): T[] {
+  const onlyActiveEmps = empreendimentos.filter((e) => e.ativo !== false);
+  const activeList = activeCompanies.filter((c) => c.isActive !== false);
+  if (activeList.length === 0) return [];
+
+  const matchedIds = new Set<string>();
+  for (const company of activeList) {
+    const match = matchEmpreendimentoToCompany(onlyActiveEmps, company);
+    if (match) matchedIds.add(match.id);
+  }
+
+  return onlyActiveEmps.filter((e) => matchedIds.has(e.id));
 }
 
 export async function resolveCmsAllowedEmpreendimentos(auth: {
@@ -294,15 +444,29 @@ export async function resolveCmsAllowedEmpreendimentos(auth: {
       .maybeSingle(),
     db
       .from("empreendimentos")
-      .select("id, slug, nome")
+      .select("id, slug, nome, ativo, modulo_relacionamento")
       .eq("workspace_id", auth.workspaceId)
-      .order("nome", { ascending: true }),
+      .order("nome", { ascending: true })
+      .then(async (res) => {
+        if (!res.error) return res;
+        // Fallback caso a migration 0064 ainda não tenha criado `modulo_relacionamento`
+        return db
+          .from("empreendimentos")
+          .select("id, slug, nome, ativo")
+          .eq("workspace_id", auth.workspaceId)
+          .order("nome", { ascending: true });
+      }),
   ]);
 
-  const allEmps = (empsRes.data ?? []).map((e) => ({
+  const allEmps: AllowedEmpreendimentoItem[] = (
+    (empsRes.data ?? []) as Array<Record<string, unknown>>
+  ).map((e) => ({
     id: String(e.id),
     slug: String(e.slug ?? ""),
     nome: String(e.nome ?? ""),
+    ativo: e.ativo !== false,
+    modulo_relacionamento:
+      typeof e.modulo_relacionamento === "boolean" ? e.modulo_relacionamento : undefined,
   }));
 
   const cmsPapel = memberRes.data?.cms_papel as string | null | undefined;
@@ -324,9 +488,12 @@ export async function resolveCmsAllowedEmpreendimentos(auth: {
 
 export interface RecurrenceDashboardData {
   range: DashboardDateRange;
+  viewMode: "company" | "workspace";
+  showGroupSelector: boolean;
+  relationshipEnabled: boolean;
   empreendimentoId: string | "todos";
   empreendimentoNome: string;
-  empreendimentos: Array<{ id: string; slug: string; nome: string }>;
+  empreendimentos: Array<{ id: string; slug: string; nome: string; modulo_relacionamento?: boolean }>;
   kpi1Cliques: TrackedLinkStats30d;
   kpi2Chamados: {
     total: number;
@@ -363,24 +530,83 @@ export async function computeRecurrenceDashboard(params: {
   period?: DashboardPeriod;
   startDate?: string | null;
   endDate?: string | null;
+  viewMode?: "company" | "workspace";
+  activeCompany?: CompanyScopeDescriptor | null;
+  activeCompanies?: CompanyScopeDescriptor[];
+  relationshipEnabled?: boolean;
 }): Promise<RecurrenceDashboardData> {
   const db = admin();
   const range = resolveDashboardDateRange(params.period ?? "30d", params.startDate, params.endDate);
   const { allowedContext } = params;
+  const viewMode: "company" | "workspace" = params.viewMode === "workspace" ? "workspace" : "company";
+  const showGroupSelector = viewMode === "workspace";
 
-  // Interseção rigorosa com empreendimentos_permitidos
+  // Escopo de empreendimentos conforme modo da visão do usuário (Empresa individual vs Modo Workspace)
+  let visibleEmpreendimentos = allowedContext.empreendimentos;
   let selectedEmpId: string | "todos" = "todos";
-  let selectedEmpNome = "Todos do Grupo";
-  if (params.empreendimentoId && params.empreendimentoId !== "todos") {
-    const found = allowedContext.empreendimentos.find((e) => e.id === params.empreendimentoId);
-    if (found) {
-      selectedEmpId = found.id;
-      selectedEmpNome = found.nome;
+  let selectedEmpNome = params.activeCompany?.tradeName || params.activeCompany?.name || "Todos do Grupo";
+
+  if (viewMode === "company") {
+    const matched = matchEmpreendimentoToCompany(allowedContext.empreendimentos, params.activeCompany);
+    if (matched) {
+      visibleEmpreendimentos = [matched];
+      selectedEmpId = matched.id;
+      selectedEmpNome = params.activeCompany?.tradeName || params.activeCompany?.name || matched.nome;
+    } else if (allowedContext.empreendimentos.length === 1) {
+      visibleEmpreendimentos = [allowedContext.empreendimentos[0]];
+      selectedEmpId = allowedContext.empreendimentos[0].id;
+      selectedEmpNome =
+        params.activeCompany?.tradeName ||
+        params.activeCompany?.name ||
+        allowedContext.empreendimentos[0].nome;
+    } else {
+      visibleEmpreendimentos = [];
+      selectedEmpId = "todos";
+      selectedEmpNome = params.activeCompany?.tradeName || params.activeCompany?.name || "Empresa";
+    }
+  } else {
+    // Modo Workspace: exibe apenas empresas ativas dentro do workspace
+    if (Array.isArray(params.activeCompanies) && params.activeCompanies.length > 0) {
+      visibleEmpreendimentos = filterEmpreendimentosByActiveCompanies(
+        allowedContext.empreendimentos,
+        params.activeCompanies,
+      );
+    } else {
+      visibleEmpreendimentos = allowedContext.empreendimentos.filter((e) => e.ativo !== false);
+    }
+    selectedEmpNome = "Todas as empresas ativas";
+    if (params.empreendimentoId && params.empreendimentoId !== "todos") {
+      const found = visibleEmpreendimentos.find((e) => e.id === params.empreendimentoId);
+      if (found) {
+        selectedEmpId = found.id;
+        selectedEmpNome = found.nome;
+      }
+    }
+  }
+
+  // Resolve se o módulo de Relacionamento está ativo para o escopo selecionado
+  let relationshipEnabled = Boolean(params.relationshipEnabled);
+  if (viewMode === "workspace" && selectedEmpId !== "todos") {
+    const selectedEmp = visibleEmpreendimentos.find((e) => e.id === selectedEmpId);
+    const matchedCompany = (params.activeCompanies ?? []).find((c) => {
+      const m = selectedEmp ? matchEmpreendimentoToCompany([selectedEmp], c) : null;
+      return Boolean(m);
+    });
+    if (typeof matchedCompany?.relationshipEnabled === "boolean") {
+      relationshipEnabled = matchedCompany.relationshipEnabled;
+    } else if (typeof selectedEmp?.modulo_relacionamento === "boolean") {
+      relationshipEnabled = selectedEmp.modulo_relacionamento;
     }
   }
 
   const scopedEmpIds =
-    selectedEmpId !== "todos" ? [selectedEmpId] : allowedContext.isFullAccess ? null : allowedContext.allowedIds;
+    selectedEmpId !== "todos"
+      ? [selectedEmpId]
+      : visibleEmpreendimentos.length > 0
+        ? visibleEmpreendimentos.map((e) => e.id)
+        : allowedContext.isFullAccess
+          ? null
+          : allowedContext.allowedIds;
 
   // Helper para aplicar filtro de empreendimento de forma segura
   const applyEmpFilter = <T extends { eq: (c: string, v: string) => T; in: (c: string, v: string[]) => T }>(
@@ -584,9 +810,12 @@ export async function computeRecurrenceDashboard(params: {
 
   return {
     range,
+    viewMode,
+    showGroupSelector,
+    relationshipEnabled,
     empreendimentoId: selectedEmpId,
     empreendimentoNome: selectedEmpNome,
-    empreendimentos: allowedContext.empreendimentos,
+    empreendimentos: visibleEmpreendimentos,
     kpi1Cliques,
     kpi2Chamados: {
       total: aiTickets.length,

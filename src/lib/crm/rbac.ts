@@ -141,6 +141,11 @@ export const ACTIONS: { key: Action; label: string }[] = [
 export function normalizeProfile(raw?: string | null, role?: string | null): AccessProfile {
   const p = String(raw ?? "").toLowerCase().trim();
   if (PROFILES.some((x) => x.key === p)) return p as AccessProfile;
+  // mapeamento dos slugs canônicos dos Painéis por Perfil
+  if (p === "director") return "diretor";
+  if (p === "commercial_manager") return "gestor";
+  if (p === "commercial_executive") return "atendente";
+  if (p === "commercial_analyst") return "analista";
   // compatibilidade com papéis antigos (owner/admin/agent)
   if (role === "agent") return "atendente";
   return "administrador";

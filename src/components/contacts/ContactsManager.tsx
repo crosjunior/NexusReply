@@ -20,6 +20,7 @@ import {
   MapPin,
   FileText,
   UserRound,
+  Globe,
 } from "lucide-react";
 import {
   LEAD_SOURCES,
@@ -36,6 +37,8 @@ import { CompanyOwnershipField } from "@/components/company/CompanyOwnershipFiel
 import type { DomainOwnershipOptions } from "@/lib/company/rules";
 import { WhatsAppIcon, InstagramIcon } from "@/components/icons/ChannelIcons";
 import { OriginBadge } from "@/components/crm/OriginBadge";
+import { resolveContactOrigin } from "@/lib/crm/contact-origin";
+import { toTenantHref } from "@/lib/company/slug";
 import { RevokeWhatsappAccessButton } from "@/components/contacts/RevokeWhatsappAccessButton";
 import {
   type ActiveWaSender,
@@ -79,6 +82,7 @@ export function ContactsManager({
   ownershipOptions,
   isWorkspaceMode = false,
   companyNameById = {},
+  activeSlug = null,
 }: {
   initialContacts: CrmContact[];
   templates: MessageTemplateRow[];
@@ -90,6 +94,7 @@ export function ContactsManager({
   ownershipOptions?: DomainOwnershipOptions;
   isWorkspaceMode?: boolean;
   companyNameById?: Record<string, string>;
+  activeSlug?: string | null;
 }) {
   const confirmDialog = useConfirm();
   const [contacts, setContacts] = useState<CrmContact[]>(initialContacts);
@@ -419,7 +424,7 @@ export function ContactsManager({
   const waTemplates = templates.filter((t) => t.channel === "all" || t.channel === "whatsapp");
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-8">
+    <div className="app-container space-y-5">
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -524,26 +529,35 @@ export function ContactsManager({
             Nenhum contato encontrado. Cadastre manualmente, importe via CSV/Markdown ou aguarde interações no WhatsApp/Instagram.
           </p>
         ) : (
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
               <tr>
-                <th className="px-4 py-3">Contato</th>
-                <th className="px-4 py-3">E-mail</th>
-                <th className="px-4 py-3">Telefone</th>
-                <th className="px-4 py-3">Origem / Tags</th>
-                <th className="px-4 py-3 text-right">Ações</th>
+                <th className="whitespace-nowrap px-5 py-3.5">Contato</th>
+                <th className="whitespace-nowrap px-5 py-3.5">E-mail</th>
+                <th className="whitespace-nowrap px-5 py-3.5">Telefone</th>
+                <th className="whitespace-nowrap px-5 py-3.5">Origem / Tags</th>
+                <th className="whitespace-nowrap px-5 py-3.5 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
               {filtered.map((c) => {
-                const isWa = c.channel === "whatsapp";
-                const isIg = c.channel === "instagram" || Boolean(c.igsid);
+                const resolvedOrigin = resolveContactOrigin({
+                  origin: c.origin,
+                  channel: c.channel,
+                  igsid: c.igsid,
+                  phone_number: c.phone_number,
+                });
+                const isWa = c.channel === "whatsapp" || resolvedOrigin === "whatsapp";
+                const isIg = c.channel === "instagram" || Boolean(c.igsid) || resolvedOrigin === "instagram";
+                const isSite = resolvedOrigin === "site" || c.channel === "webchat";
                 const label = c.name || (c.username ? `@${c.username}` : formatPhone(c.phone_number));
                 const archived = isContactArchived(c);
                 const canManage = isAdmin || !c.owner_user_id || c.owner_user_id === currentUserId;
+                const actionIconBtn =
+                  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition";
                 return (
                   <tr key={c.id} className="hover:bg-zinc-50/80">
-                    <td className="px-4 py-3">
+                    <td className="whitespace-nowrap px-5 py-3.5">
                       <div className="flex items-center gap-3">
                         <div className="relative shrink-0">
                           {c.profile_pic ? (
@@ -567,18 +581,28 @@ export function ContactsManager({
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-zinc-900 truncate max-w-[200px]">{label}</div>
-                          <div className="text-xs text-zinc-500 truncate max-w-[200px]">
+                          <div
+                            className="max-w-[260px] truncate whitespace-nowrap font-semibold text-zinc-900"
+                            title={label}
+                          >
+                            {label}
+                          </div>
+                          <div
+                            className="max-w-[260px] truncate whitespace-nowrap text-xs text-zinc-500"
+                            title={[c.company, c.username ? `@${c.username}` : null].filter(Boolean).join(" · ") || undefined}
+                          >
                             {[c.company, c.username ? `@${c.username}` : null].filter(Boolean).join(" · ") || "—"}
                           </div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-xs text-zinc-600">{c.email || "—"}</td>
-                    <td className="px-4 py-3 text-xs font-mono text-zinc-700">{formatPhone(c.phone_number)}</td>
-                    <td className="px-4 py-3">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-1">
+                    <td className="whitespace-nowrap px-5 py-3.5 text-xs text-zinc-600">{c.email || "—"}</td>
+                    <td className="whitespace-nowrap px-5 py-3.5 font-mono text-xs tabular-nums text-zinc-700">
+                      {formatPhone(c.phone_number)}
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <OriginBadge
                             origin={c.origin}
                             channel={c.channel}
@@ -586,12 +610,12 @@ export function ContactsManager({
                             phoneNumber={c.phone_number}
                           />
                           {isWorkspaceMode && c.workspace_id && (companyNameById[c.workspace_id] || ownershipOptions?.companyNamesById?.[c.workspace_id]) && (
-                            <span className="inline-block rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                            <span className="inline-block whitespace-nowrap rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
                               {companyNameById[c.workspace_id] || ownershipOptions?.companyNamesById?.[c.workspace_id]}
                             </span>
                           )}
                           {c.lead_source && (
-                            <span className="inline-block rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
+                            <span className="inline-block whitespace-nowrap rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
                               {c.lead_source}
                             </span>
                           )}
@@ -599,31 +623,54 @@ export function ContactsManager({
                         <TagEditor id={c.id} tags={c.tags ?? []} />
                       </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1">
+                    <td className="whitespace-nowrap px-5 py-3.5">
+                      <div className="flex items-center justify-end gap-2">
+                        {/* Ação de canal (somente ícone para WhatsApp, Instagram, Site/Webchat e demais canais) */}
                         <button
                           type="button"
                           onClick={() => openWaModal(c)}
                           title="Enviar mensagem no WhatsApp"
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                          aria-label="Enviar mensagem no WhatsApp"
+                          className={`${actionIconBtn} border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400`}
                         >
-                          <Send className="h-3.5 w-3.5" />
-                          <span className="hidden lg:inline">WhatsApp</span>
+                          <WhatsAppIcon className="h-4 w-4" />
                         </button>
+                        {isIg && (
+                          <Link
+                            href={toTenantHref("/app/inbox?channel=instagram", activeSlug)}
+                            title="Abrir conversa no Instagram"
+                            aria-label="Abrir conversa no Instagram"
+                            className={`${actionIconBtn} border-pink-200 bg-pink-50 text-pink-600 hover:bg-pink-100 dark:border-pink-500/30 dark:bg-pink-500/15 dark:text-pink-400`}
+                          >
+                            <InstagramIcon className="h-4 w-4" />
+                          </Link>
+                        )}
+                        {isSite && !isWa && !isIg && (
+                          <Link
+                            href={toTenantHref("/app/inbox?channel=webchat", activeSlug)}
+                            title="Abrir atendimento do Site / Webchat"
+                            aria-label="Abrir atendimento do Site / Webchat"
+                            className={`${actionIconBtn} border-violet-200 bg-violet-50 text-violet-600 hover:bg-violet-100 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-400`}
+                          >
+                            <Globe className="h-4 w-4" />
+                          </Link>
+                        )}
                         <Link
-                          href={`/app/contacts/${c.id}`}
+                          href={toTenantHref(`/app/contacts/${c.id}`, activeSlug)}
                           title="Visão 360° do cliente"
-                          className="rounded-lg border border-brand-200 bg-brand-50 p-1.5 text-brand-700 hover:bg-brand-100"
+                          aria-label="Visão 360° do cliente"
+                          className={`${actionIconBtn} border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-500/30 dark:bg-brand-500/15 dark:text-brand-400`}
                         >
-                          <UserRound className="h-3.5 w-3.5" />
+                          <UserRound className="h-4 w-4" />
                         </Link>
                         <button
                           type="button"
                           onClick={() => setViewContact(c)}
                           title="Visualizar detalhes"
-                          className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
+                          aria-label="Visualizar detalhes"
+                          className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100`}
                         >
-                          <Eye className="h-3.5 w-3.5" />
+                          <Eye className="h-4 w-4" />
                         </button>
                         {canManage && !archived && (
                           <>
@@ -634,17 +681,19 @@ export function ContactsManager({
                                 setTransferTargetId(teamMembers.find((m) => m.user_id !== c.owner_user_id)?.user_id ?? teamMembers[0]?.user_id ?? "");
                               }}
                               title="Transferir contato para outro profissional"
-                              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
+                              aria-label="Transferir contato para outro profissional"
+                              className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100`}
                             >
-                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                              <ArrowRightLeft className="h-4 w-4" />
                             </button>
                             <button
                               type="button"
                               onClick={() => openEdit(c)}
                               title="Editar contato"
-                              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
+                              aria-label="Editar contato"
+                              className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100`}
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil className="h-4 w-4" />
                             </button>
                             <RevokeWhatsappAccessButton
                               contactId={c.id}
@@ -666,9 +715,10 @@ export function ContactsManager({
                               disabled={isPending}
                               onClick={() => handleArchive(c, true)}
                               title="Arquivar contato"
-                              className="rounded-lg border border-amber-200 bg-amber-50 p-1.5 text-amber-700 hover:bg-amber-100"
+                              aria-label="Arquivar contato"
+                              className={`${actionIconBtn} border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}
                             >
-                              <Archive className="h-3.5 w-3.5" />
+                              <Archive className="h-4 w-4" />
                             </button>
                           </>
                         )}
@@ -678,9 +728,10 @@ export function ContactsManager({
                             disabled={isPending}
                             onClick={() => handleArchive(c, false)}
                             title="Restaurar contato"
-                            className="rounded-lg border border-emerald-200 bg-emerald-50 p-1.5 text-emerald-700 hover:bg-emerald-100"
+                            aria-label="Restaurar contato"
+                            className={`${actionIconBtn} border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}
                           >
-                            <ArchiveRestore className="h-3.5 w-3.5" />
+                            <ArchiveRestore className="h-4 w-4" />
                           </button>
                         )}
                         {isAdmin && archived && (
@@ -689,9 +740,10 @@ export function ContactsManager({
                             disabled={isPending}
                             onClick={() => handleDelete(c)}
                             title="Excluir contato permanentemente"
-                            className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                            aria-label="Excluir contato permanentemente"
+                            className={`${actionIconBtn} border-red-200 bg-red-50 text-red-600 hover:bg-red-100`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         )}
                       </div>

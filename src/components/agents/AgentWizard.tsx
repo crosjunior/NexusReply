@@ -60,7 +60,7 @@ export function AgentWizard({
   const [enableCalendar, setEnableCalendar] = useState(calendars.length > 0);
   const [calendarId, setCalendarId] = useState(calendars[0]?.id || "");
   const [instructions, setInstructions] = useState(
-    "Responda de forma ágil, empática e prestativa. Quando o cliente tiver dúvidas de valores ou prazos, consulte a base de conhecimento. Sempre convide para agendar uma reunião ou falar com um consultor humano se necessário."
+    "Responda de forma ágil, empática e prestativa. Quando o cliente tiver dúvidas de valores ou prazos, consulte a base de conhecimento. Convide para agendar uma reunião quando houver interesse real, mas se o cliente ignorar a agenda e fizer outras perguntas, não insista — responda apenas às dúvidas dele e só retome a agenda se ele mencionar valores, agendamento ou pedir para conversar com alguém."
   );
 
   // Inline Knowledge Base Creation State

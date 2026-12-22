@@ -3,6 +3,8 @@ export const ACTIVE_SLUG_COOKIE = "nx_active_slug";
 
 export const RESERVED_SLUGS = new Set([
   "app",
+  "dashboard",
+  "agendar",
   "login",
   "api",
   "auth",

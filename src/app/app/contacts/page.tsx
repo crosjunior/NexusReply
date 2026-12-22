@@ -13,7 +13,7 @@ const CONTACT_LIST_COLUMNS =
   "id, workspace_id, channel, origin, username, name, email, phone_number, igsid, wa_jid, profile_pic, company, birth_date, address, lead_source, social_links, interest, responsible, owner_user_id, lead_status, deleted_at, notes, tags, fields, wa_trusted_until, wa_revoked_at, wa_access_requested_at, last_interaction_at, created_at";
 
 export default async function ContactsPage() {
-  const [{ user, workspaceId }, ctx] = await Promise.all([requireSession(), getCrmContext()]);
+  const [{ user, workspaceId, activeSlug }, ctx] = await Promise.all([requireSession(), getCrmContext()]);
   const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [workspaceId];
   const isWorkspaceMode = ctx.viewMode === "workspace";
   const db = admin();
@@ -84,6 +84,7 @@ export default async function ContactsPage() {
       ownershipOptions={ownershipOptions}
       isWorkspaceMode={isWorkspaceMode}
       companyNameById={ctx.companyNameById}
+      activeSlug={activeSlug}
     />
   );
 }

@@ -338,6 +338,12 @@ export async function handleInstagramAiReply(opts: {
       portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
       queueNames: customerIdentity.queues.map((q) => q.name),
       qualificationSection,
+      channel: "instagram",
+      historyText: history
+        .filter((h) => h.role === "user")
+        .map((h) => h.content)
+        .join(" "),
+      recentMessages: history,
     });
     if (igRouting.areas.length > 1) {
       prompt += `\n\n[MODO ORQUESTRADOR MULTI-ÁREA]\nEste canal atende múltiplas áreas: ${igRouting.areas.join(", ")}.\nIdentifique o interesse do usuário (commercial = vendas/comercial/lead; relationship = pós-venda/suporte/cliente B2B; public = público geral/dúvidas/informações). Quando identificar claramente a área, inclua ao final da resposta exatamente a tag oculta [[ROUTE:commercial]], [[ROUTE:relationship]] ou [[ROUTE:public]].`;

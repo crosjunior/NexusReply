@@ -1,7 +1,8 @@
 import { after } from "next/server";
 import Link from "next/link";
-import { BellRing, Ticket } from "lucide-react";
+import { BellRing, Lock, Ticket } from "lucide-react";
 import { getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { isAnyWorkspaceModuleEnabled, isWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import { canAccessTicketEmpreendimento, getTicketEmpreendimentoScope } from "@/lib/crm/tickets-server";
 import { canMutateCompany } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
@@ -17,6 +18,34 @@ export const dynamic = "force-dynamic";
 export default async function TicketsPage() {
   const ctx = await getCrmContext();
   const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
+  const relationshipEnabled =
+    ctx.viewMode === "workspace"
+      ? await isAnyWorkspaceModuleEnabled(scopeIds, "relationship")
+      : await isWorkspaceModuleEnabled(ctx.workspaceId, "relationship");
+
+  if (!relationshipEnabled) {
+    return (
+      <div className="mx-auto max-w-3xl p-4 sm:p-8">
+        <div className="card p-8 text-center space-y-3">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-500">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h1 className="text-lg font-bold text-zinc-900">Módulo de Relacionamento desativado</h1>
+          <p className="text-sm text-zinc-500">
+            As funcionalidades de Chamados &amp; SLA e gestão de demandas a lojistas/empresários não estão habilitadas para esta empresa no momento.
+          </p>
+          {ctx.isSuperAdmin && (
+            <div className="pt-2">
+              <Link href="/app/admin/modules" className="btn-primary text-xs">
+                Gerenciar módulos no Console Global
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   after(() => {
     void ensureCrmDefaults(ctx.workspaceId);
     void checkWorkspaceSlas(ctx.workspaceId);

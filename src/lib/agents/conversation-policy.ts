@@ -14,6 +14,34 @@ export interface AgentKnowledgeBasePolicy {
   fallbackWhenMissing: string;
 }
 
+export type IgnoredQuestionBehaviorMode =
+  | "pause_until_trigger"
+  | "retry_once_then_pause"
+  | "soft_contextual_nudge";
+
+export interface AgentIgnoredQuestionPolicy {
+  /** Ativa a proteção anti-insistência quando o lead/visitante ignora uma pergunta ou oferta anterior. */
+  enabled: boolean;
+  /** Comportamento adotado quando o visitante ignora uma oferta/pergunta e inicia outras perguntas. */
+  mode: IgnoredQuestionBehaviorMode;
+  /** Máximo de menções/ofertas consecutivas de agenda antes de pausar (padrão: 1). */
+  maxConsecutiveOffers: number;
+  /** Pausar oferta de agenda/reunião quando o lead mudar de assunto para outras perguntas. */
+  pauseSchedulingOnTopicShift: boolean;
+  /** Evitar repetir outras perguntas proativas ignoradas pelo cliente. */
+  avoidRepeatingIgnoredQuestions: boolean;
+  /** Gatilhos de valores/preços/condições comerciais que reativam a oferta de agenda. */
+  reactivationValueKeywords: string[];
+  /** Gatilhos de agenda/reunião/marcação que reativam a oferta de agenda. */
+  reactivationScheduleKeywords: string[];
+  /** Gatilhos de falar com alguém/consultor/equipe comercial que reativam a oferta. */
+  reactivationHumanKeywords: string[];
+  /** Palavras-chave extras personalizadas pelo administrador para reativar a oferta. */
+  customReactivationKeywords: string[];
+  /** Orientação adicional livre do administrador sobre como reagir quando uma pergunta é ignorada. */
+  customInstruction: string;
+}
+
 export interface AgentFormattingPolicy {
   /** Remover símbolos crus de markdown (**, *, #) antes de exibir. */
   stripRawMarkdownSymbols: boolean;
@@ -72,6 +100,8 @@ export interface AgentConversationPolicy {
   knowledgeBase: AgentKnowledgeBasePolicy;
   /** Preferências de formatação visual no chat web e Inbox. */
   formatting: AgentFormattingPolicy;
+  /** Política anti-insistência: como agir quando o lead/visitante ignora uma pergunta ou oferta de agenda. */
+  ignoredQuestionPolicy: AgentIgnoredQuestionPolicy;
 }
 
 export const DEFAULT_KNOWLEDGE_BASE_POLICY: AgentKnowledgeBasePolicy = {
@@ -86,6 +116,77 @@ export const DEFAULT_FORMATTING_POLICY: AgentFormattingPolicy = {
   boldClientName: true,
   autoBulletMultipleOptions: true,
   highlightKeywordsColor: "#2563EB",
+};
+
+export const DEFAULT_IGNORED_QUESTION_POLICY: AgentIgnoredQuestionPolicy = {
+  enabled: true,
+  mode: "pause_until_trigger",
+  maxConsecutiveOffers: 1,
+  pauseSchedulingOnTopicShift: true,
+  avoidRepeatingIgnoredQuestions: true,
+  reactivationValueKeywords: [
+    "valor",
+    "valores",
+    "preço",
+    "preços",
+    "quanto custa",
+    "aluguel",
+    "cdu",
+    "custo de ocupação",
+    "orçamento",
+    "investimento",
+    "condições comerciais",
+    "condição comercial",
+    "proposta",
+    "negociação",
+    "tabela",
+  ],
+  reactivationScheduleKeywords: [
+    "agenda",
+    "agendar",
+    "agendamento",
+    "reunião",
+    "reuniao",
+    "marcar reunião",
+    "marcar visita",
+    "marcar horário",
+    "marcação",
+    "horários disponíveis",
+    "horário disponível",
+    "opções de horário",
+    "horário da reunião",
+    "visita presencial",
+    "videochamada",
+    "call",
+    "remarcar",
+    "reagendar",
+  ],
+  reactivationHumanKeywords: [
+    "conversar com alguém",
+    "falar com alguém",
+    "falar com alguem",
+    "conversar com alguem",
+    "alguém da equipe",
+    "equipe comercial",
+    "time comercial",
+    "falar com o comercial",
+    "falar com comercial",
+    "consultor",
+    "executivo",
+    "vendedor",
+    "especialista",
+    "atendente",
+    "humano",
+    "ligação",
+  ],
+  customReactivationKeywords: [],
+  customInstruction: "",
+};
+
+export const IGNORED_QUESTION_MODE_LABELS: Record<IgnoredQuestionBehaviorMode, string> = {
+  pause_until_trigger: "Pausar imediatamente até acionar gatilho (Recomendado)",
+  retry_once_then_pause: "Lembrar 1 vez com leveza e depois pausar",
+  soft_contextual_nudge: "Nunca repetir; seguir apenas no novo assunto do visitante",
 };
 
 export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
@@ -211,6 +312,13 @@ export const DEFAULT_CONVERSATION_POLICY: AgentConversationPolicy = {
   ],
   knowledgeBase: { ...DEFAULT_KNOWLEDGE_BASE_POLICY },
   formatting: { ...DEFAULT_FORMATTING_POLICY },
+  ignoredQuestionPolicy: {
+    ...DEFAULT_IGNORED_QUESTION_POLICY,
+    reactivationValueKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.reactivationValueKeywords],
+    reactivationScheduleKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.reactivationScheduleKeywords],
+    reactivationHumanKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.reactivationHumanKeywords],
+    customReactivationKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.customReactivationKeywords],
+  },
 };
 
 function sanitizeKeywordList(raw: unknown, fallback: string[]): string[] {
@@ -249,7 +357,25 @@ function cloneDefaultPolicy(): AgentConversationPolicy {
     highlightKeywords: [...DEFAULT_CONVERSATION_POLICY.highlightKeywords],
     knowledgeBase: { ...DEFAULT_KNOWLEDGE_BASE_POLICY },
     formatting: { ...DEFAULT_FORMATTING_POLICY },
+    ignoredQuestionPolicy: {
+      ...DEFAULT_IGNORED_QUESTION_POLICY,
+      reactivationValueKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.reactivationValueKeywords],
+      reactivationScheduleKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.reactivationScheduleKeywords],
+      reactivationHumanKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.reactivationHumanKeywords],
+      customReactivationKeywords: [...DEFAULT_IGNORED_QUESTION_POLICY.customReactivationKeywords],
+    },
   };
+}
+
+function normalizeIgnoredQuestionMode(raw: unknown): IgnoredQuestionBehaviorMode {
+  if (
+    raw === "pause_until_trigger" ||
+    raw === "retry_once_then_pause" ||
+    raw === "soft_contextual_nudge"
+  ) {
+    return raw;
+  }
+  return DEFAULT_IGNORED_QUESTION_POLICY.mode;
 }
 
 /**
@@ -297,6 +423,12 @@ export function normalizeConversationPolicyInput(
     nestedPolicy.formatting && typeof nestedPolicy.formatting === "object"
       ? (nestedPolicy.formatting as Record<string, unknown>)
       : {};
+  const rawIgnored =
+    nestedPolicy.ignoredQuestionPolicy && typeof nestedPolicy.ignoredQuestionPolicy === "object"
+      ? (nestedPolicy.ignoredQuestionPolicy as Record<string, unknown>)
+      : nestedPolicy.ignored_question_policy && typeof nestedPolicy.ignored_question_policy === "object"
+        ? (nestedPolicy.ignored_question_policy as Record<string, unknown>)
+        : {};
 
   const pickBool = (val: unknown, fallback: boolean) => (typeof val === "boolean" ? val : fallback);
   const pickStr = (val: unknown, fallback: string) =>
@@ -411,6 +543,43 @@ export function normalizeConversationPolicyInput(
       ),
       highlightKeywordsColor: safeHexColor,
     },
+    ignoredQuestionPolicy: {
+      enabled: pickBool(rawIgnored.enabled, DEFAULT_IGNORED_QUESTION_POLICY.enabled),
+      mode: normalizeIgnoredQuestionMode(rawIgnored.mode),
+      maxConsecutiveOffers: clampNumber(
+        rawIgnored.maxConsecutiveOffers,
+        DEFAULT_IGNORED_QUESTION_POLICY.maxConsecutiveOffers,
+        1,
+        3,
+      ),
+      pauseSchedulingOnTopicShift: pickBool(
+        rawIgnored.pauseSchedulingOnTopicShift,
+        DEFAULT_IGNORED_QUESTION_POLICY.pauseSchedulingOnTopicShift,
+      ),
+      avoidRepeatingIgnoredQuestions: pickBool(
+        rawIgnored.avoidRepeatingIgnoredQuestions,
+        DEFAULT_IGNORED_QUESTION_POLICY.avoidRepeatingIgnoredQuestions,
+      ),
+      reactivationValueKeywords: sanitizeKeywordList(
+        rawIgnored.reactivationValueKeywords,
+        DEFAULT_IGNORED_QUESTION_POLICY.reactivationValueKeywords,
+      ),
+      reactivationScheduleKeywords: sanitizeKeywordList(
+        rawIgnored.reactivationScheduleKeywords,
+        DEFAULT_IGNORED_QUESTION_POLICY.reactivationScheduleKeywords,
+      ),
+      reactivationHumanKeywords: sanitizeKeywordList(
+        rawIgnored.reactivationHumanKeywords,
+        DEFAULT_IGNORED_QUESTION_POLICY.reactivationHumanKeywords,
+      ),
+      customReactivationKeywords: sanitizeOptionalKeywordList(
+        rawIgnored.customReactivationKeywords,
+      ),
+      customInstruction:
+        typeof rawIgnored.customInstruction === "string"
+          ? rawIgnored.customInstruction.trim()
+          : DEFAULT_IGNORED_QUESTION_POLICY.customInstruction,
+    },
   };
 }
 
@@ -458,6 +627,18 @@ export function exportConversationPolicyJson(policy: AgentConversationPolicy): R
         meetingSuggestion: policy.financialMeetingSuggestion,
         closingRatingPrompt: policy.closingRatingPrompt,
         ratingThanks: policy.ratingThanks,
+      },
+      ignoredQuestionPolicy: {
+        enabled: policy.ignoredQuestionPolicy.enabled,
+        mode: policy.ignoredQuestionPolicy.mode,
+        maxConsecutiveOffers: policy.ignoredQuestionPolicy.maxConsecutiveOffers,
+        pauseSchedulingOnTopicShift: policy.ignoredQuestionPolicy.pauseSchedulingOnTopicShift,
+        avoidRepeatingIgnoredQuestions: policy.ignoredQuestionPolicy.avoidRepeatingIgnoredQuestions,
+        reactivationValueKeywords: policy.ignoredQuestionPolicy.reactivationValueKeywords,
+        reactivationScheduleKeywords: policy.ignoredQuestionPolicy.reactivationScheduleKeywords,
+        reactivationHumanKeywords: policy.ignoredQuestionPolicy.reactivationHumanKeywords,
+        customReactivationKeywords: policy.ignoredQuestionPolicy.customReactivationKeywords,
+        customInstruction: policy.ignoredQuestionPolicy.customInstruction,
       },
     },
   };
@@ -553,6 +734,13 @@ export interface LeadIdentityState {
 
 export type ReplyLengthMode = "default" | "detailed" | "concise";
 
+export type ReactivationTriggerCategory = "values" | "schedule" | "human" | "custom" | null;
+
+export interface ConversationMessageTurn {
+  role: "user" | "assistant" | string;
+  content: string;
+}
+
 export interface TurnPolicyEvaluation {
   lengthMode: ReplyLengthMode;
   maxChars: number;
@@ -562,6 +750,20 @@ export interface TurnPolicyEvaluation {
   needsName: boolean;
   needsCompanyOrEmail: boolean;
   missingFields: Array<"nome" | "empresa ou segmento" | "e-mail">;
+  /** O assistente já ofereceu agenda/horários anteriormente nesta conversa. */
+  assistantPreviouslyOfferedScheduling: boolean;
+  /** Quantas ofertas consecutivas de agenda ocorreram sem resposta sobre agenda. */
+  consecutiveSchedulingOffersCount: number;
+  /** O visitante ignorou a oferta anterior e iniciou outras perguntas/assuntos. */
+  userShiftedTopicIgnoringOffer: boolean;
+  /** O visitante acionou um gatilho de retomada (valores, agenda, falar com alguém ou personalizado). */
+  reactivationTriggered: boolean;
+  /** Categoria do gatilho acionado nesta mensagem, se houver. */
+  matchedReactivationCategory: ReactivationTriggerCategory;
+  /** Quando true, o runtime bloqueia oferta de agenda/horários neste turno. */
+  suppressSchedulingOffer: boolean;
+  /** Quando true, o visitante ignorou a pergunta anterior do bot e fez uma nova pergunta em outro tema. */
+  ignoredPreviousQuestion: boolean;
 }
 
 // Palavras curtas de encerramento que só encerram se não vierem seguidas de nova pergunta/pedido
@@ -602,11 +804,302 @@ export function detectClosingIntent(userMessage: string, policy: AgentConversati
   return norm.length <= 45;
 }
 
+const ASSISTANT_SCHEDULING_CONFIRMATION_RE =
+  /\b(?:reuniao (?:foi )?(?:agendada|confirmada|cancelada)|convite enviado para|sua reuniao esta registrada)\b/i;
+
+const ASSISTANT_SCHEDULING_OFFER_RE =
+  /\b(?:reuniao comercial|agendar (?:uma |a |nossa )?reuniao|marcar (?:uma |a |nossa )?(?:reuniao|conversa|visita|call|videochamada)|opcoes de horario|horarios disponiveis|qual(?: dessas)? opcoes de horario|qual horario|melhor horario|funciona melhor para voce|fica melhor para voce|videochamada ou visita presencial|visita presencial ou videochamada)\b/i;
+
+const DIRECT_SLOT_ANSWER_RE =
+  /(?:\b(?:as|às)\s*\d{1,2}(?:h|:\d{2})\b|\b\d{1,2}h(?:\d{2})?\b|\b(?:opcao|opção)\s*[1-4]\b|\b(?:segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|amanha|amanhã)\b.{0,24}\b(?:\d{1,2}|manha|manhã|tarde)\b)/i;
+
+const SHORT_AFFIRMATIVE_RE =
+  /^(?:sim|claro|pode ser|fechado|combinado|com certeza|vamos|perfeito|ok|tudo bem|esta correto|está correto|correto|quero|quero sim|pode agendar|pode marcar|videochamada|presencial|visita presencial)[!.,\s]*$/i;
+
+const NEW_QUESTION_SIGNAL_RE =
+  /\?|^(?:qual|quais|quanto|quantos|quantas|quando|onde|como|existe|existem|tem|ha|há|possui|ja|já|qual e|qual é|me diga|me informe|gostaria de saber|queria saber|pode informar|voces tem|vocês têm)\b/i;
+
+function isAssistantSchedulingOffer(content: string): boolean {
+  const norm = normalizeMatchText(content);
+  if (!norm) return false;
+  if (ASSISTANT_SCHEDULING_CONFIRMATION_RE.test(norm)) return false;
+  return ASSISTANT_SCHEDULING_OFFER_RE.test(norm);
+}
+
+function isUserDirectlyAnsweringScheduling(
+  userMessage: string,
+  lastAssistantMessage: string | null,
+): boolean {
+  const clean = userMessage.trim();
+  if (!clean) return false;
+  const norm = normalizeMatchText(clean);
+
+  // Escolha explícita de dia/horário ou opção numerada (ex.: "terça às 14h", "opção 2")
+  if (DIRECT_SLOT_ANSWER_RE.test(clean) && !/\bfuncionamento\b|\babre\b|\bfecha\b|\bestacionamento\b/i.test(norm)) {
+    return true;
+  }
+
+  if (!lastAssistantMessage) return false;
+  const normLastAssistant = normalizeMatchText(lastAssistantMessage);
+  const lastWasSchedulingOrInviteEmail =
+    isAssistantSchedulingOffer(lastAssistantMessage) ||
+    /\b(?:convite|enviar o convite|email esta correto|e-mail esta correto)\b/i.test(normLastAssistant);
+
+  if (!lastWasSchedulingOrInviteEmail) return false;
+
+  // Confirmação curta direta em resposta imediata à oferta de agenda / confirmação de e-mail
+  if (SHORT_AFFIRMATIVE_RE.test(norm)) return true;
+
+  // Fornecimento de e-mail logo após o bot pedir/confirmar e-mail do convite
+  if (
+    /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(clean) &&
+    /\b(?:convite|e-?mail)\b/i.test(normLastAssistant)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function matchReactivationTrigger(
+  normUserMsg: string,
+  cfg: AgentIgnoredQuestionPolicy,
+): { category: Exclude<ReactivationTriggerCategory, null>; keyword: string } | null {
+  const groups: Array<{
+    category: Exclude<ReactivationTriggerCategory, null>;
+    list: string[];
+  }> = [
+    { category: "schedule", list: cfg.reactivationScheduleKeywords },
+    { category: "values", list: cfg.reactivationValueKeywords },
+    { category: "human", list: cfg.reactivationHumanKeywords },
+    { category: "custom", list: cfg.customReactivationKeywords },
+  ];
+
+  for (const group of groups) {
+    for (const rawKw of group.list) {
+      if (containsKeyword(normUserMsg, [rawKw])) {
+        return { category: group.category, keyword: rawKw };
+      }
+    }
+  }
+  return null;
+}
+
+export function formatReactivationTriggersSummary(cfg: AgentIgnoredQuestionPolicy): string {
+  const parts: string[] = [];
+  if (cfg.reactivationValueKeywords.length > 0) {
+    parts.push(`valores/preços (${cfg.reactivationValueKeywords.slice(0, 5).join(", ")})`);
+  }
+  if (cfg.reactivationScheduleKeywords.length > 0) {
+    parts.push(`agenda/reunião (${cfg.reactivationScheduleKeywords.slice(0, 5).join(", ")})`);
+  }
+  if (cfg.reactivationHumanKeywords.length > 0) {
+    parts.push(`falar com alguém (${cfg.reactivationHumanKeywords.slice(0, 4).join(", ")})`);
+  }
+  if (cfg.customReactivationKeywords.length > 0) {
+    parts.push(`gatilhos personalizados (${cfg.customReactivationKeywords.slice(0, 5).join(", ")})`);
+  }
+  return parts.length > 0
+    ? parts.join("; ")
+    : "valores/preços, agendamento/reunião ou solicitação para conversar com alguém";
+}
+
+/**
+ * Gera texto claro em português resumindo a política anti-insistência configurada,
+ * usado tanto na prévia do Admin (AgentEditor) quanto para inserção rápida nas instruções do agente.
+ */
+export function buildIgnoredQuestionInstructionBlock(cfg: AgentIgnoredQuestionPolicy): string {
+  if (!cfg.enabled) {
+    return "Política anti-insistência desativada: o agente segue normalmente as instruções principais.";
+  }
+
+  const triggersSummary = formatReactivationTriggersSummary(cfg);
+  const modeLine =
+    cfg.mode === "pause_until_trigger"
+      ? "Se o visitante/lead ignorar uma oferta de agenda ou pergunta anterior e iniciar outras perguntas, PARE imediatamente de mencionar agenda/reunião ou repetir a pergunta ignorada. Responda apenas às novas dúvidas com cordialidade."
+      : cfg.mode === "retry_once_then_pause"
+        ? "Se o visitante/lead ignorar uma oferta de agenda, você pode fazer no máximo 1 lembrete breve e gentil; se ele continuar mudando de assunto, PARE de mencionar agenda/reunião e responda apenas às dúvidas dele."
+        : "Se o visitante/lead ignorar uma pergunta ou oferta anterior e mudar de assunto, NUNCA repita a pergunta ignorada nem insista na agenda; conduza a conversa apenas sobre o novo assunto trazido por ele.";
+
+  const lines = [
+    "REGRA DE COMPORTAMENTO QUANDO O CLIENTE IGNORA UMA PERGUNTA (ANTI-INSISTÊNCIA):",
+    `- ${modeLine}`,
+  ];
+
+  if (cfg.pauseSchedulingOnTopicShift) {
+    lines.push(
+      `- Só volte a falar de agenda, reunião ou horários disponíveis se o cliente acionar um destes gatilhos: ${triggersSummary}.`,
+    );
+  }
+  if (cfg.avoidRepeatingIgnoredQuestions) {
+    lines.push(
+      `- Nunca encerre todas as mensagens repetindo a mesma pergunta que o cliente já deixou sem resposta.`,
+    );
+  }
+  if (cfg.customInstruction.trim()) {
+    lines.push(`- Orientação adicional do administrador: ${cfg.customInstruction.trim()}`);
+  }
+
+  return lines.join("\n");
+}
+
+function detectIgnoredQuestionState(opts: {
+  policy: AgentConversationPolicy;
+  userMessage: string;
+  recentMessages?: ConversationMessageTurn[];
+  isClosing: boolean;
+}): {
+  assistantPreviouslyOfferedScheduling: boolean;
+  consecutiveSchedulingOffersCount: number;
+  userShiftedTopicIgnoringOffer: boolean;
+  reactivationTriggered: boolean;
+  matchedReactivationCategory: ReactivationTriggerCategory;
+  suppressSchedulingOffer: boolean;
+  ignoredPreviousQuestion: boolean;
+} {
+  const cfg = opts.policy.ignoredQuestionPolicy;
+  const empty = {
+    assistantPreviouslyOfferedScheduling: false,
+    consecutiveSchedulingOffersCount: 0,
+    userShiftedTopicIgnoringOffer: false,
+    reactivationTriggered: false,
+    matchedReactivationCategory: null as ReactivationTriggerCategory,
+    suppressSchedulingOffer: false,
+    ignoredPreviousQuestion: false,
+  };
+
+  if (!cfg.enabled || opts.isClosing) return empty;
+  const rawHistory = Array.isArray(opts.recentMessages) ? opts.recentMessages : [];
+  if (rawHistory.length === 0) return empty;
+
+  const normCurrent = normalizeMatchText(opts.userMessage);
+  // Remove a mensagem atual caso o chamador já a tenha incluído ao final de recentMessages
+  const priorMessages = [...rawHistory];
+  const tail = priorMessages[priorMessages.length - 1];
+  if (tail && tail.role === "user" && normalizeMatchText(tail.content) === normCurrent) {
+    priorMessages.pop();
+  }
+  if (priorMessages.length === 0) return empty;
+
+  // Considera janela recente de até 14 mensagens anteriores
+  const windowMsgs = priorMessages.slice(-14);
+  const lastAssistantMsg =
+    [...windowMsgs].reverse().find((m) => m.role === "assistant")?.content ?? null;
+
+  // Verifica se o visitante está acionando um gatilho explícito ou respondendo diretamente à agenda
+  const matchedTrigger = matchReactivationTrigger(normCurrent, cfg);
+  const directSchedulingAnswer = isUserDirectlyAnsweringScheduling(
+    opts.userMessage,
+    lastAssistantMsg,
+  );
+  const reactivationTriggered = Boolean(matchedTrigger || directSchedulingAnswer);
+  const matchedReactivationCategory: ReactivationTriggerCategory = matchedTrigger
+    ? matchedTrigger.category
+    : directSchedulingAnswer
+      ? "schedule"
+      : null;
+
+  // Inspeciona o histórico anterior para saber se o bot já ofereceu agenda e não foi confirmado
+  let lastSchedulingOfferIdx = -1;
+  for (let i = windowMsgs.length - 1; i >= 0; i--) {
+    const m = windowMsgs[i];
+    if (m.role === "assistant") {
+      if (ASSISTANT_SCHEDULING_CONFIRMATION_RE.test(normalizeMatchText(m.content))) {
+        // Reunião já foi confirmada/cancelada depois — reinicia contagem
+        break;
+      }
+      if (isAssistantSchedulingOffer(m.content)) {
+        lastSchedulingOfferIdx = i;
+        break;
+      }
+    }
+  }
+
+  let consecutiveSchedulingOffersCount = 0;
+  if (lastSchedulingOfferIdx !== -1) {
+    // Conta ofertas de agenda desde a última vez em que o usuário demonstrou interesse explícito em agenda
+    for (let i = lastSchedulingOfferIdx; i >= 0; i--) {
+      const m = windowMsgs[i];
+      if (m.role === "assistant") {
+        if (ASSISTANT_SCHEDULING_CONFIRMATION_RE.test(normalizeMatchText(m.content))) break;
+        if (isAssistantSchedulingOffer(m.content)) {
+          consecutiveSchedulingOffersCount++;
+        }
+      } else if (m.role === "user") {
+        const mNorm = normalizeMatchText(m.content);
+        const userAskedSchedule = containsKeyword(mNorm, cfg.reactivationScheduleKeywords);
+        if (userAskedSchedule) break;
+      }
+    }
+    if (consecutiveSchedulingOffersCount === 0) consecutiveSchedulingOffersCount = 1;
+  }
+
+  const assistantPreviouslyOfferedScheduling = lastSchedulingOfferIdx !== -1;
+
+  // Conta quantos turnos de usuário sem gatilho ocorreram após a última oferta de agenda (incluindo o turno atual)
+  let nonTriggerUserTurnsSinceOffer = 0;
+  if (assistantPreviouslyOfferedScheduling && !reactivationTriggered) {
+    nonTriggerUserTurnsSinceOffer = 1; // turno atual
+    for (let i = lastSchedulingOfferIdx + 1; i < windowMsgs.length; i++) {
+      const m = windowMsgs[i];
+      if (m.role === "user") {
+        const mNorm = normalizeMatchText(m.content);
+        if (!matchReactivationTrigger(mNorm, cfg)) {
+          nonTriggerUserTurnsSinceOffer++;
+        }
+      }
+    }
+  }
+
+  const looksLikeNewQuestionOrTopicShift =
+    NEW_QUESTION_SIGNAL_RE.test(opts.userMessage.trim()) ||
+    (!SHORT_AFFIRMATIVE_RE.test(normCurrent) && normCurrent.length >= 4);
+
+  const userShiftedTopicIgnoringOffer =
+    assistantPreviouslyOfferedScheduling &&
+    !reactivationTriggered &&
+    looksLikeNewQuestionOrTopicShift;
+
+  let suppressSchedulingOffer = false;
+  if (cfg.pauseSchedulingOnTopicShift && userShiftedTopicIgnoringOffer) {
+    if (cfg.mode === "retry_once_then_pause") {
+      // Permite 1 lembrete leve adicional e pausa a partir da 2ª tentativa ou 2ª mudança de assunto
+      const retryThreshold = Math.max(2, cfg.maxConsecutiveOffers + 1);
+      suppressSchedulingOffer =
+        consecutiveSchedulingOffersCount >= retryThreshold || nonTriggerUserTurnsSinceOffer >= 2;
+    } else {
+      // pause_until_trigger e soft_contextual_nudge pausam assim que atinge maxConsecutiveOffers (padrão: 1)
+      suppressSchedulingOffer =
+        consecutiveSchedulingOffersCount >= Math.max(1, cfg.maxConsecutiveOffers);
+    }
+  }
+
+  // Detecta também pergunta genérica ignorada no turno imediatamente anterior do assistente
+  const lastAssistantAskedQuestion = Boolean(lastAssistantMsg && lastAssistantMsg.includes("?"));
+  const ignoredPreviousQuestion =
+    cfg.avoidRepeatingIgnoredQuestions &&
+    lastAssistantAskedQuestion &&
+    !reactivationTriggered &&
+    NEW_QUESTION_SIGNAL_RE.test(opts.userMessage.trim()) &&
+    !SHORT_AFFIRMATIVE_RE.test(normCurrent);
+
+  return {
+    assistantPreviouslyOfferedScheduling,
+    consecutiveSchedulingOffersCount,
+    userShiftedTopicIgnoringOffer,
+    reactivationTriggered,
+    matchedReactivationCategory,
+    suppressSchedulingOffer,
+    ignoredPreviousQuestion,
+  };
+}
+
 export function evaluateTurnPolicy(opts: {
   policy: AgentConversationPolicy;
   userMessage: string;
   lead: LeadIdentityState;
   historyText?: string;
+  recentMessages?: ConversationMessageTurn[];
 }): TurnPolicyEvaluation {
   const { policy, userMessage, lead } = opts;
   const norm = normalizeMatchText(userMessage);
@@ -644,6 +1137,13 @@ export function evaluateTurnPolicy(opts: {
   if (needsCompanyOrEmail && !hasCompany) missingFields.push("empresa ou segmento");
   if (needsCompanyOrEmail && !hasEmail) missingFields.push("e-mail");
 
+  const ignoredState = detectIgnoredQuestionState({
+    policy,
+    userMessage,
+    recentMessages: opts.recentMessages,
+    isClosing,
+  });
+
   return {
     lengthMode,
     maxChars,
@@ -653,6 +1153,7 @@ export function evaluateTurnPolicy(opts: {
     needsName,
     needsCompanyOrEmail,
     missingFields,
+    ...ignoredState,
   };
 }
 
@@ -723,6 +1224,32 @@ export function buildConversationPolicyPromptSection(opts: {
     `3b. QUALIFICAÇÃO ANTES DE OFERECER REUNIÃO (REGRA CRÍTICA): NUNCA ofereça reunião nem liste horários logo nas primeiras mensagens ou quando o lead apenas mencionar o segmento/negócio (ex.: "quero abrir uma cafeteria"). Primeiro cumprimente, apresente brevemente as características das lojas em texto curto (sem texto longo ou detalhado demais) e pergunte de forma natural (1 a 2 perguntas curtas por vez) para entender o real interesse e maturidade do lead: (1) dimensões/metragem desejada e preferência de posicionamento ou piso; (2) se já tem a empresa criada; (3) se já possui outras lojas ou se é a primeira; (4) se possui expectativa de valor/investimento da loja; (5) se já tem plano de negócio/planejamento estruturado e se é algo concreto ou ainda está apenas sondando. SOMENTE após confirmar interesse real e projeto concreto ofereça agendar uma reunião comercial. Se o lead estiver apenas sondando ou por curiosidade, tire as dúvidas com gentileza sem desperdiçar agenda.`,
   );
 
+  // 3c. Proteção anti-insistência (quando o lead/visitante ignora pergunta ou oferta anterior)
+  if (policy.ignoredQuestionPolicy.enabled) {
+    const triggersSummary = formatReactivationTriggersSummary(policy.ignoredQuestionPolicy);
+    if (evaluation.suppressSchedulingOffer) {
+      lines.push(
+        `3c. ⚠️ BLOQUEIO ATIVO ANTI-INSISTÊNCIA NA AGENDA (PRIORIDADE MÁXIMA NESTE TURNO): O cliente já recebeu uma oferta de agenda/reunião anteriormente, ignorou essa oferta e fez outra pergunta sobre um assunto diferente. PROIBIDO mencionar reunião, agenda, horários disponíveis, marcação ou perguntar "qual horário fica melhor" nesta resposta. Responda com simpatia e clareza SOMENTE à pergunta atual do cliente. Só volte a mencionar agenda/reunião em turnos futuros se o cliente acionar explicitamente um destes gatilhos: ${triggersSummary}.${
+          policy.ignoredQuestionPolicy.customInstruction
+            ? ` Orientação do administrador: ${policy.ignoredQuestionPolicy.customInstruction}`
+            : ""
+        }`,
+      );
+    } else if (evaluation.ignoredPreviousQuestion) {
+      lines.push(
+        `3c. ANTI-INSISTÊNCIA EM PERGUNTA IGNORADA: O cliente não respondeu à sua pergunta anterior e trouxe uma nova dúvida. Responda diretamente à nova dúvida com atenção e naturalidade, SEM cobrar nem repetir a pergunta ignorada. Não force agendamento/reunião neste turno a menos que o cliente acione gatilhos como: ${triggersSummary}.${
+          policy.ignoredQuestionPolicy.customInstruction
+            ? ` Orientação do administrador: ${policy.ignoredQuestionPolicy.customInstruction}`
+            : ""
+        }`,
+      );
+    } else {
+      lines.push(
+        `3c. COMPORTAMENTO ANTI-INSISTÊNCIA (PERGUNTAS IGNORADAS & AGENDA): ${buildIgnoredQuestionInstructionBlock(policy.ignoredQuestionPolicy).replace(/\n/g, " ")}`,
+      );
+    }
+  }
+
   // 4. Financeiro / Negociação -> Qualificação antes de reunião
   if (evaluation.isFinancial) {
     lines.push(
@@ -737,9 +1264,15 @@ export function buildConversationPolicyPromptSection(opts: {
         policy.requestRatingOnClose ? ` Solicite uma breve avaliação do atendimento: "${policy.closingRatingPrompt}"` : ""
       }`,
     );
+  } else if (evaluation.suppressSchedulingOffer) {
+    lines.push(
+      policy.alwaysEndWithQuestion
+        ? `5. CONTINUIDADE NATURAL SEM INSISTIR NA AGENDA: Se encerrar com uma pergunta curta, ela DEVE ser exclusivamente ligada à dúvida atual do cliente (ex.: se gostaria de saber algum outro detalhe sobre esse assunto ou sobre o empreendimento). NUNCA repita a pergunta sobre agenda, reunião ou horários que o cliente já ignorou.`
+        : `5. RESPOSTA DIRETA SEM INSISTÊNCIA: Responda apenas à dúvida atual do cliente de forma cordial e objetiva, sem repetir perguntas anteriores nem insistir em agenda/reunião.`,
+    );
   } else if (policy.alwaysEndWithQuestion) {
     lines.push(
-      `5. CONTINUIDADE OBRIGATÓRIA: SEMPRE termine a mensagem com 1 pergunta curta, respeitosa e natural para o cliente continuar a conversa.`,
+      `5. CONTINUIDADE OBRIGATÓRIA: SEMPRE termine a mensagem com 1 pergunta curta, respeitosa e natural relacionada ao assunto atual para o cliente continuar a conversa (sem repetir perguntas já ignoradas pelo cliente).`,
     );
   }
 

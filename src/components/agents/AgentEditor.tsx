@@ -40,6 +40,7 @@ import {
   resolveAgentDivergenceAction,
 } from "@/app/app/agents/consistency-actions";
 import { FieldDivergenceAlert } from "@/components/agents/FieldDivergenceAlert";
+import { IgnoredQuestionPolicyCard } from "@/components/agents/IgnoredQuestionPolicyCard";
 import type {
   AgentConsistencyFieldKey,
   AgentConsistencyInput,
@@ -71,6 +72,7 @@ import {
   normalizeConversationPolicyInput,
   resolveAgentConversationPolicy,
   type AgentConversationPolicy,
+  type AgentIgnoredQuestionPolicy,
 } from "@/lib/agents/conversation-policy";
 import { AREA_META, SERVICE_AREAS, type ServiceArea } from "@/lib/crm/areas";
 
@@ -281,6 +283,9 @@ export function AgentEditor({
   const [highlightKeywordsColor, setHighlightKeywordsColor] = useState(
     initialPolicy.formatting.highlightKeywordsColor,
   );
+  const [ignoredQuestionPolicy, setIgnoredQuestionPolicy] = useState<AgentIgnoredQuestionPolicy>(
+    initialPolicy.ignoredQuestionPolicy,
+  );
   const [showPolicyJsonEditor, setShowPolicyJsonEditor] = useState(false);
   const [policyJsonDraft, setPolicyJsonDraft] = useState("");
   const [policyJsonError, setPolicyJsonError] = useState<string | null>(null);
@@ -325,6 +330,13 @@ export function AgentEditor({
     setBoldClientName(p.formatting.boldClientName);
     setAutoBulletOptions(p.formatting.autoBulletMultipleOptions);
     setHighlightKeywordsColor(p.formatting.highlightKeywordsColor);
+    setIgnoredQuestionPolicy({
+      ...p.ignoredQuestionPolicy,
+      reactivationValueKeywords: [...p.ignoredQuestionPolicy.reactivationValueKeywords],
+      reactivationScheduleKeywords: [...p.ignoredQuestionPolicy.reactivationScheduleKeywords],
+      reactivationHumanKeywords: [...p.ignoredQuestionPolicy.reactivationHumanKeywords],
+      customReactivationKeywords: [...p.ignoredQuestionPolicy.customReactivationKeywords],
+    });
   }
 
   function buildConversationPolicyPayload(): AgentConversationPolicy {
@@ -365,7 +377,30 @@ export function AgentEditor({
           ? highlightKeywordsColor
           : DEFAULT_CONVERSATION_POLICY.formatting.highlightKeywordsColor,
       },
+      ignoredQuestionPolicy: {
+        ...ignoredQuestionPolicy,
+        maxConsecutiveOffers: Math.min(3, Math.max(1, Number(ignoredQuestionPolicy.maxConsecutiveOffers) || 1)),
+        customInstruction: ignoredQuestionPolicy.customInstruction.trim(),
+      },
     };
+  }
+
+  function handleSyncIgnoredQuestionRuleIntoInstructions(ruleBlock: string) {
+    const startMarker = "REGRA DE COMPORTAMENTO QUANDO O CLIENTE IGNORA UMA PERGUNTA (ANTI-INSISTÊNCIA):";
+    setInstructions((prev) => {
+      const trimmed = prev.trim();
+      const idx = trimmed.indexOf(startMarker);
+      if (idx !== -1) {
+        const before = trimmed.slice(0, idx).trimEnd();
+        const afterBlockMatch = trimmed.slice(idx).match(/\n\n(?!- )/);
+        const after = afterBlockMatch && afterBlockMatch.index !== undefined
+          ? trimmed.slice(idx + afterBlockMatch.index).trimStart()
+          : "";
+        return [before, ruleBlock, after].filter(Boolean).join("\n\n");
+      }
+      return trimmed ? `${trimmed}\n\n${ruleBlock}` : ruleBlock;
+    });
+    showToast("Regra anti-insistência aplicada nas Instruções do Agente (salve ou publique para gravar).");
   }
 
   function handleResetConversationPolicyDefaults() {
@@ -441,6 +476,8 @@ export function AgentEditor({
         alwaysEndWithQuestion,
         requestRatingOnClose,
         suggestMeetingOnFinancial,
+        pauseSchedulingOnTopicShift:
+          ignoredQuestionPolicy.enabled && ignoredQuestionPolicy.pauseSchedulingOnTopicShift,
       },
     };
   }
@@ -596,6 +633,15 @@ export function AgentEditor({
         break;
       case "suggest_meeting_on_financial":
         if (typeof value === "boolean") setSuggestMeetingOnFinancial(value);
+        break;
+      case "pause_scheduling_on_topic_shift":
+        if (typeof value === "boolean") {
+          setIgnoredQuestionPolicy((prev) => ({
+            ...prev,
+            enabled: value ? true : prev.enabled,
+            pauseSchedulingOnTopicShift: value,
+          }));
+        }
         break;
     }
   }
@@ -1854,6 +1900,18 @@ export function AgentEditor({
                 onResolve={handleResolveDivergence}
               />
             </div>
+
+            {/* Comportamento quando o cliente ignora uma pergunta (Anti-insistência & Agenda) */}
+            <IgnoredQuestionPolicyCard
+              value={ignoredQuestionPolicy}
+              onChange={setIgnoredQuestionPolicy}
+              onInsertIntoInstructions={handleSyncIgnoredQuestionRuleIntoInstructions}
+            />
+            <FieldDivergenceAlert
+              divergence={divergencesByField.pause_scheduling_on_topic_shift}
+              resolvingKey={resolvingKey}
+              onResolve={handleResolveDivergence}
+            />
 
             {/* Encerramento & Avaliação */}
             <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">

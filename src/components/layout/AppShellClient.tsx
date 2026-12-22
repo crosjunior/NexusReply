@@ -42,7 +42,7 @@ function ShellContent({
       >
         {topBar}
         {banner}
-        <main className="flex-1 min-w-0">{children}</main>
+        <main className="w-full flex-1 min-w-0">{children}</main>
       </div>
 
       {mobileNav}

@@ -544,6 +544,20 @@ describe("Inteligência do Agente — 4. Agendamento inteligente, anti-repetiç�
     expect(openSlots).toContain("1. qua., 16/12 às 10:00");
     expect(openSlots).toContain("NUNCA gere links de calendário por conta própria");
     expect(openSlots).toContain("[[SCHEDULE:ISO_DO_HORARIO|Título|email_do_cliente]]");
+
+    const paused = buildSchedulingPromptSection({
+      slots: [
+        { start: "2026-12-16T13:00:00.000Z", end: "2026-12-16T13:30:00.000Z", label: "qua., 16/12 às 10:00" },
+      ],
+      upcomingAppointment: null,
+      contactEmail: "renato@empresa.com",
+      contactName: "Renato",
+      suppressSchedulingOffer: true,
+      reactivationTriggersSummary: "valores/preços, agenda/reunião ou falar com alguém",
+    });
+    expect(paused).toContain("[AGENDA EM PAUSA NESTE TURNO — NÃO OFERECER HORÁRIOS]");
+    expect(paused).not.toContain("qua., 16/12 às 10:00");
+    expect(paused).toContain("valores/preços, agenda/reunião ou falar com alguém");
   });
 
   it("remove URL action=TEMPLATE alucinada e bloqueia repetição quando já agendado nos últimos 30 min", async () => {

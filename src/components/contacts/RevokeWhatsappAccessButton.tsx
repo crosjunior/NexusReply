@@ -64,13 +64,14 @@ export function RevokeWhatsappAccessButton({
         disabled={isPending}
         onClick={handleRevoke}
         title={isTrustedNow ? "Revogar acesso WhatsApp (sessão ativa)" : "Revogar acesso WhatsApp"}
-        className={`rounded-lg border p-1.5 transition disabled:opacity-50 ${
+        aria-label={isTrustedNow ? "Revogar acesso WhatsApp (sessão ativa)" : "Revogar acesso WhatsApp"}
+        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-50 ${
           isTrustedNow
             ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
             : "border-zinc-200 bg-white text-zinc-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
         }`}
       >
-        {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldOff className="h-3.5 w-3.5" />}
+        {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldOff className="h-4 w-4" />}
       </button>
     );
   }

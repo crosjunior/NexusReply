@@ -120,7 +120,17 @@ export async function executeEffects(
 
             if (agent) {
               aiAgentId = agent.id;
-              prompt = await buildAgentPrompt(agent, e.userText || history.at(-1)?.content || "");
+              prompt = await buildAgentPrompt(agent, e.userText || history.at(-1)?.content || "", {
+                contactId: ctx.contact.id,
+                conversationId: ctx.conversation.id,
+                hasHistory: history.length > 1,
+                channel: agentChannel,
+                historyText: history
+                  .filter((h) => h.role === "user")
+                  .map((h) => h.content)
+                  .join(" "),
+                recentMessages: history,
+              });
             } else {
               const res = await searchKnowledge(ctx.account.workspace_id, e.userText || history.at(-1)?.content || "", undefined, 3);
               if (res.length > 0) {

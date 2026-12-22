@@ -10,6 +10,11 @@
   --breakpoint-xsm: 425px;
   --breakpoint-3xl: 2000px;
 
+  /* Escala global de containers (+10% de largura útil em toda a aplicação, mantendo responsividade) */
+  --container-5xl: 70.4rem;
+  --container-6xl: 79.2rem;
+  --container-7xl: 88rem;
+
   --text-title-2xl: 72px;
   --text-title-2xl--line-height: 90px;
   --text-title-xl: 60px;
@@ -225,6 +230,10 @@
 }
 
 /* Utilities globais (aplicam automaticamente em toda a plataforma) */
+@utility app-container {
+  @apply mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 md:py-6;
+}
+
 @utility input {
   @apply w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm text-navy-900 shadow-theme-xs outline-none transition
          placeholder:text-gray-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15

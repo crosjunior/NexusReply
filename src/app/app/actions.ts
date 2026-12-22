@@ -265,11 +265,14 @@ export async function listWorkspaceMessagesAction(
   const db = admin();
   const { data: conv } = await db
     .from("conversations")
-    .select("id, workspace_id")
+    .select("id, workspace_id, assigned_to")
     .eq("id", conversationId)
     .maybeSingle();
   if (!conv || !canAccessConversationWorkspace(ctx, String(conv.workspace_id), false)) {
     return { ok: false, error: "Conversa não encontrada" };
+  }
+  if (!ctx.isSuperAdmin && ctx.profile === "atendente" && conv.assigned_to !== ctx.userId) {
+    return { ok: false, error: "Acesso restrito: conversa fora da sua carteira." };
   }
   const { data } = await db
     .from("messages")
@@ -336,7 +339,7 @@ export async function sendAgentMessage(conversationId: string, text: string) {
 
   const db = admin();
   const convSelect =
-    "id, workspace_id, contact_id, status, channel, wa_account_id, ig_account_id, contacts(id, igsid, phone_number, wa_jid, channel, window_expires_at, last_interaction_at, ig_account_id, wa_account_id)";
+    "id, workspace_id, contact_id, assigned_to, status, channel, wa_account_id, ig_account_id, contacts(id, igsid, phone_number, wa_jid, channel, window_expires_at, last_interaction_at, ig_account_id, wa_account_id)";
 
   const { data: rlsConv } = await supabase
     .from("conversations")
@@ -361,6 +364,9 @@ export async function sendAgentMessage(conversationId: string, text: string) {
     conv = adminConv;
   }
   if (!conv) return { ok: false, error: "Conversa não encontrada" };
+  if (!crmCtx.isSuperAdmin && crmCtx.profile === "atendente" && conv.assigned_to !== crmCtx.userId) {
+    return { ok: false, error: "Acesso restrito: você só pode responder conversas da sua carteira." };
+  }
   const contact = conv.contacts as unknown as {
     id: string;
     channel?: string;
@@ -449,20 +455,25 @@ export async function sendAgentMessage(conversationId: string, text: string) {
   }
 
   const pauseConversation = async () => {
+    const handoffReset = { handoff_required: false, unread_count: 0 };
     if (botControlEnabled) {
       const pauseUntil = computePauseUntilIso(featureConfig.bot_pause_hours);
       const { error: pErr } = await db
         .from("conversations")
-        .update({ status: "human", bot_paused_until: pauseUntil })
+        .update({ status: "human", bot_paused_until: pauseUntil, ...handoffReset })
         .eq("id", conv.id);
       if (pErr && isMissingP3ColumnError(pErr)) {
-        await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
+        await db.from("conversations").update({ status: "human", ...handoffReset }).eq("id", conv.id);
       }
       return;
     }
-    if (conv.status === "bot") {
-      await db.from("conversations").update({ status: "human" }).eq("id", conv.id);
-    }
+    await db
+      .from("conversations")
+      .update({
+        ...(conv.status === "bot" ? { status: "human" } : {}),
+        ...handoffReset,
+      })
+      .eq("id", conv.id);
   };
 
   if (isSite) {

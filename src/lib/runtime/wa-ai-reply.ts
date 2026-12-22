@@ -281,6 +281,12 @@ export async function runWaAiAttendanceReply(opts: {
       portalUrl: `${env.appUrl}/portal/${account.workspace_id}`,
       queueNames: customerIdentity.queues.map((q) => q.name),
       qualificationSection,
+      channel: "whatsapp",
+      historyText: history
+        .filter((h) => h.role === "user")
+        .map((h) => h.content)
+        .join(" "),
+      recentMessages: history,
     });
     if (waRouting.areas.length > 1) {
       const specialists = await findMatchingAgentsForAreas(account.workspace_id, "whatsapp", waRouting.areas);
@@ -532,6 +538,9 @@ export async function runWaAiAttendanceReply(opts: {
       channel: "whatsapp",
       question: userMessage,
       intent: cmsResult.handled ? cmsResult.telemetry?.intencao : null,
+      agentReply: cleanReply,
+      visitorName: customerIdentity.contactName || contact.name || null,
+      visitorIdentifier: contact.phone_number || null,
     });
   }
 

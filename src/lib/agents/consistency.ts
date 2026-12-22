@@ -49,7 +49,8 @@ export type AgentConsistencyFieldKey =
   | "concise_max_chars"
   | "always_end_with_question"
   | "request_rating_on_close"
-  | "suggest_meeting_on_financial";
+  | "suggest_meeting_on_financial"
+  | "pause_scheduling_on_topic_shift";
 
 export const CONSISTENCY_FIELD_LABELS: Record<AgentConsistencyFieldKey, string> = {
   name: "Nome do Agente",
@@ -71,6 +72,7 @@ export const CONSISTENCY_FIELD_LABELS: Record<AgentConsistencyFieldKey, string> 
   always_end_with_question: "Sempre encerrar com uma pergunta",
   request_rating_on_close: "Solicitar avaliação ao encerrar",
   suggest_meeting_on_financial: "Sugerir reunião em temas financeiros",
+  pause_scheduling_on_topic_shift: "Pausar oferta de agenda quando o cliente mudar de assunto",
 };
 
 const VALID_FIELD_KEYS = new Set<string>(Object.keys(CONSISTENCY_FIELD_LABELS));
@@ -109,6 +111,7 @@ export interface AgentConsistencyInput {
     alwaysEndWithQuestion: boolean;
     requestRatingOnClose: boolean;
     suggestMeetingOnFinancial: boolean;
+    pauseSchedulingOnTopicShift?: boolean;
   };
 }
 
@@ -175,6 +178,8 @@ export function formatFieldValueForDisplay(
       return input.policy.requestRatingOnClose ? "Ativado (Sim)" : "Desativado (Não)";
     case "suggest_meeting_on_financial":
       return input.policy.suggestMeetingOnFinancial ? "Ativado (Sim)" : "Desativado (Não)";
+    case "pause_scheduling_on_topic_shift":
+      return input.policy.pauseSchedulingOnTopicShift !== false ? "Ativado (Sim)" : "Desativado (Não)";
   }
 }
 
@@ -263,7 +268,8 @@ export function coerceFieldValue(
     case "require_company_segment_and_email":
     case "always_end_with_question":
     case "request_rating_on_close":
-    case "suggest_meeting_on_financial": {
+    case "suggest_meeting_on_financial":
+    case "pause_scheduling_on_topic_shift": {
       if (typeof raw === "boolean") return raw;
       const s = String(raw).trim().toLowerCase();
       if (s === "true" || s === "sim" || s === "ativado" || s === "1") return true;
@@ -356,6 +362,7 @@ export function buildConsistencyAnalysisPrompts(input: AgentConsistencyInput): {
     always_end_with_question: input.policy.alwaysEndWithQuestion,
     request_rating_on_close: input.policy.requestRatingOnClose,
     suggest_meeting_on_financial: input.policy.suggestMeetingOnFinancial,
+    pause_scheduling_on_topic_shift: input.policy.pauseSchedulingOnTopicShift !== false,
   };
 
   const userPrompt = [

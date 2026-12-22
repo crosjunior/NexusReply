@@ -24,6 +24,7 @@ import {
   enforceCharacterBudget,
   evaluateTurnPolicy,
   extractLeadInfoTag,
+  formatReactivationTriggersSummary,
   resolveAgentConversationPolicy,
   type LeadIdentityState,
 } from "../agents/conversation-policy";
@@ -940,6 +941,30 @@ export async function runCmsUnifiedAttendance(opts: {
     userMessage: opts.userMessage,
   });
 
+  const leadState: LeadIdentityState = {
+    name: opts.contactContext?.contactName ?? null,
+    companyOrSegment: opts.contactContext?.companyName ?? null,
+    email: opts.contactContext?.email ?? null,
+  };
+  const historyUserText = recentHistory
+    .filter((h) => h.role === "user")
+    .map((h) => h.content)
+    .join(" ");
+  const turnPolicyEval = evaluateTurnPolicy({
+    policy: conversationPolicy,
+    userMessage: effectiveQuery,
+    lead: leadState,
+    historyText: historyUserText,
+    recentMessages: recentHistory,
+  });
+  const conversationPolicySection = buildConversationPolicyPromptSection({
+    policy: conversationPolicy,
+    evaluation: turnPolicyEval,
+    lead: leadState,
+    channel: opts.channel,
+    isFirstTurn: !hasPriorAssistantTurn,
+  });
+
   let schedulingSection = "";
   try {
     const [slots, upcomingAppointment, calInfo] = await Promise.all([
@@ -955,33 +980,14 @@ export async function runCmsUnifiedAttendance(opts: {
       calendarConnectedLabel: calInfo
         ? `${calInfo.provider === "google" ? "Google Calendar" : "Outlook"} (${calInfo.account_email})`
         : null,
+      suppressSchedulingOffer: turnPolicyEval.suppressSchedulingOffer,
+      reactivationTriggersSummary: formatReactivationTriggersSummary(
+        conversationPolicy.ignoredQuestionPolicy,
+      ),
     });
   } catch {
     // segue sem bloquear o atendimento
   }
-
-  const leadState: LeadIdentityState = {
-    name: opts.contactContext?.contactName ?? null,
-    companyOrSegment: opts.contactContext?.companyName ?? null,
-    email: opts.contactContext?.email ?? null,
-  };
-  const historyUserText = recentHistory
-    .filter((h) => h.role === "user")
-    .map((h) => h.content)
-    .join(" ");
-  const turnPolicyEval = evaluateTurnPolicy({
-    policy: conversationPolicy,
-    userMessage: effectiveQuery,
-    lead: leadState,
-    historyText: historyUserText,
-  });
-  const conversationPolicySection = buildConversationPolicyPromptSection({
-    policy: conversationPolicy,
-    evaluation: turnPolicyEval,
-    lead: leadState,
-    channel: opts.channel,
-    isFirstTurn: !hasPriorAssistantTurn,
-  });
 
   const channelRule =
     opts.channel === "whatsapp"
@@ -1033,7 +1039,8 @@ Regras obrigatórias:
         : ""
   }
 9. FORMATO: ${channelRule}.
-${styleIconsAndNameRule}`;
+${styleIconsAndNameRule}
+12. RESPEITO A MUDANÇAS DE ASSUNTO (ANTI-INSISTÊNCIA): Quando o bloco [AGENDA EM PAUSA NESTE TURNO] ou a regra 3c de bloqueio anti-insistência estiver ativa, esta regra tem PRIORIDADE ABSOLUTA sobre qualquer instrução genérica de oferecer reunião — responda exclusivamente às novas dúvidas do visitante sem mencionar agenda, horários ou marcação.`;
 
   let llmRes: Awaited<ReturnType<typeof callLlmWithUsage>> | null = null;
   let lastLlmError: unknown = null;

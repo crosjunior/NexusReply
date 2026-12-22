@@ -383,6 +383,10 @@ export function buildSchedulingPromptSection(opts: {
   contactEmail?: string | null;
   contactName?: string | null;
   calendarConnectedLabel?: string | null;
+  /** Quando true, suprime a exibição de horários e proíbe insistir em agendamento neste turno. */
+  suppressSchedulingOffer?: boolean;
+  /** Resumo dos gatilhos que reativam a oferta de agenda (valores, agenda, falar com alguém). */
+  reactivationTriggersSummary?: string | null;
 }): string {
   if (opts.upcomingAppointment) {
     const when = formatSaoPauloDateTime(opts.upcomingAppointment.start_time);
@@ -398,6 +402,18 @@ export function buildSchedulingPromptSection(opts: {
     ]
       .filter(Boolean)
       .join("\n");
+  }
+
+  if (opts.suppressSchedulingOffer) {
+    const triggers =
+      opts.reactivationTriggersSummary?.trim() ||
+      "valores/preços, agendamento/reunião ou pedido para conversar com alguém";
+    return [
+      `[AGENDA EM PAUSA NESTE TURNO — NÃO OFERECER HORÁRIOS]`,
+      `O cliente já recebeu uma oferta de agenda/reunião anteriormente, ignorou essa oferta e iniciou outras perguntas.`,
+      `PROIBIDO mencionar reunião, agenda, marcação, opções de horário ou perguntar "qual horário fica melhor" nesta resposta. NÃO emita [[SCHEDULE:...]].`,
+      `Responda de forma cordial, clara e completa APENAS à dúvida atual do cliente. Só retome o assunto de agenda em turnos futuros se o cliente acionar um destes gatilhos: ${triggers}.`,
+    ].join("\n");
   }
 
   const topSlots = opts.slots.slice(0, 4);
@@ -419,6 +435,7 @@ export function buildSchedulingPromptSection(opts: {
     `(b) QUALIFICAÇÃO OBRIGATÓRIA ANTES DE OFERECER AGENDA: NUNCA ofereça reunião nem exiba os horários disponíveis acima na primeira interação ou quando o lead estiver apenas sondando/com curiosidade. Antes de sugerir reunião, entenda o real interesse e maturidade do lead (dimensões/metragem e preferência de piso/posição, se já tem empresa criada, se possui outras lojas ou é a primeira, expectativa de valor, se já tem plano de negócio/planejamento e se o projeto é concreto). SOMENTE depois dessa qualificação confirmar interesse real, ofereça a reunião listando 3 a 4 opções disponíveis acima.`,
     `(c) CONFIRMAÇÃO DE E-MAIL ANTES DO CONVITE: Se o lead aceitar a reunião, solicite o e-mail caso não tenha informado. Se já informou o e-mail anteriormente, pergunte explicitamente antes de enviar: "O convite será enviado para o e-mail X. Esse e-mail está correto?".`,
     `(d) EMISSÃO SEM DUPLICAR DATA/HORA: SOMENTE DEPOIS que o cliente escolher o horário E confirmar/informar o e-mail, emita UMA ÚNICA VEZ a tag [[SCHEDULE:ISO_DO_HORARIO|Título|email_do_cliente]] (ex.: [[SCHEDULE:2026-12-16T14:00:00-03:00|Reunião Comercial com ${opts.contactName || "Cliente"}|${opts.contactEmail || "email@cliente.com"}]]). NO TEXTO ANTES DA TAG, NÃO repita a data nem o horário e NÃO afirme que o e-mail já foi enviado — diga apenas que a reunião foi agendada com sucesso, pois a data, o horário e a confirmação real do convite aparecerão automaticamente no bloco abaixo da tag.`,
+    `(e) ANTI-INSISTÊNCIA NA AGENDA: Se o cliente ignorar uma oferta de agenda anterior e começar a fazer outras perguntas, NÃO volte a oferecer horários nem repita "qual horário fica melhor" nas mensagens seguintes. Responda apenas às novas perguntas e só retome a agenda se o cliente mencionar valores, agendamento/reunião ou pedir para conversar com alguém.`,
   ].join("\n");
 }
 

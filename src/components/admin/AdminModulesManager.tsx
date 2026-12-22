@@ -2,7 +2,10 @@
 
 import { useState, useTransition } from "react";
 import { Blocks, Building2, CheckCircle2, Search, ShieldCheck, XCircle } from "lucide-react";
-import { toggleWorkspaceModuleAction } from "@/app/app/admin/actions";
+import {
+  toggleEmpreendimentoRelationshipAction,
+  toggleWorkspaceModuleAction,
+} from "@/app/app/admin/actions";
 import { GLOBAL_ADMIN_MODULES, type GlobalModuleKey } from "@/lib/workspace/global-modules";
 
 export interface AdminModuleWorkspaceRow {
@@ -10,15 +13,28 @@ export interface AdminModuleWorkspaceRow {
   workspaceName: string;
   slug: string | null;
   ownerEmail: string;
+  isActive?: boolean;
   modules: Record<GlobalModuleKey, boolean>;
+}
+
+export interface AdminModuleEmpreendimentoRow {
+  id: string;
+  nome: string;
+  slug: string;
+  workspaceName: string;
+  ativo: boolean;
+  relationshipEnabled: boolean;
 }
 
 export function AdminModulesManager({
   initialWorkspaces,
+  initialEmpreendimentos = [],
 }: {
   initialWorkspaces: AdminModuleWorkspaceRow[];
+  initialEmpreendimentos?: AdminModuleEmpreendimentoRow[];
 }) {
   const [rows, setRows] = useState<AdminModuleWorkspaceRow[]>(initialWorkspaces);
+  const [empRows, setEmpRows] = useState<AdminModuleEmpreendimentoRow[]>(initialEmpreendimentos);
   const [query, setQuery] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -69,10 +85,41 @@ export function AdminModulesManager({
     });
   }
 
+  function handleToggleEmpreendimento(empId: string, nextEnabled: boolean) {
+    const token = `emp:${empId}`;
+    setBusyKey(token);
+    setFeedback(null);
+
+    startTransition(async () => {
+      const res = await toggleEmpreendimentoRelationshipAction({
+        empreendimentoId: empId,
+        enabled: nextEnabled,
+      });
+      setBusyKey(null);
+
+      if (!res.ok) {
+        setFeedback({ ok: false, text: res.error });
+        return;
+      }
+
+      setEmpRows((prev) =>
+        prev.map((emp) =>
+          emp.id === empId ? { ...emp, relationshipEnabled: res.enabled } : emp,
+        ),
+      );
+
+      const empName = empRows.find((e) => e.id === empId)?.nome ?? "Empreendimento";
+      setFeedback({
+        ok: true,
+        text: `Módulo Relacionamento ${res.enabled ? "ativado" : "desativado"} para ${empName}.`,
+      });
+    });
+  }
+
   return (
     <div className="space-y-6">
       {/* Resumo dos módulos gerenciados */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {GLOBAL_ADMIN_MODULES.map((mod) => {
           const activeCount = rows.filter((r) => r.modules[mod.key]).length;
           return (
@@ -180,8 +227,13 @@ export function AdminModulesManager({
                           <Building2 className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-zinc-900 truncate">
-                            {row.workspaceName}
+                          <div className="font-semibold text-zinc-900 truncate flex items-center gap-1.5">
+                            <span>{row.workspaceName}</span>
+                            {row.isActive === false && (
+                              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                                Inativa
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-zinc-500 truncate">
                             {row.slug ? `/${row.slug}` : row.workspaceId.slice(0, 8)} · {row.ownerEmail}
@@ -223,6 +275,67 @@ export function AdminModulesManager({
           </table>
         </div>
       </div>
+
+      {/* Controle por Empreendimento (CMS / Unidades do Grupo) */}
+      {empRows.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="border-b border-zinc-100 p-4">
+            <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-brand-600" />
+              Módulo de Relacionamento por Empreendimento (CMS)
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Controla a exibição dos cards de Chamados via IA, Radar de Melhorias, Economia de Atendimento e Chamados &amp; SLA para cada empreendimento.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-zinc-100 bg-zinc-50/70 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                <tr>
+                  <th className="px-4 py-3">Empreendimento</th>
+                  <th className="px-4 py-3">Workspace Vinculado</th>
+                  <th className="px-4 py-3 text-center">Módulo Relacionamento</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {empRows.map((emp) => {
+                  const isBusy = busyKey === `emp:${emp.id}`;
+                  return (
+                    <tr key={emp.id} className="hover:bg-zinc-50/50 transition-colors">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-zinc-900">{emp.nome}</div>
+                        <div className="text-[11px] text-zinc-500">/{emp.slug}</div>
+                      </td>
+                      <td className="px-4 py-3 text-zinc-600">{emp.workspaceName}</td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={emp.relationshipEnabled}
+                          disabled={isBusy}
+                          onClick={() => handleToggleEmpreendimento(emp.id, !emp.relationshipEnabled)}
+                          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                            emp.relationshipEnabled
+                              ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                              : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-100"
+                          } disabled:opacity-50`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              emp.relationshipEnabled ? "bg-emerald-500" : "bg-zinc-300"
+                            }`}
+                          />
+                          {isBusy ? "Salvando..." : emp.relationshipEnabled ? "Ativado" : "Desativado"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

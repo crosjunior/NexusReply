@@ -3,6 +3,7 @@ import { randomBytes } from "crypto";
 import { admin } from "../supabase/admin";
 import { env } from "../env";
 import type { LinkOrigemTipo } from "./types";
+import { formatTrackedLinkDisplay } from "./link-display";
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -231,6 +232,10 @@ export interface TrackedLinkTopItem {
   codigo_curto: string;
   url_destino_original: string;
   origem_tipo: LinkOrigemTipo;
+  origem_id?: string | null;
+  friendly_label?: string | null;
+  origem_label?: string;
+  display_url?: string;
   total_envios: number;
   total_cliques: number;
 }
@@ -296,7 +301,7 @@ export async function getTrackedLinksStats(
 
     let linksQuery = db
       .from("links_rastreaveis")
-      .select("id, codigo_curto, url_destino_original, origem_tipo, total_envios, total_cliques")
+      .select("id, codigo_curto, url_destino_original, origem_tipo, origem_id, total_envios, total_cliques")
       .eq("workspace_id", workspaceId)
       .order("total_cliques", { ascending: false })
       .limit(50);
@@ -367,7 +372,7 @@ export async function getTrackedLinksStats(
 
     const ctrPercent = totalEnvios > 0 ? Math.round((totalCliques / totalEnvios) * 1000) / 10 : 0;
 
-    const topLinks = linksData
+    const rawTopLinks = linksData
       .map((l) => ({
         ...l,
         total_envios: periodEnviosByLink.get(l.id) ?? Number(l.total_envios ?? 0),
@@ -375,6 +380,65 @@ export async function getTrackedLinksStats(
       }))
       .sort((a, b) => b.total_cliques - a.total_cliques || b.total_envios - a.total_envios)
       .slice(0, topLimit);
+
+    // Resolve títulos amigáveis quando `origem_id` referencia entidade do CMS (diretório, evento, campanha, etc.)
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const idsByOrigem = new Map<LinkOrigemTipo, string[]>();
+    for (const item of rawTopLinks) {
+      if (item.origem_id && uuidRegex.test(item.origem_id)) {
+        const list = idsByOrigem.get(item.origem_tipo) ?? [];
+        list.push(item.origem_id);
+        idsByOrigem.set(item.origem_tipo, list);
+      }
+    }
+
+    const resolvedTitles = new Map<string, string>();
+    const lookupTasks: Array<Promise<void>> = [];
+    const loadTitles = (origem: LinkOrigemTipo, table: string, col: string) => {
+      const ids = idsByOrigem.get(origem);
+      if (!ids || ids.length === 0) return;
+      lookupTasks.push(
+        Promise.resolve(db.from(table).select(`id, ${col}`).in("id", ids))
+          .then(({ data }) => {
+            for (const row of (data ?? []) as unknown as Array<Record<string, unknown>>) {
+              const id = row.id ? String(row.id) : "";
+              const val = row[col] ? String(row[col]).trim() : "";
+              if (id && val) resolvedTitles.set(`${origem}:${id}`, val);
+            }
+          })
+          .catch(() => {
+            /* ignore lookup fallback */
+          }),
+      );
+    };
+
+    loadTitles("diretorio", "diretorio_itens", "nome");
+    loadTitles("evento", "agenda_eventos", "titulo");
+    loadTitles("campanha", "campanhas_ofertas", "titulo");
+    loadTitles("programacao", "programacao_dinamica", "titulo");
+    loadTitles("banner", "lp_banners", "titulo");
+    if (lookupTasks.length > 0) {
+      await Promise.all(lookupTasks);
+    }
+
+    const topLinks: TrackedLinkTopItem[] = rawTopLinks.map((l) => {
+      const entityTitle = l.origem_id ? resolvedTitles.get(`${l.origem_tipo}:${l.origem_id}`) ?? null : null;
+      const formatted = formatTrackedLinkDisplay({
+        codigo_curto: l.codigo_curto,
+        url_destino_original: l.url_destino_original,
+        origem_tipo: l.origem_tipo,
+        origem_id: l.origem_id,
+        friendly_label: entityTitle,
+        total_envios: l.total_envios,
+        total_cliques: l.total_cliques,
+      });
+      return {
+        ...l,
+        friendly_label: formatted.title,
+        origem_label: formatted.categoryLabel,
+        display_url: formatted.displayUrl,
+      };
+    });
 
     return {
       totalEnvios,
