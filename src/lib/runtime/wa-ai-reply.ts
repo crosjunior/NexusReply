@@ -20,6 +20,7 @@ import { recordOutbound } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
 import { transferConversationToHuman } from "./agent-handoff";
 import { extractHandoffTag } from "../agents/handoff";
+import { extractBrandTag } from "../crm/brand-routing";
 import {
   checkContactWhatsappTicketAccess,
   issueContactOtp,
@@ -362,6 +363,10 @@ export async function runWaAiAttendanceReply(opts: {
   const handoffTag = extractHandoffTag(reply);
   reply = handoffTag.text;
 
+  // 0.4. Marca identificada [[BRAND:nome]]: sempre removida antes do envio (mesmo malformada)
+  const brandTag = extractBrandTag(reply);
+  reply = brandTag.text;
+
   // 0.5. Abertura automática de chamado via IA [[OPEN_TICKET:...]] com `sla_regras` dinâmico e Seção 5E
   const openTicketCmd = parseOpenTicketTag(reply);
   if (openTicketCmd && !accessStatus.allowed) {
@@ -572,6 +577,29 @@ export async function runWaAiAttendanceReply(opts: {
       visitorName: customerIdentity.contactName || contact.name || null,
       visitorIdentifier: contact.phone_number || null,
     });
+  }
+
+  // 0.5. Roteamento por marca (chave `brand_routing`, desligada por padrão, isolado em try/catch)
+  const brandRoutingEnabled = isFeatureEnabled(wsSettings, "brand_routing");
+  if (brandRoutingEnabled && (brandTag.brandName !== null || handoffTag.handoff)) {
+    try {
+      const { routeConversationByBrand } = await import("../crm/brand-routing-server");
+      const br = await routeConversationByBrand({
+        workspaceId: account.workspace_id,
+        contactId: contact.id,
+        contactLabel: customerIdentity.contactName || contact.name || contact.phone_number || "Lead",
+        conversationId: conversation.id,
+        channel: "whatsapp",
+        reportedBrand: brandTag.brandName,
+        lastUserMessage: userMessage,
+        wsSettings,
+      });
+      if (br.handled) {
+        return "handled";
+      }
+    } catch (err) {
+      console.warn("[runWaAiAttendanceReply] erro isolado em brand_routing:", err);
+    }
   }
 
   if (handoffTag.handoff) {

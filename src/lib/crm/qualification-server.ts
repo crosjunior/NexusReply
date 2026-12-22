@@ -329,9 +329,9 @@ export async function processQualificationTurn(
         .eq("workspace_id", input.workspaceId);
     }
 
-    // Distribuição por rodízio (somente se round_robin estiver ligado)
+    // Distribuição por rodízio (somente se round_robin estiver ligado E brand_routing desligado)
     let assignedUserId: string | null = null;
-    if (rrEnabled) {
+    if (rrEnabled && !isFeatureEnabled(wsSettings, "brand_routing")) {
       const rr = await assignRoundRobin({
         workspaceId: input.workspaceId,
         area: input.area ?? "commercial",

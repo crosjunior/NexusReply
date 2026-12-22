@@ -23,6 +23,7 @@ import { loadHistory, recordOutbound } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
 import { transferConversationToHuman } from "./agent-handoff";
 import { extractHandoffTag } from "../agents/handoff";
+import { extractBrandTag } from "../crm/brand-routing";
 import { handleChannelFormTurn } from "../forms/channel-runtime";
 import type { ContactRow, ConversationRow, IgAccountRow, RunContext } from "./types";
 
@@ -404,6 +405,10 @@ export async function handleInstagramAiReply(opts: {
   const handoffTag = extractHandoffTag(reply);
   reply = handoffTag.text;
 
+  // Marca identificada [[BRAND:nome]]: sempre removida antes do envio (mesmo malformada)
+  const brandTag = extractBrandTag(reply);
+  reply = brandTag.text;
+
   const routeMatch = reply.match(/\[\[ROUTE:(commercial|relationship|public)\]\]/i);
   if (routeMatch) {
     const targetArea = routeMatch[1].toLowerCase() as "commercial" | "relationship" | "public";
@@ -550,6 +555,29 @@ export async function handleInstagramAiReply(opts: {
       handoff: handoffTag.handoff,
       startedAt,
     });
+
+    // Roteamento por marca (chave `brand_routing`, desligada por padrão, isolado em try/catch)
+    const brandRoutingEnabled = isFeatureEnabled(wsSettings, "brand_routing");
+    if (brandRoutingEnabled && (brandTag.brandName !== null || handoffTag.handoff)) {
+      try {
+        const { routeConversationByBrand } = await import("../crm/brand-routing-server");
+        const br = await routeConversationByBrand({
+          workspaceId: account.workspace_id,
+          contactId: contact.id,
+          contactLabel: customerIdentity.contactName || contact.name || (contact.username ? `@${contact.username}` : "Lead IG"),
+          conversationId: conversation.id,
+          channel: "instagram",
+          reportedBrand: brandTag.brandName,
+          lastUserMessage: trimmedInput,
+          wsSettings,
+        });
+        if (br.handled) {
+          return "handoff";
+        }
+      } catch (err) {
+        console.warn("[handleInstagramAiReply] erro isolado em brand_routing:", err);
+      }
+    }
 
     if (handoffTag.handoff) {
       await transferConversationToHuman(ctx, {
