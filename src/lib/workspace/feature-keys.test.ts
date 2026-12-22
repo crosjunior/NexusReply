@@ -8,11 +8,12 @@ import {
 } from "./feature-keys";
 
 describe("workspace feature-keys", () => {
-  it("nasce com todas as chaves desligadas por padrão e todas as 13 chaves da evolução disponíveis", () => {
-    expect(WORKSPACE_FEATURES.length).toBe(13);
+  it("nasce com todas as chaves desligadas por padrão e todas as 14 chaves da evolução disponíveis", () => {
+    expect(WORKSPACE_FEATURES.length).toBe(14);
     expect(WORKSPACE_FEATURES.some((f) => f.key === "proposals")).toBe(true);
     expect(WORKSPACE_FEATURES.some((f) => f.key === "calendar_integration")).toBe(true);
     expect(WORKSPACE_FEATURES.some((f) => f.key === "proactive_agents")).toBe(true);
+    expect(WORKSPACE_FEATURES.some((f) => f.key === "brand_routing")).toBe(true);
     for (const f of WORKSPACE_FEATURES) {
       expect(f.available).toBe(true);
       expect(isFeatureEnabled(undefined, f.key)).toBe(false);
