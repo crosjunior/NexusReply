@@ -10,6 +10,7 @@ export const RESERVED_SLUGS = new Set([
   "api",
   "auth",
   "admin",
+  "convite",
   "kickoff",
   "lp",
   "portal",

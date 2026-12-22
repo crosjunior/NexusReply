@@ -7,6 +7,9 @@ import { createClient } from "@/lib/supabase/client";
 import { saveUserProfileAction } from "@/app/app/company/multi-company-actions";
 import { MfaSetupCard } from "@/components/company/MfaSetupCard";
 import { LogoCropModal } from "@/components/company/LogoCropModal";
+import { RichTextBioEditor } from "@/components/company/RichTextBioEditor";
+import { AddressCepFields, type ProfileAddressState } from "@/components/company/AddressCepFields";
+import { formatCpf, isValidCpf } from "@/lib/company/profile-fields";
 import type { AccessibleCompany, UserProfileRecord } from "@/lib/company/rules";
 import { Field } from "@/components/ui/Modal";
 import { CenteredModalPortal } from "./CenteredModalPortal";
@@ -82,8 +85,18 @@ export function UserProfileModal({
     avatar_url: profile.avatar_url || "",
     bio: profile.bio || "",
     phone: profile.phone || "",
+    cpf: profile.cpf || "",
     manager_user_id: profile.manager_user_id || "",
     default_entry_mode: profile.default_entry_mode || "",
+  });
+  const [address, setAddress] = useState<ProfileAddressState>({
+    address_cep: profile.address_cep || "",
+    address_street: profile.address_street || "",
+    address_number: profile.address_number || "",
+    address_complement: profile.address_complement || "",
+    address_neighborhood: profile.address_neighborhood || "",
+    address_city: profile.address_city || "",
+    address_state: profile.address_state || "",
   });
 
   useEffect(() => {
@@ -98,8 +111,18 @@ export function UserProfileModal({
         avatar_url: profile.avatar_url || "",
         bio: profile.bio || "",
         phone: profile.phone || "",
+        cpf: profile.cpf || "",
         manager_user_id: profile.manager_user_id || "",
         default_entry_mode: profile.default_entry_mode || "",
+      });
+      setAddress({
+        address_cep: profile.address_cep || "",
+        address_street: profile.address_street || "",
+        address_number: profile.address_number || "",
+        address_complement: profile.address_complement || "",
+        address_neighborhood: profile.address_neighborhood || "",
+        address_city: profile.address_city || "",
+        address_state: profile.address_state || "",
       });
     }
   }, [open, profile]);
@@ -150,9 +173,14 @@ export function UserProfileModal({
 
   function handleSave() {
     setMsg(null);
+    if (form.cpf.trim() && !isValidCpf(form.cpf)) {
+      setMsg({ ok: false, text: "CPF inválido. Confira os dígitos ou deixe em branco (opcional)." });
+      return;
+    }
     start(async () => {
       const res = await saveUserProfileAction({
         ...form,
+        ...address,
         manager_user_id: form.manager_user_id || null,
         default_entry_mode: form.default_entry_mode || null,
       });
@@ -197,6 +225,15 @@ export function UserProfileModal({
           </Field>
           <Field label="Telefone / WhatsApp">
             <input className="input w-full" placeholder="(13) 99999-9999" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          </Field>
+          <Field label="CPF (opcional)">
+            <input
+              className="input w-full"
+              placeholder="000.000.000-00"
+              maxLength={14}
+              value={form.cpf}
+              onChange={(e) => setForm({ ...form, cpf: formatCpf(e.target.value) })}
+            />
           </Field>
           <div className="sm:col-span-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -310,9 +347,13 @@ export function UserProfileModal({
               </select>
             </Field>
           </div>
+          <AddressCepFields value={address} onChange={setAddress} />
           <div className="sm:col-span-2">
-            <Field label="Biografia / Observações">
-              <textarea rows={2} className="input w-full" placeholder="Breve descrição da atuação e responsabilidades" value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} />
+            <Field label="Apresentação profissional — Biografia" hint="Use a barra de ferramentas para formatar texto, escolher fontes, tamanhos, cores, listas e alinhamento.">
+              <RichTextBioEditor
+                value={form.bio}
+                onChange={(html) => setForm((prev) => ({ ...prev, bio: html }))}
+              />
             </Field>
           </div>
         </div>

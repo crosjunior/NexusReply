@@ -26,9 +26,12 @@ import {
   Trash2,
   Upload,
   Users,
+  UserPlus,
   FolderKanban,
   X,
 } from "lucide-react";
+import { resendMemberInviteAction } from "@/app/app/company/invite-actions";
+import { AddCompanyMemberModal } from "@/components/company/AddCompanyMemberModal";
 import { useConfirm } from "@/context/ConfirmContext";
 import {
   CompanySwitcherBanner,
@@ -486,6 +489,7 @@ export function CompanyAdminManager({
   const confirmDialog = useConfirm();
   const [tab, setTab] = useState<AdminTab>(() => resolveInitialTab(initialTab));
   const [helpOpen, setHelpOpen] = useState(false);
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
   useEffect(() => {
     if (initialTab === "workspace") {
       setTab("groups");
@@ -1594,10 +1598,23 @@ export function CompanyAdminManager({
 
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="card space-y-3 p-5 lg:col-span-2">
-              <h2 className="text-sm font-bold text-zinc-900">Pessoas e Perfis de Acesso ({members.length})</h2>
-              <p className="text-xs text-zinc-500">
-                Perfis representam nível de permissão às informações da plataforma (não cargo). O sistema impede remover ou rebaixar o último Administrador ativo.
-              </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-zinc-900">Pessoas e Perfis de Acesso ({members.length})</h2>
+                  <p className="text-xs text-zinc-500">
+                    Perfis representam nível de permissão às informações da plataforma (não cargo). O sistema impede remover ou rebaixar o último Administrador ativo.
+                  </p>
+                </div>
+                {isCompanyAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setAddMemberOpen(true)}
+                    className="btn-primary text-xs shrink-0"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" /> Adicionar Profissional
+                  </button>
+                )}
+              </div>
               <div className="space-y-2.5">
                 {members.map((m) => (
                   <MemberRowEditor
@@ -1605,11 +1622,39 @@ export function CompanyAdminManager({
                     member={m}
                     teams={teams}
                     canEdit={canManageUsers}
+                    canResendInvite={isCompanyAdmin}
                     pending={pending}
                     onSave={(patch) => run(() => updateMemberAccess(patch), "Permissões do membro atualizadas.")}
+                    onResendInvite={() =>
+                      run(async () => {
+                        const r = await resendMemberInviteAction(m.user_id);
+                        if (!r.ok) return { ok: false, error: r.error };
+                        if (!r.data?.emailSent) {
+                          return { ok: false, error: r.data?.emailError || "Falha ao enviar e-mail." };
+                        }
+                        return { ok: true };
+                      }, `E-mail de confirmação reenviado para ${m.email || "o profissional"}.`)
+                    }
                   />
                 ))}
               </div>
+              <AddCompanyMemberModal
+                open={addMemberOpen}
+                onClose={() => setAddMemberOpen(false)}
+                companyWorkspaceId={workspace.id}
+                companyName={workspace.trade_name || workspace.name}
+                companySlug={workspace.slug}
+                teams={teams.map((t) => ({ id: t.id, name: t.name }))}
+                members={members.map((m) => ({
+                  user_id: m.user_id,
+                  display_name: m.display_name,
+                  email: m.email,
+                  job_title: m.job_title,
+                  access_profile: m.access_profile,
+                  status: m.status,
+                }))}
+                accessibleCompanies={accessibleCompanies}
+              />
             </div>
 
             <div className="card space-y-3 p-5">
@@ -2027,12 +2072,15 @@ function MemberRowEditor({
   member,
   teams,
   canEdit,
+  canResendInvite = false,
   pending,
   onSave,
+  onResendInvite,
 }: {
   member: MemberRow;
   teams: TeamRow[];
   canEdit: boolean;
+  canResendInvite?: boolean;
   pending: boolean;
   onSave: (patch: {
     targetUserId: string;
@@ -2043,6 +2091,7 @@ function MemberRowEditor({
     job_title?: string;
     capacity?: number;
   }) => void;
+  onResendInvite?: () => void;
 }) {
   const [profile, setProfile] = useState<AccessProfile>((member.access_profile as AccessProfile) || "administrador");
   const [status, setStatus] = useState(member.status || "active");
@@ -2051,8 +2100,18 @@ function MemberRowEditor({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 p-3 text-xs">
       <div>
-        <div className="font-bold text-zinc-900">{member.display_name || member.email || member.user_id.slice(0, 8)}</div>
-        <div className="text-zinc-500">{member.email || "Membro da equipe"}</div>
+        <div className="flex items-center gap-2 font-bold text-zinc-900">
+          <span>{member.display_name || member.email || member.user_id.slice(0, 8)}</span>
+          {member.status === "pending" && (
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+              Aguardando confirmação
+            </span>
+          )}
+        </div>
+        <div className="text-zinc-500">
+          {member.email || "Membro da equipe"}
+          {member.job_title ? ` · ${member.job_title}` : ""}
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select className="input text-xs" value={profile} disabled={!canEdit} onChange={(e) => setProfile(e.target.value as AccessProfile)}>
@@ -2072,8 +2131,20 @@ function MemberRowEditor({
         </select>
         <select className="input text-xs" value={status} disabled={!canEdit} onChange={(e) => setStatus(e.target.value)}>
           <option value="active">Ativo</option>
+          <option value="pending">Pendente</option>
           <option value="suspended">Suspenso</option>
         </select>
+        {canResendInvite && member.status === "pending" && onResendInvite && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onResendInvite}
+            className="btn-secondary text-xs"
+            title="Reenviar e-mail de confirmação"
+          >
+            <Mail className="h-3.5 w-3.5" /> Reenviar
+          </button>
+        )}
         {canEdit && (
           <button
             type="button"

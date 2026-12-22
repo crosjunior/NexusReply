@@ -197,6 +197,14 @@ export async function saveUserProfileAction(input: {
   phone?: string;
   manager_user_id?: string | null;
   default_entry_mode?: string | null;
+  cpf?: string;
+  address_cep?: string;
+  address_street?: string;
+  address_number?: string;
+  address_complement?: string;
+  address_neighborhood?: string;
+  address_city?: string;
+  address_state?: string;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
@@ -231,19 +239,38 @@ export async function saveUserProfileAction(input: {
       updated_at: new Date().toISOString(),
     };
 
-    const withAll = await db.from("user_profiles").upsert({
+    const extendedFields = {
+      cpf: input.cpf?.trim() || null,
+      address_cep: input.address_cep?.trim() || null,
+      address_street: input.address_street?.trim() || null,
+      address_number: input.address_number?.trim() || null,
+      address_complement: input.address_complement?.trim() || null,
+      address_neighborhood: input.address_neighborhood?.trim() || null,
+      address_city: input.address_city?.trim() || null,
+      address_state: input.address_state?.trim().toUpperCase().slice(0, 2) || null,
+    };
+
+    const withAllExtended = await db.from("user_profiles").upsert({
       ...basePayload,
       manager_user_id: input.manager_user_id?.trim() || null,
       default_entry_mode: cleanEntryMode,
+      ...extendedFields,
     });
-    if (withAll.error) {
-      const withManager = await db.from("user_profiles").upsert({
+    if (withAllExtended.error) {
+      const withAll = await db.from("user_profiles").upsert({
         ...basePayload,
         manager_user_id: input.manager_user_id?.trim() || null,
+        default_entry_mode: cleanEntryMode,
       });
-      if (withManager.error) {
-        const fallback = await db.from("user_profiles").upsert(basePayload);
-        if (fallback.error) throw fallback.error;
+      if (withAll.error) {
+        const withManager = await db.from("user_profiles").upsert({
+          ...basePayload,
+          manager_user_id: input.manager_user_id?.trim() || null,
+        });
+        if (withManager.error) {
+          const fallback = await db.from("user_profiles").upsert(basePayload);
+          if (fallback.error) throw fallback.error;
+        }
       }
     }
 
@@ -254,6 +281,7 @@ export async function saveUserProfileAction(input: {
         user_metadata: {
           ...prevMeta,
           default_entry_mode: cleanEntryMode,
+          ...extendedFields,
         },
       });
     } catch {

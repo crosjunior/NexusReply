@@ -228,6 +228,15 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [msg, setMsg] = useState<{ type: "error" | "info"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (params.get("confirmado") === "1") {
+      setMsg({
+        type: "info",
+        text: "Cadastro confirmado e senha definida com sucesso! Informe seu e-mail e senha abaixo para acessar a plataforma.",
+      });
+    }
+  }, [params]);
   const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [mfaLoading, setMfaLoading] = useState(false);
