@@ -21,6 +21,7 @@ import {
   FileText,
   UserRound,
   Globe,
+  MoreHorizontal,
 } from "lucide-react";
 import {
   LEAD_SOURCES,
@@ -151,6 +152,7 @@ export function ContactsManager({
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [sendingWa, setSendingWa] = useState(false);
   const [waResult, setWaResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const archivedCount = contacts.filter(
     (c) => isContactArchived(c) && (isAdmin || !c.owner_user_id || c.owner_user_id === currentUserId),
@@ -403,21 +405,33 @@ export function ContactsManager({
     if (!waModalContact) return;
     setSendingWa(true);
     setWaResult(null);
-    const res = await sendDirectWhatsAppToContactAction({
-      contactId: waModalContact.id,
-      phone: waPhone,
-      message: waMsg,
-      senderId: waSenderId,
-    });
-    setSendingWa(false);
-    setWaResult({ ok: Boolean(res.ok), text: res.message || res.error || "" });
-    if (res.ok) {
-      const cleanP = waPhone.replace(/\D/g, "");
-      setContacts((prev) =>
-        prev.map((c) =>
-          c.id === waModalContact.id ? { ...c, phone_number: c.phone_number || cleanP } : c,
-        ),
-      );
+    try {
+      const res = await sendDirectWhatsAppToContactAction({
+        contactId: waModalContact.id,
+        phone: waPhone,
+        message: waMsg,
+        senderId: waSenderId,
+      });
+      setWaResult({ ok: Boolean(res.ok), text: res.message || res.error || "" });
+      if (res.ok) {
+        const cleanP = waPhone.replace(/\D/g, "");
+        setContacts((prev) =>
+          prev.map((c) =>
+            c.id === waModalContact.id ? { ...c, phone_number: c.phone_number || cleanP } : c,
+          ),
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isStaleAction = /Server Action|UnrecognizedActionError|409/i.test(msg);
+      setWaResult({
+        ok: false,
+        text: isStaleAction
+          ? "Esta aba está desatualizada após uma atualização do sistema. Recarregue a página (F5) e tente enviar novamente."
+          : `Falha ao enviar mensagem: ${msg}`,
+      });
+    } finally {
+      setSendingWa(false);
     }
   }
 
@@ -623,128 +637,178 @@ export function ContactsManager({
                         <TagEditor id={c.id} tags={c.tags ?? []} />
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5">
-                      <div className="flex items-center justify-end gap-2">
-                        {/* Ação de canal (somente ícone para WhatsApp, Instagram, Site/Webchat e demais canais) */}
+                    <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                      <div className="relative inline-flex items-center justify-end">
                         <button
                           type="button"
-                          onClick={() => openWaModal(c)}
-                          title="Enviar mensagem no WhatsApp"
-                          aria-label="Enviar mensagem no WhatsApp"
-                          className={`${actionIconBtn} border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400`}
+                          onClick={() => setOpenMenuId((cur) => (cur === c.id ? null : c.id))}
+                          title="Ações do contato"
+                          aria-label="Ações do contato"
+                          aria-expanded={openMenuId === c.id}
+                          className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100`}
                         >
-                          <WhatsAppIcon className="h-4 w-4" />
+                          <MoreHorizontal className="h-4 w-4" />
                         </button>
-                        {isIg && (
-                          <Link
-                            href={toTenantHref("/app/inbox?channel=instagram", activeSlug)}
-                            title="Abrir conversa no Instagram"
-                            aria-label="Abrir conversa no Instagram"
-                            className={`${actionIconBtn} border-pink-200 bg-pink-50 text-pink-600 hover:bg-pink-100 dark:border-pink-500/30 dark:bg-pink-500/15 dark:text-pink-400`}
-                          >
-                            <InstagramIcon className="h-4 w-4" />
-                          </Link>
-                        )}
-                        {isSite && !isWa && !isIg && (
-                          <Link
-                            href={toTenantHref("/app/inbox?channel=webchat", activeSlug)}
-                            title="Abrir atendimento do Site / Webchat"
-                            aria-label="Abrir atendimento do Site / Webchat"
-                            className={`${actionIconBtn} border-violet-200 bg-violet-50 text-violet-600 hover:bg-violet-100 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-400`}
-                          >
-                            <Globe className="h-4 w-4" />
-                          </Link>
-                        )}
-                        <Link
-                          href={toTenantHref(`/app/contacts/${c.id}`, activeSlug)}
-                          title="Visão 360° do cliente"
-                          aria-label="Visão 360° do cliente"
-                          className={`${actionIconBtn} border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-500/30 dark:bg-brand-500/15 dark:text-brand-400`}
-                        >
-                          <UserRound className="h-4 w-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => setViewContact(c)}
-                          title="Visualizar detalhes"
-                          aria-label="Visualizar detalhes"
-                          className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100`}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                        {canManage && !archived && (
+                        {openMenuId === c.id && (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTransferContact(c);
-                                setTransferTargetId(teamMembers.find((m) => m.user_id !== c.owner_user_id)?.user_id ?? teamMembers[0]?.user_id ?? "");
-                              }}
-                              title="Transferir contato para outro profissional"
-                              aria-label="Transferir contato para outro profissional"
-                              className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100`}
-                            >
-                              <ArrowRightLeft className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEdit(c)}
-                              title="Editar contato"
-                              aria-label="Editar contato"
-                              className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100`}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <RevokeWhatsappAccessButton
-                              contactId={c.id}
-                              contactName={c.name}
-                              waTrustedUntil={c.wa_trusted_until}
-                              waRevokedAt={c.wa_revoked_at}
-                              compact
-                              onRevoked={(revokedAt) => {
-                                setContacts((prev) =>
-                                  prev.map((item) =>
-                                    item.id === c.id ? { ...item, wa_trusted_until: null, wa_revoked_at: revokedAt } : item,
-                                  ),
-                                );
-                                setFeedback({ type: "success", text: `Acesso WhatsApp de ${c.name || "contato"} revogado.` });
-                              }}
+                            <div
+                              className="fixed inset-0 z-40"
+                              onClick={() => setOpenMenuId(null)}
+                              aria-hidden="true"
                             />
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => handleArchive(c, true)}
-                              title="Arquivar contato"
-                              aria-label="Arquivar contato"
-                              className={`${actionIconBtn} border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}
+                            <div
+                              role="menu"
+                              className="absolute right-0 top-full z-50 mt-1 w-56 rounded-xl border border-zinc-200 bg-white py-1.5 text-left text-xs shadow-lg"
                             >
-                              <Archive className="h-4 w-4" />
-                            </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  openWaModal(c);
+                                }}
+                                className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-emerald-50 hover:text-emerald-700"
+                              >
+                                <WhatsAppIcon className="h-4 w-4 text-emerald-600" />
+                                Enviar WhatsApp
+                              </button>
+                              {isIg && (
+                                <Link
+                                  role="menuitem"
+                                  href={toTenantHref("/app/inbox?channel=instagram", activeSlug)}
+                                  onClick={() => setOpenMenuId(null)}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-pink-50 hover:text-pink-700"
+                                >
+                                  <InstagramIcon className="h-4 w-4 text-pink-600" />
+                                  Conversa no Instagram
+                                </Link>
+                              )}
+                              {isSite && !isWa && !isIg && (
+                                <Link
+                                  role="menuitem"
+                                  href={toTenantHref("/app/inbox?channel=webchat", activeSlug)}
+                                  onClick={() => setOpenMenuId(null)}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-violet-50 hover:text-violet-700"
+                                >
+                                  <Globe className="h-4 w-4 text-violet-600" />
+                                  Atendimento do Site
+                                </Link>
+                              )}
+                              <Link
+                                role="menuitem"
+                                href={toTenantHref(`/app/contacts/${c.id}`, activeSlug)}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-zinc-50"
+                              >
+                                <UserRound className="h-4 w-4 text-brand-600" />
+                                Visão 360° do cliente
+                              </Link>
+                              {canManage && !archived && (
+                                <>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      openEdit(c);
+                                    }}
+                                    className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-zinc-50"
+                                  >
+                                    <Eye className="h-4 w-4 text-zinc-600" />
+                                    Editar contato
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      setTransferContact(c);
+                                      setTransferTargetId(teamMembers.find((m) => m.user_id !== c.owner_user_id)?.user_id ?? teamMembers[0]?.user_id ?? "");
+                                    }}
+                                    className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-zinc-50"
+                                  >
+                                    <ArrowRightLeft className="h-4 w-4 text-zinc-600" />
+                                    Transferir contato
+                                  </button>
+                                  <div className="my-1 border-t border-zinc-100" />
+                                  <div className="px-3 py-1">
+                                    <RevokeWhatsappAccessButton
+                                      contactId={c.id}
+                                      contactName={c.name}
+                                      waTrustedUntil={c.wa_trusted_until}
+                                      waRevokedAt={c.wa_revoked_at}
+                                      onRevoked={(revokedAt) => {
+                                        setOpenMenuId(null);
+                                        setContacts((prev) =>
+                                          prev.map((item) =>
+                                            item.id === c.id ? { ...item, wa_trusted_until: null, wa_revoked_at: revokedAt } : item,
+                                          ),
+                                        );
+                                        setFeedback({ type: "success", text: `Acesso WhatsApp de ${c.name || "contato"} revogado.` });
+                                      }}
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isPending}
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      handleArchive(c, true);
+                                    }}
+                                    className="flex w-full items-center gap-2.5 px-3 py-2 text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                                  >
+                                    <Archive className="h-4 w-4" />
+                                    Arquivar contato
+                                  </button>
+                                </>
+                              )}
+                              {!canManage && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setViewContact(c);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-zinc-50"
+                                >
+                                  <Eye className="h-4 w-4 text-zinc-600" />
+                                  Visualizar detalhes
+                                </button>
+                              )}
+                              {canManage && archived && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={isPending}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    handleArchive(c, false);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                                >
+                                  <ArchiveRestore className="h-4 w-4" />
+                                  Restaurar contato
+                                </button>
+                              )}
+                              {isAdmin && archived && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={isPending}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    handleDelete(c);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  Excluir permanentemente
+                                </button>
+                              )}
+                            </div>
                           </>
-                        )}
-                        {canManage && archived && (
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleArchive(c, false)}
-                            title="Restaurar contato"
-                            aria-label="Restaurar contato"
-                            className={`${actionIconBtn} border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}
-                          >
-                            <ArchiveRestore className="h-4 w-4" />
-                          </button>
-                        )}
-                        {isAdmin && archived && (
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleDelete(c)}
-                            title="Excluir contato permanentemente"
-                            aria-label="Excluir contato permanentemente"
-                            className={`${actionIconBtn} border-red-200 bg-red-50 text-red-600 hover:bg-red-100`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
                         )}
                       </div>
                     </td>
@@ -913,32 +977,57 @@ export function ContactsManager({
                 workspaceId={targetWorkspaceId || ownershipOptions?.activeWorkspaceId || ""}
                 onChange={(next) => setTargetWorkspaceId(next.workspaceId)}
               />
-              {/* Foto + Recuperar do IG/WA */}
+              {/* Foto + Recuperar do IG/WA (sem expor URL bruta) */}
               <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5">
-                {profilePic ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={profilePic} alt="" className="h-11 w-11 rounded-full border border-zinc-200 object-cover" />
-                ) : (
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-700">
-                    {(name || username || "?").slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRecoverPhoto}
-                  disabled={fetchingPhoto}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
-                >
-                  {fetchingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
-                  Recuperar foto (WA/IG)
-                </button>
-                <input
-                  type="url"
-                  value={profilePic}
-                  onChange={(e) => setProfilePic(e.target.value)}
-                  placeholder="Ou cole a URL da foto..."
-                  className="input min-w-52 flex-1 text-xs"
-                />
+                <div className="relative shrink-0">
+                  {profilePic ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={profilePic} alt="" className="h-11 w-11 rounded-full border border-zinc-200 object-cover" />
+                  ) : (
+                    <div className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-700">
+                      {(name || username || "?").slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  {profilePic && /whatsapp|pps\.whatsapp\.net/i.test(profilePic) && (
+                    <span
+                      title="Foto obtida do WhatsApp"
+                      aria-label="Foto obtida do WhatsApp"
+                      className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-emerald-500 text-white shadow-xs"
+                    >
+                      <WhatsAppIcon className="h-3 w-3" />
+                    </span>
+                  )}
+                  {profilePic && !/whatsapp|pps\.whatsapp\.net/i.test(profilePic) && /instagram|cdninstagram|fbcdn/i.test(profilePic) && (
+                    <span
+                      title="Foto obtida do Instagram"
+                      aria-label="Foto obtida do Instagram"
+                      className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-pink-500 text-white shadow-xs"
+                    >
+                      <InstagramIcon className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRecoverPhoto}
+                    disabled={fetchingPhoto}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
+                  >
+                    {fetchingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                    Recuperar foto (WA/IG)
+                  </button>
+                  {profilePic && /whatsapp|pps\.whatsapp\.net/i.test(profilePic) && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700">
+                      <WhatsAppIcon className="h-3 w-3" /> Foto do WhatsApp
+                    </span>
+                  )}
+                  {profilePic && !/whatsapp|pps\.whatsapp\.net/i.test(profilePic) && /instagram|cdninstagram|fbcdn/i.test(profilePic) && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-pink-200 bg-pink-50 px-2.5 py-1 text-[11px] font-medium text-pink-700">
+                      <InstagramIcon className="h-3 w-3" /> Foto do Instagram
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

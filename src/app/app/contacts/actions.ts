@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
 import { assertAdminForDelete, assertCan, getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { logAudit } from "@/lib/crm/audit";
 import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
 import { resolveRecordOwnership } from "@/lib/company/rules";
 import { admin } from "@/lib/supabase/admin";
@@ -121,6 +122,45 @@ export async function listActiveWaSenders(workspaceIdOrIds: string | string[]): 
   return senders;
 }
 
+const TRACKED_CONTACT_FIELDS = [
+  "name",
+  "email",
+  "phone_number",
+  "username",
+  "company",
+  "birth_date",
+  "address",
+  "lead_source",
+  "social_links",
+  "interest",
+  "responsible",
+  "owner_user_id",
+  "notes",
+  "tags",
+  "lead_status",
+  "deleted_at",
+] as const;
+
+/** Gera diff compacto contendo apenas os campos realmente alterados (baixo custo de disco). */
+function buildContactDiff(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): { changed: string[]; beforeDiff: Record<string, unknown>; afterDiff: Record<string, unknown> } {
+  const changed: string[] = [];
+  const beforeDiff: Record<string, unknown> = {};
+  const afterDiff: Record<string, unknown> = {};
+  for (const field of TRACKED_CONTACT_FIELDS) {
+    const prev = before[field] ?? null;
+    const next = after[field] ?? null;
+    if (JSON.stringify(prev) !== JSON.stringify(next)) {
+      changed.push(field);
+      beforeDiff[field] = prev;
+      afterDiff[field] = next;
+    }
+  }
+  return { changed, beforeDiff, afterDiff };
+}
+
 export async function saveContactAction(input: ContactInput) {
   const ctx = await getCrmContext();
   const { workspaceId, userId } = ctx;
@@ -177,7 +217,9 @@ export async function saveContactAction(input: ContactInput) {
     assertCan(ctx, "contacts", "U");
     const { data: existing } = await db
       .from("contacts")
-      .select("owner_user_id")
+      .select(
+        "id, name, email, phone_number, username, company, birth_date, address, lead_source, social_links, interest, responsible, owner_user_id, notes, tags, lead_status, deleted_at",
+      )
       .eq("id", input.id)
       .eq("workspace_id", workspaceId)
       .maybeSingle();
@@ -193,6 +235,24 @@ export async function saveContactAction(input: ContactInput) {
       .select("*")
       .single<CrmContact>();
     if (error) return { ok: false, error: error.message };
+
+    const { changed, beforeDiff, afterDiff } = buildContactDiff(
+      existing as unknown as Record<string, unknown>,
+      data as unknown as Record<string, unknown>,
+    );
+    if (changed.length > 0) {
+      await logAudit(workspaceId, {
+        actorUserId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "contact.updated",
+        entity: "contact",
+        entityId: data.id,
+        summary: `Contato "${data.name || data.email || data.phone_number || data.id}" alterado (${changed.join(", ")})`,
+        before: beforeDiff,
+        after: afterDiff,
+      });
+    }
+
     revalidatePath("/app/contacts");
     revalidatePath("/app/inbox");
     return { ok: true, contact: data };
@@ -222,7 +282,21 @@ export async function saveContactAction(input: ContactInput) {
       .single<CrmContact>());
   }
 
-  if (error) return { ok: false, error: error.message };
+  if (error || !data) return { ok: false, error: error?.message || "Erro ao criar contato." };
+  await logAudit(resolvedWsId, {
+    actorUserId: ctx.userId,
+    actorEmail: ctx.userEmail,
+    action: "contact.created",
+    entity: "contact",
+    entityId: data.id,
+    summary: `Contato "${data.name || data.email || data.phone_number || data.id}" criado`,
+    after: {
+      name: data.name,
+      email: data.email ?? null,
+      phone_number: data.phone_number ?? null,
+      company: data.company ?? null,
+    },
+  });
   revalidatePath("/app/contacts");
   return { ok: true, contact: data };
 }
@@ -255,6 +329,16 @@ export async function archiveContactAction(id: string, archived: boolean) {
       .select("*")
       .single<CrmContact>();
     if (error) return { ok: false, error: error.message };
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: archived ? "contact.archived" : "contact.restored",
+      entity: "contact",
+      entityId: data.id,
+      summary: `Contato "${data.name || data.email || data.phone_number || data.id}" ${archived ? "arquivado" : "restaurado"}`,
+      before: { archived: !archived },
+      after: { archived },
+    });
     revalidatePath("/app/contacts");
     revalidatePath("/app/inbox");
     return { ok: true, contact: data };
@@ -303,6 +387,16 @@ export async function transferContactAction(contactId: string, targetUserId: str
       .select("*")
       .single<CrmContact>();
     if (error) return { ok: false, error: error.message };
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "contact.transferred",
+      entity: "contact",
+      entityId: data.id,
+      summary: `Contato "${data.name || data.email || data.phone_number || data.id}" transferido para ${responsibleName}`,
+      before: { owner_user_id: existing.owner_user_id ?? null },
+      after: { owner_user_id: targetUserId, responsible: responsibleName },
+    });
     revalidatePath("/app/contacts");
     return { ok: true, contact: data };
   } catch (err) {
