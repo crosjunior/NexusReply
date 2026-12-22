@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   BellRing,
   Calendar as CalendarIcon,
   CalendarClock,
@@ -49,6 +50,10 @@ import {
   type CalendarScopeType,
   type WeeklyHoursMap,
 } from "@/lib/calendar/schedule-config";
+import {
+  APPOINTMENT_CANCEL_REASONS,
+  getCancelReasonLabel,
+} from "@/lib/calendar/cancel-reasons";
 import type { CalendarImportResult } from "@/lib/calendar/importers";
 import { Badge } from "@/components/ui/page";
 import { Feedback } from "@/components/ui/Modal";
@@ -113,10 +118,15 @@ export function NativeCalendarWorkspace({
   const [selectedArea, setSelectedArea] = useState<CalendarArea>("commercial");
   const [selectedUserId, setSelectedUserId] = useState<string>(initialData.currentUserId);
   const [showCancelled, setShowCancelled] = useState(false);
+  const [cancelReasonFilter, setCancelReasonFilter] = useState<string>("all");
 
   // Modais
   const [apptModalOpen, setApptModalOpen] = useState(false);
   const [blockModalOpen, setBlockModalOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<CalendarAppointmentView | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelNotes, setCancelNotes] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   // Form: Novo agendamento manual
   const [apptTitle, setApptTitle] = useState("Reunião Comercial");
@@ -209,12 +219,16 @@ export function NativeCalendarWorkspace({
   const visibleAppointments = useMemo(() => {
     return data.appointments.filter((a) => {
       if (!showCancelled && a.status === "cancelled") return false;
+      if (showCancelled && cancelReasonFilter !== "all") {
+        if (a.status !== "cancelled") return false;
+        if ((a.cancel_reason ?? "") !== cancelReasonFilter) return false;
+      }
       if (scopeType === "user") {
         return a.user_id === selectedUserId || a.user_id === null;
       }
       return (a.area ?? "commercial") === selectedArea;
     });
-  }, [data.appointments, scopeType, selectedArea, selectedUserId, showCancelled]);
+  }, [data.appointments, scopeType, selectedArea, selectedUserId, showCancelled, cancelReasonFilter]);
 
   const visibleBlocks = useMemo(() => {
     return data.blocks.filter((b) => {
@@ -339,21 +353,42 @@ export function NativeCalendarWorkspace({
     });
   }
 
-  async function handleCancelAppointment(a: CalendarAppointmentView) {
-    const ok = await confirmDialog({
-      title: "Cancelar agendamento",
-      description: `Deseja cancelar "${a.title}" (${formatDateBr(a.start_time)} às ${formatTimeBr(a.start_time)})? O horário voltará a ficar disponível para o agente.`,
-      confirmLabel: "Cancelar reunião",
-      danger: true,
-    });
-    if (!ok) return;
+  function handleCancelAppointment(a: CalendarAppointmentView) {
+    setCancelTarget(a);
+    setCancelReason("");
+    setCancelNotes("");
+    setCancelError(null);
+  }
+
+  function handleConfirmCancelAppointment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    if (!cancelReason) {
+      setCancelError("Selecione um motivo de cancelamento.");
+      return;
+    }
+    const trimmedNotes = cancelNotes.trim();
+    if (trimmedNotes.length < 5) {
+      setCancelError("Descreva a justificativa do cancelamento (mínimo 5 caracteres).");
+      return;
+    }
+    setCancelError(null);
+    const targetId = cancelTarget.id;
     startTransition(async () => {
-      const res = await updateAppointmentStatusAction({ appointmentId: a.id, action: "cancel" });
+      const res = await updateAppointmentStatusAction({
+        appointmentId: targetId,
+        action: "cancel",
+        cancelReason,
+        cancelNotes: trimmedNotes,
+      });
       if (!res.ok) {
-        setFeedback({ ok: false, text: res.error });
+        setCancelError(res.error);
         return;
       }
-      setFeedback({ ok: true, text: "Agendamento cancelado e horário liberado." });
+      setCancelTarget(null);
+      setCancelReason("");
+      setCancelNotes("");
+      setFeedback({ ok: true, text: "Agendamento cancelado com motivo registrado e horário liberado." });
       reloadWorkspace();
     });
   }
@@ -612,10 +647,28 @@ export function NativeCalendarWorkspace({
                   <input
                     type="checkbox"
                     checked={showCancelled}
-                    onChange={(e) => setShowCancelled(e.target.checked)}
+                    onChange={(e) => {
+                      setShowCancelled(e.target.checked);
+                      if (!e.target.checked) setCancelReasonFilter("all");
+                    }}
                   />
                   Mostrar cancelados
                 </label>
+                {showCancelled && (
+                  <select
+                    value={cancelReasonFilter}
+                    onChange={(e) => setCancelReasonFilter(e.target.value)}
+                    aria-label="Filtrar por motivo de cancelamento"
+                    className="input h-8 py-1 text-xs"
+                  >
+                    <option value="all">Todos os motivos</option>
+                    {APPOINTMENT_CANCEL_REASONS.map((r) => (
+                      <option key={r.key} value={r.key}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               {canEditCurrentScope && (
                 <div className="flex flex-wrap gap-2">
@@ -689,6 +742,16 @@ export function NativeCalendarWorkspace({
                                     </a>
                                   )}
                                 </div>
+                                {a.status === "cancelled" && (a.cancel_reason || a.cancel_notes) && (
+                                  <div className="mt-1.5 rounded-lg border border-red-100 bg-red-50/70 px-2.5 py-1.5 text-xs text-red-900">
+                                    <span className="font-semibold">
+                                      Motivo: {getCancelReasonLabel(a.cancel_reason)}
+                                    </span>
+                                    {a.cancel_notes && (
+                                      <span className="ml-1 text-red-800">— {a.cancel_notes}</span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                               {canEditCurrentScope && a.status === "scheduled" && (
                                 <button
@@ -1333,6 +1396,129 @@ export function NativeCalendarWorkspace({
                 </button>
                 <button type="submit" disabled={pending} className="btn-primary text-xs">
                   {pending ? "Salvando..." : "Salvar na agenda"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CANCELAR AGENDAMENTO (MOTIVO + JUSTIFICATIVA OBRIGATÓRIOS) */}
+      {cancelTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-appt-title"
+          onClick={() => {
+            if (!pending) setCancelTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between bg-navy-950 px-5 py-4 text-white">
+              <div>
+                <h3 id="cancel-appt-title" className="text-base font-bold">
+                  Cancelar agendamento
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-300">
+                  Confirmação e justificativa obrigatórias
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setCancelTarget(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+                aria-label="Fechar modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmCancelAppointment} className="space-y-4 p-5">
+              <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50/70 p-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-red-600 shadow-xs">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <p className="text-xs leading-relaxed text-zinc-700">
+                  Deseja cancelar{" "}
+                  <strong className="text-zinc-900">&quot;{cancelTarget.title}&quot;</strong> (
+                  {formatDateBr(cancelTarget.start_time)} às {formatTimeBr(cancelTarget.start_time)})?
+                  O horário voltará a ficar disponível para o agente.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="cancel-reason-select" className="label text-xs">
+                  Motivo do cancelamento *
+                </label>
+                <select
+                  id="cancel-reason-select"
+                  required
+                  value={cancelReason}
+                  onChange={(e) => {
+                    setCancelReason(e.target.value);
+                    if (cancelError) setCancelError(null);
+                  }}
+                  className="input mt-1 w-full text-xs"
+                >
+                  <option value="">Selecione um motivo pré-cadastrado...</option>
+                  {APPOINTMENT_CANCEL_REASONS.map((r) => (
+                    <option key={r.key} value={r.key}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="cancel-notes-textarea" className="label text-xs">
+                    Descrição / justificativa *
+                  </label>
+                  <span className="text-[11px] text-zinc-400">
+                    {cancelNotes.trim().length}/1000
+                  </span>
+                </div>
+                <textarea
+                  id="cancel-notes-textarea"
+                  required
+                  rows={3}
+                  minLength={5}
+                  maxLength={1000}
+                  value={cancelNotes}
+                  onChange={(e) => {
+                    setCancelNotes(e.target.value);
+                    if (cancelError) setCancelError(null);
+                  }}
+                  placeholder="Descreva detalhadamente a justificativa do cancelamento (mínimo 5 caracteres)..."
+                  className="input mt-1 w-full resize-none text-xs"
+                />
+              </div>
+
+              {cancelError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {cancelError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-zinc-100 pt-3">
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setCancelTarget(null)}
+                  className="btn-secondary text-xs"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={pending || !cancelReason || cancelNotes.trim().length < 5}
+                  className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {pending ? "Cancelando..." : "Cancelar reunião"}
                 </button>
               </div>
             </form>

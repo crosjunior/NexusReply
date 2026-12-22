@@ -617,6 +617,9 @@ export async function cancelOrRescheduleAppointment(opts: {
   action: "cancel" | "reschedule";
   newStartTime?: string;
   durationMinutes?: number;
+  cancelReason?: string;
+  cancelNotes?: string;
+  cancelledBy?: string | null;
 }): Promise<{ ok: boolean; syncedExternal: boolean }> {
   const db = admin();
   const { data: appt } = await db
@@ -657,11 +660,25 @@ export async function cancelOrRescheduleAppointment(opts: {
   }
 
   if (opts.action === "cancel") {
-    await db
+    const cancelPatch: Record<string, unknown> = { status: "cancelled" };
+    if (opts.cancelReason !== undefined) cancelPatch.cancel_reason = opts.cancelReason || null;
+    if (opts.cancelNotes !== undefined) cancelPatch.cancel_notes = opts.cancelNotes || null;
+    if (opts.cancelReason !== undefined || opts.cancelNotes !== undefined) {
+      cancelPatch.cancelled_at = new Date().toISOString();
+      cancelPatch.cancelled_by = opts.cancelledBy ?? null;
+    }
+    const upRes = await db
       .from("appointments")
-      .update({ status: "cancelled" })
+      .update(cancelPatch)
       .eq("id", appt.id)
       .eq("workspace_id", opts.workspaceId);
+    if (upRes.error && /(cancel_reason|cancel_notes|cancelled_at|cancelled_by)/i.test(upRes.error.message ?? "")) {
+      await db
+        .from("appointments")
+        .update({ status: "cancelled" })
+        .eq("id", appt.id)
+        .eq("workspace_id", opts.workspaceId);
+    }
   } else if (newStart && newEnd) {
     await db
       .from("appointments")

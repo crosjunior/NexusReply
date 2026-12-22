@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Outfit } from "next/font/google";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { ConfirmProvider } from "@/context/ConfirmContext";
+import { ContextMenuGuard } from "@/components/security/ContextMenuGuard";
 import "./globals.css";
 
 const outfit = Outfit({
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body suppressHydrationWarning>
+        <ContextMenuGuard />
         <ThemeProvider>
           <ConfirmProvider>{children}</ConfirmProvider>
         </ThemeProvider>

@@ -2,6 +2,11 @@ import "server-only";
 import { admin } from "@/lib/supabase/admin";
 import { listImprovementRadarItems } from "@/lib/security/demand-radar";
 import type { DashboardRole } from "./roles";
+import {
+  getDashboardPeriodRange,
+  normalizeDashboardPeriod,
+  type DashboardPeriod,
+} from "./period";
 import type { ProfileDashboardData, QuickReplyTemplate } from "./types";
 
 const DEFAULT_MEETINGS_KPI = {
@@ -49,11 +54,14 @@ export async function loadProfileDashboardData(opts: {
   workspaceIds: string[];
   role: DashboardRole;
   userId: string;
+  period?: DashboardPeriod;
   monthRef?: string | null;
   empreendimentoId?: string | null;
 }): Promise<ProfileDashboardData> {
   const scopeIds = Array.from(new Set(opts.workspaceIds.filter(Boolean)));
   const db = admin();
+  const activePeriod = normalizeDashboardPeriod(opts.period);
+  const periodRange = getDashboardPeriodRange(activePeriod);
 
   const needsRadar = opts.role === "commercial_analyst" || opts.role === "commercial_manager";
 
@@ -62,7 +70,7 @@ export async function loadProfileDashboardData(opts: {
       p_workspace_ids: scopeIds,
       p_role: opts.role,
       p_user_id: opts.userId,
-      p_month_ref: opts.monthRef ?? null,
+      p_month_ref: opts.monthRef ?? periodRange.monthRef,
     }),
     needsRadar
       ? listImprovementRadarItems({
@@ -96,7 +104,9 @@ export async function loadProfileDashboardData(opts: {
 
   const data: ProfileDashboardData = {
     role: opts.role,
-    month_ref: raw.month_ref ?? new Date().toISOString().slice(0, 7),
+    period: activePeriod,
+    periodRangeLabel: periodRange.label,
+    month_ref: raw.month_ref ?? periodRange.monthRef,
     generated_at: raw.generated_at ?? new Date().toISOString(),
     goal: opts.role === "commercial_analyst" ? null : (raw.goal ?? null),
     pipeline: opts.role === "commercial_analyst" ? null : (raw.pipeline ?? null),

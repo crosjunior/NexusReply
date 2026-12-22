@@ -4,6 +4,7 @@ import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Building2,
+  CalendarDays,
   CalendarPlus,
   FileDown,
   LayoutDashboard,
@@ -12,6 +13,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Badge, PageHeader } from "@/components/ui/page";
+import {
+  DASHBOARD_PERIODS,
+  getDashboardPeriodRange,
+  normalizeDashboardPeriod,
+  type DashboardPeriod,
+} from "@/lib/dashboard/period";
 import {
   DASHBOARD_ROLES,
   DASHBOARD_ROLE_META,
@@ -29,6 +36,7 @@ import { MeetingConfirmForm } from "./MeetingConfirmModal";
 export function ProfileDashboardOrchestrator({
   initialData,
   activeRole,
+  activePeriod,
   previewRole,
   canSwitchRolePreview,
   isReadOnly,
@@ -42,6 +50,7 @@ export function ProfileDashboardOrchestrator({
 }: {
   initialData: ProfileDashboardData;
   activeRole: DashboardRole;
+  activePeriod?: DashboardPeriod;
   previewRole: DashboardRole | null;
   canSwitchRolePreview: boolean;
   isReadOnly: boolean;
@@ -68,10 +77,20 @@ export function ProfileDashboardOrchestrator({
   const [meetingModalOpen, setMeetingModalOpen] = useState(false);
 
   const meta = DASHBOARD_ROLE_META[activeRole];
+  const resolvedPeriod = normalizeDashboardPeriod(
+    activePeriod ?? data.period ?? searchParams?.get("periodo"),
+  );
+  const periodLabel = data.periodRangeLabel ?? getDashboardPeriodRange(resolvedPeriod).label;
 
   const handleSwitchPreviewRole = (nextRole: DashboardRole) => {
     const params = new URLSearchParams(searchParams?.toString() ?? "");
     params.set("perfil", nextRole);
+    router.push(`${pathname}?${params.toString()}`);
+  };
+
+  const handleSwitchPeriod = (nextPeriod: DashboardPeriod) => {
+    const params = new URLSearchParams(searchParams?.toString() ?? "");
+    params.set("periodo", nextPeriod);
     router.push(`${pathname}?${params.toString()}`);
   };
 
@@ -159,6 +178,43 @@ export function ProfileDashboardOrchestrator({
           </div>
         }
       />
+
+      {/* Barra de Seleção de Período unificada */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white/80 px-4 py-2.5 dark:border-gray-800 dark:bg-charcoal-900/70">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <CalendarDays className="h-4 w-4 text-brand-500 dark:text-cyan-electric" />
+          <span className="font-semibold text-navy-900 dark:text-white">Período:</span>
+          <Badge color="primary" variant="light">
+            {periodLabel}
+          </Badge>
+        </div>
+        <div
+          role="tablist"
+          aria-label="Selecionar período do painel"
+          className="flex flex-wrap items-center gap-1 rounded-xl bg-gray-100 p-1 dark:bg-white/5"
+        >
+          {DASHBOARD_PERIODS.map((p) => {
+            const active = p.value === resolvedPeriod;
+            return (
+              <button
+                key={p.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSwitchPeriod(p.value)}
+                title={p.shortDescription}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "bg-navy-900 text-white shadow-xs dark:bg-brand-600"
+                    : "text-gray-600 hover:bg-white/80 hover:text-navy-900 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white"
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Seletor de Perfil exclusivo para Administrador / Super Admin */}
       {canSwitchRolePreview && (

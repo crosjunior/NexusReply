@@ -27,6 +27,10 @@ import {
   type WeeklyHoursMap,
 } from "@/lib/calendar/schedule-config";
 import type { AvailableSlot } from "@/lib/calendar/types";
+import {
+  APPOINTMENT_CANCEL_REASON_KEYS,
+  getCancelReasonLabel,
+} from "@/lib/calendar/cancel-reasons";
 
 export interface CalendarAppointmentView {
   id: string;
@@ -43,6 +47,10 @@ export interface CalendarAppointmentView {
   status: "scheduled" | "cancelled" | "rescheduled";
   contact_name: string | null;
   contact_phone: string | null;
+  cancel_reason: string | null;
+  cancel_notes: string | null;
+  cancelled_at: string | null;
+  cancelled_by: string | null;
 }
 
 export interface CalendarConnectionView {
@@ -124,7 +132,7 @@ export async function loadCalendarWorkspaceAction(opts?: {
           const ext = await db
             .from("appointments")
             .select(
-              "id, workspace_id, contact_id, user_id, area, source, title, description, start_time, end_time, meeting_url, status, contacts(name, phone_number)",
+              "id, workspace_id, contact_id, user_id, area, source, title, description, start_time, end_time, meeting_url, status, cancel_reason, cancel_notes, cancelled_at, cancelled_by, contacts(name, phone_number)",
             )
             .eq("workspace_id", ctx.workspaceId)
             .gte("start_time", rangeStart)
@@ -132,6 +140,17 @@ export async function loadCalendarWorkspaceAction(opts?: {
             .order("start_time", { ascending: true })
             .limit(300);
           if (!ext.error) return ext;
+          const mid = await db
+            .from("appointments")
+            .select(
+              "id, workspace_id, contact_id, user_id, area, source, title, description, start_time, end_time, meeting_url, status, contacts(name, phone_number)",
+            )
+            .eq("workspace_id", ctx.workspaceId)
+            .gte("start_time", rangeStart)
+            .lte("start_time", rangeEnd)
+            .order("start_time", { ascending: true })
+            .limit(300);
+          if (!mid.error) return mid;
           return db
             .from("appointments")
             .select(
@@ -211,6 +230,10 @@ export async function loadCalendarWorkspaceAction(opts?: {
         status: (r.status as "scheduled" | "cancelled" | "rescheduled") ?? "scheduled",
         contact_name: r.contacts?.name ?? null,
         contact_phone: r.contacts?.phone_number ?? null,
+        cancel_reason: r.cancel_reason ? String(r.cancel_reason) : null,
+        cancel_notes: r.cancel_notes ? String(r.cancel_notes) : null,
+        cancelled_at: r.cancelled_at ? String(r.cancelled_at) : null,
+        cancelled_by: r.cancelled_by ? String(r.cancelled_by) : null,
       };
     });
 
@@ -446,28 +469,66 @@ export async function createManualAppointmentAction(input: {
   }
 }
 
+const CancelAppointmentSchema = z.object({
+  cancelReason: z.enum(APPOINTMENT_CANCEL_REASON_KEYS, {
+    message: "Selecione um motivo de cancelamento.",
+  }),
+  cancelNotes: z
+    .string()
+    .trim()
+    .min(5, "Descreva a justificativa do cancelamento (mínimo 5 caracteres).")
+    .max(1000, "A justificativa deve ter no máximo 1000 caracteres."),
+});
+
 export async function updateAppointmentStatusAction(input: {
   appointmentId: string;
   action: "cancel" | "reschedule";
   newStartTime?: string;
+  cancelReason?: string;
+  cancelNotes?: string;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
+    let cancelReason: string | undefined;
+    let cancelNotes: string | undefined;
+
+    if (input.action === "cancel") {
+      const parsed = CancelAppointmentSchema.safeParse({
+        cancelReason: input.cancelReason,
+        cancelNotes: input.cancelNotes,
+      });
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: parsed.error.issues[0]?.message || "Informe o motivo e a justificativa do cancelamento.",
+        };
+      }
+      cancelReason = parsed.data.cancelReason;
+      cancelNotes = parsed.data.cancelNotes;
+    }
+
     const res = await cancelOrRescheduleAppointment({
       workspaceId: ctx.workspaceId,
       appointmentId: input.appointmentId,
       action: input.action,
       newStartTime: input.newStartTime,
+      cancelReason,
+      cancelNotes,
+      cancelledBy: ctx.userId,
     });
     if (!res.ok) return { ok: false, error: "Agendamento não encontrado." };
 
+    const reasonLabel = cancelReason ? getCancelReasonLabel(cancelReason) : "";
     await logAudit(ctx.workspaceId, {
       actorUserId: ctx.userId,
       actorEmail: ctx.userEmail,
       action: "update",
       entity: "appointment",
       entityId: input.appointmentId,
-      summary: input.action === "cancel" ? "Agendamento cancelado pela agenda" : "Agendamento remarcado pela agenda",
+      summary:
+        input.action === "cancel"
+          ? `Agendamento cancelado — Motivo: ${reasonLabel}. Justificativa: ${cancelNotes}`
+          : "Agendamento remarcado pela agenda",
     });
 
     revalidatePath("/app/calendar");

@@ -3,6 +3,7 @@ import { requireSession } from "@/lib/supabase/server";
 import { getCrmContext } from "@/lib/crm/context";
 import { toTenantHref } from "@/lib/company/slug";
 import { resolveDashboardRole } from "@/lib/dashboard/roles";
+import { normalizeDashboardPeriod } from "@/lib/dashboard/period";
 import { loadProfileDashboardData } from "@/lib/dashboard/service";
 import { ProfileDashboardOrchestrator } from "@/components/dashboard/ProfileDashboardOrchestrator";
 import {
@@ -17,7 +18,7 @@ import { loadMembers } from "@/lib/crm/members";
 export const dynamic = "force-dynamic";
 
 interface DashboardPageProps {
-  searchParams?: Promise<{ perfil?: string; mes?: string }>;
+  searchParams?: Promise<{ perfil?: string; mes?: string; periodo?: string }>;
 }
 
 /**
@@ -29,7 +30,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   const [session, ctx, resolvedParams] = await Promise.all([
     requireSession(),
     getCrmContext(),
-    searchParams ?? Promise.resolve({} as { perfil?: string; mes?: string }),
+    searchParams ?? Promise.resolve({} as { perfil?: string; mes?: string; periodo?: string }),
   ]);
 
   const scopeIds =
@@ -46,10 +47,13 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     settings: ctx.settings,
   });
 
+  const activePeriod = normalizeDashboardPeriod(resolvedParams?.periodo ?? null);
+
   const initialData = await loadProfileDashboardData({
     workspaceIds: scopeIds,
     role,
     userId: ctx.userId,
+    period: activePeriod,
     monthRef: resolvedParams?.mes ?? null,
   });
 
@@ -128,6 +132,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         <ProfileDashboardOrchestrator
           initialData={initialData}
           activeRole={role}
+          activePeriod={activePeriod}
           previewRole={isPreview ? role : null}
           canSwitchRolePreview={canSwitchRolePreview}
           isReadOnly={ctx.isReadOnlyGroupViewer}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { NAV_GROUPS, isActive } from "./nav-config";
 import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
@@ -91,7 +91,7 @@ export function Sidebar({
     });
   }
 
-  const allowedSet = new Set(allowed);
+  const allowedSet = useMemo(() => new Set(allowed), [allowed]);
   const showFull = isExpanded || isHovered || isMobileOpen;
 
   return (

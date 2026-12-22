@@ -1,4 +1,5 @@
 import type { DashboardRole } from "./roles";
+import type { DashboardPeriod } from "./period";
 import type { DemandRadarRow } from "@/lib/security/demand-radar";
 
 export interface GoalMetric {
@@ -265,6 +266,8 @@ export interface QuickReplyTemplate {
 
 export interface ProfileDashboardData {
   role: DashboardRole;
+  period?: DashboardPeriod;
+  periodRangeLabel?: string;
   month_ref: string;
   generated_at: string;
   goal: GoalMetric | null;

@@ -14,7 +14,9 @@ import { TopBar } from "@/components/layout/TopBar";
 import { AppShellClient } from "@/components/layout/AppShellClient";
 import { WorkspaceUnitBanner } from "@/components/layout/WorkspaceUnitBanner";
 import { NAV_GROUPS } from "@/components/layout/nav-config";
+import { ProfileRouteGuard } from "@/components/layout/ProfileRouteGuard";
 import { can, normalizeProfile, PROFILES } from "@/lib/crm/rbac";
+import { getProfileAccessPolicy } from "@/lib/crm/profile-access";
 import { hasVerifiedTotpFactor, shouldRequireMfaEnrollment } from "@/lib/crm/mfa";
 import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { GLOBAL_MODULE_BY_HREF, isGlobalModuleEnabled, type GlobalModuleKey } from "@/lib/workspace/global-modules";
@@ -114,12 +116,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const isModuleAllowed = (mod: GlobalModuleKey) =>
     mod === "relationship" ? relationshipEnabled : isGlobalModuleEnabled(settings, mod);
 
+  const rawPolicyProfile = isReadOnlyGroupViewer
+    ? "diretor"
+    : workspace.isSuperAdmin
+      ? "administrador"
+      : (accessProfile ?? role ?? profile);
+  const profilePolicy = getProfileAccessPolicy(rawPolicyProfile, workspace.isSuperAdmin);
+  const profileAllowedSet =
+    profilePolicy.allowedHrefs === "*" ? null : new Set(profilePolicy.allowedHrefs);
+
   const allowed = NAV_GROUPS.flatMap((g) => g.items)
     .filter((i) => {
       if (i.superAdminOnly) return false;
       if (i.adminOnly) {
         return workspace.isSuperAdmin || (!isReadOnlyGroupViewer && profile === "administrador");
       }
+      if (profileAllowedSet && !profileAllowedSet.has(i.href)) return false;
       const globalMod = GLOBAL_MODULE_BY_HREF[i.href];
       if (globalMod && !isModuleAllowed(globalMod)) return false;
       if (i.href === "/app/agents") {
@@ -314,7 +326,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       banner={topBanner}
       mobileNav={<MobileNav allowed={allowed} isSuperAdmin={workspace.isSuperAdmin} activeSlug={activeSlug} />}
     >
-      {needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}
+      <ProfileRouteGuard
+        allowed={allowed}
+        profileLabel={profileLabel}
+        activeSlug={activeSlug}
+        isSuperAdmin={workspace.isSuperAdmin}
+      >
+        {needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}
+      </ProfileRouteGuard>
     </AppShellClient>
   );
 }
