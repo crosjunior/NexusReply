@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { after } from "next/server";
 import { Kanban, Settings2 } from "lucide-react";
-import { getCrmContext } from "@/lib/crm/context";
+import { getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { ensureCrmDefaults } from "@/lib/crm/defaults";
 import { loadMembers } from "@/lib/crm/members";
@@ -111,7 +111,7 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
         description="Kanban com guardrails por etapa, aging, total ponderado e previsão de receita."
         breadcrumb={[{ label: "CRM" }, { label: "Funis" }]}
         actions={
-          ctx.can("pipelines", "U") ? (
+          isAdminUser(ctx) ? (
             <Link href="/app/deals/pipelines" className="btn-secondary text-xs">
               <Settings2 className="h-4 w-4" /> Configurar funis
             </Link>

@@ -189,11 +189,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             .order("name")
             .limit(100)
             .then(({ data }) => {
-              const names = ((data ?? []) as Array<{ name?: string }>)
+              const teamNames = ((data ?? []) as Array<{ name?: string }>)
                 .map((t) => t.name || "")
                 .filter(Boolean);
-              workspaceTeamsCache.set(workspaceId, names, 180_000);
-              return names;
+              const rawDepts = Array.isArray((settings as Record<string, unknown> | null)?.departments)
+                ? ((settings as Record<string, unknown>).departments as unknown[])
+                    .map((d) => String(d).trim())
+                    .filter(Boolean)
+                : [];
+              const merged = Array.from(new Set([...rawDepts, ...teamNames])).sort((a, b) =>
+                a.localeCompare(b, "pt-BR"),
+              );
+              workspaceTeamsCache.set(workspaceId, merged, 180_000);
+              return merged;
             }),
       cachedMembers !== undefined
         ? Promise.resolve(cachedMembers)

@@ -30,6 +30,15 @@ export async function updateCompanyProfile(input: {
   privacy_policy_url?: string;
   terms_url?: string;
   timezone?: string;
+  address?: {
+    cep?: string;
+    street?: string;
+    number?: string;
+    complement?: string;
+    neighborhood?: string;
+    city?: string;
+    state?: string;
+  };
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
@@ -90,6 +99,27 @@ export async function updateCompanyProfile(input: {
       updatePayload.brand = {
         ...currentBrand,
         slogan: input.slogan.trim() || null,
+      };
+    }
+
+    if (input.address !== undefined) {
+      const { data: wsSettingsRow } = await db
+        .from("workspaces")
+        .select("settings")
+        .eq("id", ctx.workspaceId)
+        .maybeSingle();
+      const currentSettings = ((wsSettingsRow?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+      updatePayload.settings = {
+        ...currentSettings,
+        company_address: {
+          cep: input.address.cep?.replace(/\D/g, "").slice(0, 8) || "",
+          street: input.address.street?.trim() || "",
+          number: input.address.number?.trim() || "",
+          complement: input.address.complement?.trim() || "",
+          neighborhood: input.address.neighborhood?.trim() || "",
+          city: input.address.city?.trim() || "",
+          state: input.address.state?.trim().toUpperCase().slice(0, 2) || "",
+        },
       };
     }
 
@@ -710,6 +740,58 @@ export async function saveRoleSwitcherProfilesAction(
     revalidatePath("/dashboard");
     revalidatePath("/app/company");
     return { ok: true, message: "Configuração da barra de Visão por Perfil salva." };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Salva a lista de departamentos da empresa em `workspaces.settings.departments`.
+ * Os departamentos cadastrados também alimentam o seletor de Departamento no modal Meu Perfil Profissional.
+ */
+export async function saveCompanyDepartmentsAction(
+  departments: string[],
+): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "teams", "U");
+    const clean = Array.from(
+      new Set(
+        departments
+          .map((d) => d.trim())
+          .filter((d) => d.length >= 2),
+      ),
+    ).slice(0, 100);
+
+    const db = admin();
+    const { data: ws } = await db
+      .from("workspaces")
+      .select("settings")
+      .eq("id", ctx.workspaceId)
+      .maybeSingle();
+
+    const currentSettings = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        settings: { ...currentSettings, departments: clean },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_departments",
+      entityId: ctx.workspaceId,
+      summary: `Departamentos atualizados (${clean.length})`,
+    });
+    invalidateWorkspaceCache(ctx.workspaceId);
+    revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
+    return { ok: true, message: "Departamentos atualizados." };
   } catch (err) {
     return fail(err);
   }

@@ -49,6 +49,7 @@ import {
   deleteTeam,
   extractBrandFromWebsiteAction,
   saveCustomField,
+  saveCompanyDepartmentsAction,
   saveCompanyLgpdAction,
   saveQueue,
   saveRoleSwitcherProfilesAction,
@@ -245,9 +246,8 @@ type AdminTab =
   | "features";
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
-  "overview",
-  "groups",
   "profile",
+  "groups",
   "brand",
   "teams",
   "categories",
@@ -263,10 +263,11 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
 
 function resolveInitialTab(raw?: string): AdminTab {
   if (raw === "workspace") return "groups";
+  if (raw === "overview") return "profile";
   if (raw && (VALID_ADMIN_TABS as readonly string[]).includes(raw)) {
     return raw as AdminTab;
   }
-  return "overview";
+  return "profile";
 }
 
 const ADMIN_TAB_HELP: Record<
@@ -501,6 +502,15 @@ export function CompanyAdminManager({
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Cadastro institucional (aba Informações)
+  const initialAddr = ((workspace.settings as Record<string, unknown> | null)?.company_address ?? {}) as {
+    cep?: string;
+    street?: string;
+    number?: string;
+    complement?: string;
+    neighborhood?: string;
+    city?: string;
+    state?: string;
+  };
   const [prof, setProf] = useState({
     name: workspace.name || "",
     slug: workspace.slug || normalizeCompanySlug(workspace.trade_name || workspace.name),
@@ -515,7 +525,67 @@ export function CompanyAdminManager({
     phone: workspace.phone || "",
     contact_email: workspace.contact_email || "",
     timezone: workspace.timezone || "America/Sao_Paulo",
+    address: {
+      cep: initialAddr.cep || "",
+      street: initialAddr.street || "",
+      number: initialAddr.number || "",
+      complement: initialAddr.complement || "",
+      neighborhood: initialAddr.neighborhood || "",
+      city: initialAddr.city || "",
+      state: initialAddr.state || "",
+    },
   });
+  const [cepLoading, setCepLoading] = useState(false);
+
+  // Departamentos da empresa (aba Equipes & Filas)
+  const initialDepartments: string[] = Array.isArray(
+    (workspace.settings as Record<string, unknown> | null)?.departments,
+  )
+    ? ((workspace.settings as Record<string, unknown>).departments as unknown[])
+        .map((d) => String(d).trim())
+        .filter(Boolean)
+    : [];
+  const [departments, setDepartments] = useState<string[]>(initialDepartments);
+  const [deptDraft, setDeptDraft] = useState("");
+  const [editingDeptIdx, setEditingDeptIdx] = useState<number | null>(null);
+
+  async function lookupCep(rawCep: string) {
+    const digits = rawCep.replace(/\D/g, "").slice(0, 8);
+    if (digits.length !== 8) return;
+    setCepLoading(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+      const data = (await res.json()) as {
+        erro?: boolean;
+        logradouro?: string;
+        complemento?: string;
+        bairro?: string;
+        localidade?: string;
+        uf?: string;
+      };
+      if (data.erro) {
+        setFeedback({ ok: false, text: "CEP não encontrado. Verifique os dígitos informados." });
+        return;
+      }
+      setProf((cur) => ({
+        ...cur,
+        address: {
+          ...cur.address,
+          cep: digits,
+          street: data.logradouro || cur.address.street,
+          complement: data.complemento || cur.address.complement,
+          neighborhood: data.bairro || cur.address.neighborhood,
+          city: data.localidade || cur.address.city,
+          state: data.uf || cur.address.state,
+        },
+      }));
+      setFeedback({ ok: true, text: "Endereço preenchido automaticamente pelo CEP." });
+    } catch {
+      setFeedback({ ok: false, text: "Não foi possível consultar o CEP no momento." });
+    } finally {
+      setCepLoading(false);
+    }
+  }
 
   // Dados LGPD & DPO (aba LGPD & Auditoria)
   const [lgpdLegal, setLgpdLegal] = useState({
@@ -643,7 +713,6 @@ export function CompanyAdminManager({
 
       <div className="flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-white p-1">
         {[
-          { id: "overview" as const, label: "Visão Geral", icon: Building },
           { id: "profile" as const, label: "Informações", icon: Globe },
           { id: "brand" as const, label: "Marca & Portal", icon: Palette },
           { id: "teams" as const, label: "Equipes & Filas", icon: Users },
@@ -752,6 +821,23 @@ export function CompanyAdminManager({
 
       {tab === "governanca" && (
         <div className="space-y-6">
+          <div className="card space-y-3 p-5">
+            <h2 className="text-base font-bold text-zinc-900">Checklist de Governança da Empresa</h2>
+            <ul className="space-y-2 text-xs">
+              {[
+                { ok: !!workspace.cnpj, text: "CNPJ e Razão Social cadastrados" },
+                { ok: !!(brand.logo_url || brand.login_bg_url), text: "Identidade visual e página de login personalizada configuradas" },
+                { ok: !!workspace.dpo_email, text: "Encarregado de Dados (DPO) e política de privacidade informados" },
+                { ok: teams.length > 0 && queues.length > 0, text: "Equipes e filas de atendimento configuradas" },
+                { ok: slas.length > 0, text: "Políticas de SLA e horário comercial definidos" },
+              ].map((item, i) => (
+                <li key={i} className="flex items-center gap-2">
+                  <CheckCircle2 className={`h-4 w-4 ${item.ok ? "text-emerald-600" : "text-zinc-300"}`} />
+                  <span className={item.ok ? "text-zinc-800" : "text-zinc-500"}>{item.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
           <GovernanceTermsCard />
         </div>
       )}
@@ -773,71 +859,21 @@ export function CompanyAdminManager({
         </div>
       )}
 
-      {tab === "overview" && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="card space-y-4 p-5">
-            <h2 className="text-base font-bold text-zinc-900">Portal Público & Login Exclusivo (White-Label)</h2>
-            <p className="text-xs text-zinc-500">
-              Compartilhe o portal de chamados com clientes ou a página de login personalizada com a identidade visual da sua empresa.
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-              <div className="min-w-0">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Portal de Chamados</div>
-                <code className="truncate text-xs text-zinc-700">/portal/{workspace.id}</code>
-              </div>
-              <Link href={`/portal/${workspace.id}`} target="_blank" className="btn-secondary text-xs">
-                <ExternalLink className="h-3.5 w-3.5" /> Abrir Portal
-              </Link>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-              <div className="min-w-0">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Página de Login Exclusiva</div>
-                <code className="truncate text-xs text-zinc-700">/{prof.slug || workspace.slug || "definir-slug"}</code>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {(prof.slug || workspace.slug) && (
-                  <Link href={`/${prof.slug || workspace.slug}`} target="_blank" className="btn-secondary text-xs">
-                    <ExternalLink className="h-3.5 w-3.5" /> Abrir Login
-                  </Link>
-                )}
-                <button type="button" onClick={() => setTab("brand")} className="btn-primary text-xs">
-                  <Palette className="h-3.5 w-3.5" /> Personalizar Login & Marca
-                </button>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2 pt-1">
+      {tab === "profile" && (
+        <div className="card space-y-5 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-bold text-zinc-900">Informações Institucionais da Empresa</h2>
+            <div className="flex flex-wrap gap-2">
               <Link href="/app/wizard" className="btn-primary text-xs">
                 Abrir Wizard de Implantação (12 passos)
               </Link>
-              <Link href="/app/deals/pipelines" className="btn-secondary text-xs">
-                Configurar Funis Comerciais
-              </Link>
+              {isCompanyAdmin && (
+                <Link href="/app/deals/pipelines" className="btn-secondary text-xs">
+                  Configurar Funis Comerciais
+                </Link>
+              )}
             </div>
           </div>
-
-          <div className="card space-y-3 p-5">
-            <h2 className="text-base font-bold text-zinc-900">Checklist de Governança da Empresa</h2>
-            <ul className="space-y-2 text-xs">
-              {[
-                { ok: !!workspace.cnpj, text: "CNPJ e Razão Social cadastrados" },
-                { ok: !!(brand.logo_url || brand.login_bg_url), text: "Identidade visual e página de login personalizada configuradas" },
-                { ok: !!workspace.dpo_email, text: "Encarregado de Dados (DPO) e política de privacidade informados" },
-                { ok: teams.length > 0 && queues.length > 0, text: "Equipes e filas de atendimento configuradas" },
-                { ok: slas.length > 0, text: "Políticas de SLA e horário comercial definidos" },
-              ].map((item, i) => (
-                <li key={i} className="flex items-center gap-2">
-                  <CheckCircle2 className={`h-4 w-4 ${item.ok ? "text-emerald-600" : "text-zinc-300"}`} />
-                  <span className={item.ok ? "text-zinc-800" : "text-zinc-500"}>{item.text}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {tab === "profile" && (
-        <div className="card space-y-4 p-5">
-          <h2 className="text-base font-bold text-zinc-900">Informações Institucionais da Empresa</h2>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Nome da conta no Nexus" required>
               <input className="input text-sm" value={prof.name} onChange={(e) => setProf({ ...prof, name: e.target.value })} disabled={!canManageCompany} />
@@ -914,6 +950,100 @@ export function CompanyAdminManager({
               <input className="input text-sm" value={prof.timezone} onChange={(e) => setProf({ ...prof, timezone: e.target.value })} disabled={!canManageCompany} />
             </Field>
           </div>
+
+          <div className="space-y-3 border-t border-zinc-100 pt-4">
+            <h3 className="text-sm font-bold text-zinc-900">Endereço da Empresa (Busca automática por CEP)</h3>
+            <div className="grid gap-3 sm:grid-cols-6">
+              <div className="sm:col-span-2">
+                <Field label="CEP">
+                  <div className="flex gap-2">
+                    <input
+                      className="input text-sm font-mono"
+                      placeholder="00000-000"
+                      value={prof.address.cep}
+                      disabled={!canManageCompany}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/\D/g, "").slice(0, 8);
+                        const formatted = raw.length > 5 ? `${raw.slice(0, 5)}-${raw.slice(5)}` : raw;
+                        setProf({ ...prof, address: { ...prof.address, cep: formatted } });
+                        if (raw.length === 8) void lookupCep(raw);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={!canManageCompany || cepLoading}
+                      onClick={() => void lookupCep(prof.address.cep)}
+                      className="btn-secondary shrink-0 text-xs"
+                    >
+                      {cepLoading ? "Buscando..." : "Buscar"}
+                    </button>
+                  </div>
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="Logradouro / Rua">
+                  <input
+                    className="input text-sm"
+                    value={prof.address.street}
+                    onChange={(e) => setProf({ ...prof, address: { ...prof.address, street: e.target.value } })}
+                    disabled={!canManageCompany}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-1">
+                <Field label="Número">
+                  <input
+                    className="input text-sm"
+                    value={prof.address.number}
+                    onChange={(e) => setProf({ ...prof, address: { ...prof.address, number: e.target.value } })}
+                    disabled={!canManageCompany}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Field label="Complemento">
+                  <input
+                    className="input text-sm"
+                    value={prof.address.complement}
+                    onChange={(e) => setProf({ ...prof, address: { ...prof.address, complement: e.target.value } })}
+                    disabled={!canManageCompany}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Field label="Bairro">
+                  <input
+                    className="input text-sm"
+                    value={prof.address.neighborhood}
+                    onChange={(e) => setProf({ ...prof, address: { ...prof.address, neighborhood: e.target.value } })}
+                    disabled={!canManageCompany}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-1">
+                <Field label="Cidade">
+                  <input
+                    className="input text-sm"
+                    value={prof.address.city}
+                    onChange={(e) => setProf({ ...prof, address: { ...prof.address, city: e.target.value } })}
+                    disabled={!canManageCompany}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-1">
+                <Field label="UF">
+                  <input
+                    className="input text-sm uppercase"
+                    maxLength={2}
+                    value={prof.address.state}
+                    onChange={(e) => setProf({ ...prof, address: { ...prof.address, state: e.target.value.toUpperCase() } })}
+                    disabled={!canManageCompany}
+                  />
+                </Field>
+              </div>
+            </div>
+          </div>
+
           {canManageCompany && (
             <button onClick={() => run(() => updateCompanyProfile(prof), "Informações da empresa atualizadas.")} disabled={pending} className="btn-primary text-xs">
               <Save className="h-4 w-4" /> Salvar informações
@@ -923,7 +1053,37 @@ export function CompanyAdminManager({
       )}
 
       {tab === "brand" && (
-        <div className="card space-y-4 p-5">
+        <div className="space-y-6">
+          <div className="card space-y-4 p-5">
+            <h2 className="text-base font-bold text-zinc-900">Portal Público & Login Exclusivo (White-Label)</h2>
+            <p className="text-xs text-zinc-500">
+              Compartilhe o portal de chamados com clientes ou a página de login personalizada com a identidade visual da sua empresa.
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Portal de Chamados</div>
+                <code className="truncate text-xs text-zinc-700">/portal/{workspace.id}</code>
+              </div>
+              <Link href={`/portal/${workspace.id}`} target="_blank" className="btn-secondary text-xs">
+                <ExternalLink className="h-3.5 w-3.5" /> Abrir Portal
+              </Link>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Página de Login Exclusiva</div>
+                <code className="truncate text-xs text-zinc-700">/{prof.slug || workspace.slug || "definir-slug"}</code>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {(prof.slug || workspace.slug) && (
+                  <Link href={`/${prof.slug || workspace.slug}`} target="_blank" className="btn-secondary text-xs">
+                    <ExternalLink className="h-3.5 w-3.5" /> Abrir Login
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="card space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-zinc-900">Identidade Visual & Portal White-Label</h2>
@@ -1362,11 +1522,110 @@ export function CompanyAdminManager({
               <Save className="h-4 w-4" /> Salvar marca e portal
             </button>
           )}
+          </div>
         </div>
       )}
 
       {tab === "teams" && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <div className="card space-y-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">Departamentos da Empresa ({departments.length})</h2>
+                <p className="text-xs text-zinc-500">
+                  Os departamentos cadastrados aqui ficam disponíveis no campo <strong>Departamento</strong> do modal <em>Meu Perfil Profissional</em> (onde cada profissional vincula seu Cargo).
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {departments.length === 0 ? (
+                <p className="text-xs text-zinc-400">Nenhum departamento cadastrado ainda.</p>
+              ) : (
+                departments.map((dept, idx) => (
+                  <div
+                    key={`${dept}-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800"
+                  >
+                    <span>{dept}</span>
+                    {canManageCompany && (
+                      <>
+                        <button
+                          type="button"
+                          title="Editar departamento"
+                          onClick={() => {
+                            setEditingDeptIdx(idx);
+                            setDeptDraft(dept);
+                          }}
+                          className="rounded p-0.5 text-zinc-400 hover:text-zinc-900"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Remover departamento"
+                          onClick={() => {
+                            const next = departments.filter((_, i) => i !== idx);
+                            setDepartments(next);
+                            run(() => saveCompanyDepartmentsAction(next), "Departamento removido.");
+                          }}
+                          className="rounded p-0.5 text-zinc-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            {canManageCompany && (
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="input max-w-sm text-xs"
+                  placeholder="Nome do departamento (ex.: Comercial, Marketing, Financeiro)"
+                  value={deptDraft}
+                  onChange={(e) => setDeptDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={pending || deptDraft.trim().length < 2}
+                  onClick={() => {
+                    const cleanName = deptDraft.trim();
+                    if (cleanName.length < 2) return;
+                    const next =
+                      editingDeptIdx !== null
+                        ? departments.map((d, i) => (i === editingDeptIdx ? cleanName : d))
+                        : Array.from(new Set([...departments, cleanName]));
+                    setDepartments(next);
+                    setDeptDraft("");
+                    setEditingDeptIdx(null);
+                    run(
+                      () => saveCompanyDepartmentsAction(next),
+                      editingDeptIdx !== null ? "Departamento atualizado." : "Departamento adicionado.",
+                    );
+                  }}
+                  className="btn-primary text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {editingDeptIdx !== null ? "Salvar departamento" : "Adicionar departamento"}
+                </button>
+                {editingDeptIdx !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDeptIdx(null);
+                      setDeptDraft("");
+                    }}
+                    className="btn-secondary text-xs"
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
           <div className="card space-y-4 p-5">
             <h2 className="text-sm font-bold text-zinc-900">Equipes internas ({teams.length})</h2>
             <div className="space-y-2">
@@ -1582,6 +1841,7 @@ export function CompanyAdminManager({
                 </div>
               </div>
             )}
+          </div>
           </div>
         </div>
       )}
