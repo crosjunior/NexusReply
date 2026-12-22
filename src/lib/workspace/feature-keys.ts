@@ -11,7 +11,8 @@ export type WorkspaceFeatureKey =
   | "no_reply_radar"
   | "proposals"
   | "calendar_integration"
-  | "proactive_agents";
+  | "proactive_agents"
+  | "brand_routing";
 
 export interface WorkspaceFeatureMeta {
   key: WorkspaceFeatureKey;
@@ -160,6 +161,14 @@ export const WORKSPACE_FEATURES: WorkspaceFeatureMeta[] = [
     label: "Agentes proativos (follow-up, aquecimento e reativação)",
     description: "Executa réguas proativas com modo simulação (dry-run) e lista de teste (allowlist) obrigatórios por padrão, respeitando opt-out e horário de silêncio.",
     package: "P9",
+    available: true,
+    adminOnly: true,
+  },
+  {
+    key: "brand_routing",
+    label: "Direcionamento de atendimento por marca",
+    description: "Identifica a marca informada pelo lead via [[BRAND:...]] e direciona automaticamente ao executivo responsável ou à fila do Gerente Comercial.",
+    package: "P14",
     available: true,
     adminOnly: true,
   },
