@@ -17,6 +17,7 @@ async function resolveActionAuth(previewRole?: string | null) {
     isSuperAdmin: ctx.isSuperAdmin,
     isReadOnlyGroupViewer: ctx.isReadOnlyGroupViewer,
     previewRole,
+    settings: ctx.settings,
   });
   return { session, ctx, role };
 }

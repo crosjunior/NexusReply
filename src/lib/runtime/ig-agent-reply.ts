@@ -23,6 +23,7 @@ import { loadHistory, recordOutbound } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
 import { transferConversationToHuman } from "./agent-handoff";
 import { extractHandoffTag } from "../agents/handoff";
+import { handleChannelFormTurn } from "../forms/channel-runtime";
 import type { ContactRow, ConversationRow, IgAccountRow, RunContext } from "./types";
 
 const MAX_IG_AUDIO_BYTES = 10 * 1024 * 1024;
@@ -277,6 +278,44 @@ export async function handleInstagramAiReply(opts: {
     history.push({ role: "user", content: trimmedInput });
   }
   const hasHistory = history.length > 1;
+
+  // Formulários Omnichannel configurados no canal Instagram (bloco único, passo a passo ou link)
+  try {
+    const lastAssistantIg = [...history].reverse().find((h) => h.role === "assistant")?.content ?? "";
+    const formTurn = await handleChannelFormTurn({
+      workspaceId: account.workspace_id,
+      channel: "instagram",
+      accountId: account.id,
+      contact: {
+        id: contact.id,
+        name: contact.name || contact.username || null,
+        email: (contact as { email?: string | null }).email ?? null,
+        phone_number: (contact as { phone_number?: string | null }).phone_number ?? null,
+        company: (contact as { company?: string | null }).company ?? null,
+      },
+      conversationId: conversation.id,
+      userMessage: trimmedInput,
+      lastAssistantMessage: lastAssistantIg,
+      appUrl: env.appUrl,
+      isFirstContact: !hasHistory,
+    });
+    if (formTurn.handled && formTurn.replyText) {
+      const igReply = formatMessageForChannel("instagram", formTurn.replyText);
+      const chunks = splitInstagramMessage(igReply, 950, 2);
+      for (const chunk of chunks) {
+        const sent = await sendMessage(
+          token,
+          { id: contact.igsid },
+          { text: chunk },
+          { igUserId: account.ig_user_id },
+        );
+        await recordOutbound(ctx, { mid: sent.message_id, text: chunk, kind: "text", source: "bot" });
+      }
+      return "replied";
+    }
+  } catch (formErr) {
+    console.warn("[handleInstagramAiReply] erro no fluxo de formulário do canal:", formErr);
+  }
   const customerIdentity = await loadCustomerIdentityContext(account.workspace_id, contact);
 
   const cmsResult = await runCmsUnifiedAttendance({

@@ -5,6 +5,7 @@ export const RESERVED_SLUGS = new Set([
   "app",
   "dashboard",
   "agendar",
+  "f",
   "login",
   "api",
   "auth",

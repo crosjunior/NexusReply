@@ -49,6 +49,7 @@ import {
   listIsolatedTicketsForRequester,
 } from "../security/ticket-isolation";
 import { isUnansweredAgentReply, recordUnansweredDemand } from "../security/demand-radar";
+import { handleChannelFormTurn } from "../forms/channel-runtime";
 import { attachRecentConversationMediaToTicket } from "./media-ticket";
 import type { ContactRow, ConversationRow, RunContext, WaAccountRow } from "./types";
 import { isEvolutionAccount, waSendImage, waSendText } from "./wa-send";
@@ -87,6 +88,35 @@ export async function runWaAiAttendanceReply(opts: {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
   const lastAssistantMsg = [...history].reverse().find((h) => h.role === "assistant")?.content ?? "";
+
+  // 0.0 Formulários Omnichannel configurados no canal WhatsApp (bloco único, passo a passo ou link)
+  try {
+    const formTurn = await handleChannelFormTurn({
+      workspaceId: account.workspace_id,
+      channel: "whatsapp",
+      accountId: account.id,
+      contact: {
+        id: contact.id,
+        name: customerIdentity.contactName || contact.name,
+        email: customerIdentity.email,
+        phone_number: customerIdentity.phoneNumber || contact.phone_number,
+        company: customerIdentity.companyName,
+      },
+      conversationId: conversation.id,
+      userMessage: trimmedMsg,
+      lastAssistantMessage: lastAssistantMsg,
+      appUrl: env.appUrl,
+      isFirstContact: !hasHistory,
+    });
+    if (formTurn.handled && formTurn.replyText) {
+      const formattedFormReply = formatMessageForChannel("whatsapp", formTurn.replyText);
+      const mid = await waSendText(ctx, formattedFormReply);
+      await recordOutbound(ctx, { mid, text: formattedFormReply, kind: "text", source: "bot" });
+      return "handled";
+    }
+  } catch (formErr) {
+    console.warn("[wa-ai-reply] erro no fluxo de formulário do canal:", formErr);
+  }
 
   if (/\bsolicitar\s+liberacao\b/.test(normMsg)) {
     const emailInMsg = trimmedMsg.match(/([^\s@]+@[^\s@]+\.[^\s@]+)/i)?.[1] ?? customerIdentity.email ?? null;

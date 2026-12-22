@@ -85,7 +85,7 @@ describe("resolveDashboardRole — isolamento RBAC e preview de admin", () => {
     ).toBe("commercial_analyst");
   });
 
-  it("permite previewRole apenas para administrador/superAdmin (e nunca para leitor de grupo)", () => {
+  it("permite previewRole por padrão para administrador, diretor, gestor e superAdmin (nunca para demais perfis)", () => {
     const adminPreview = resolveDashboardRole({
       rawAccessProfile: "administrador",
       profile: "administrador",
@@ -94,6 +94,39 @@ describe("resolveDashboardRole — isolamento RBAC e preview de admin", () => {
     expect(adminPreview.role).toBe("commercial_executive");
     expect(adminPreview.canSwitchRolePreview).toBe(true);
     expect(adminPreview.isPreview).toBe(true);
+
+    const directorPreview = resolveDashboardRole({
+      rawAccessProfile: "diretor",
+      profile: "diretor",
+      previewRole: "commercial_manager",
+    });
+    expect(directorPreview.role).toBe("commercial_manager");
+    expect(directorPreview.canSwitchRolePreview).toBe(true);
+
+    const managerPreview = resolveDashboardRole({
+      rawAccessProfile: "gestor",
+      profile: "gestor",
+      previewRole: "commercial_analyst",
+    });
+    expect(managerPreview.role).toBe("commercial_analyst");
+    expect(managerPreview.canSwitchRolePreview).toBe(true);
+
+    const analystBlocked = resolveDashboardRole({
+      rawAccessProfile: "analista",
+      profile: "analista",
+      previewRole: "director",
+    });
+    expect(analystBlocked.role).toBe("commercial_analyst");
+    expect(analystBlocked.canSwitchRolePreview).toBe(false);
+
+    const customDisabled = resolveDashboardRole({
+      rawAccessProfile: "gestor",
+      profile: "gestor",
+      previewRole: "director",
+      settings: { dashboard_role_switcher_profiles: ["administrador"] },
+    });
+    expect(customDisabled.role).toBe("commercial_manager");
+    expect(customDisabled.canSwitchRolePreview).toBe(false);
 
     const groupViewer = resolveDashboardRole({
       rawAccessProfile: "administrador",

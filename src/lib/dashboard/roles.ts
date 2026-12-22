@@ -123,10 +123,40 @@ export function isDashboardRole(value: string | null | undefined): value is Dash
   return Boolean(value && DASHBOARD_ROLES.includes(value as DashboardRole));
 }
 
+/** Perfis autorizados por padrão a visualizar a barra "Visão por Perfil" no dashboard. */
+export const DEFAULT_ROLE_SWITCHER_PROFILES: AccessProfile[] = [
+  "administrador",
+  "diretor",
+  "gestor",
+];
+
+/** Lê os perfis autorizados a ver a barra "Visão por Perfil" a partir de `workspaces.settings`. */
+export function resolveAllowedRoleSwitcherProfiles(
+  settings?: Record<string, unknown> | null,
+): AccessProfile[] {
+  const raw = settings?.dashboard_role_switcher_profiles;
+  if (!Array.isArray(raw)) return [...DEFAULT_ROLE_SWITCHER_PROFILES];
+  const valid = new Set<AccessProfile>([
+    "administrador",
+    "diretor",
+    "gestor",
+    "supervisor",
+    "coordenador",
+    "analista",
+    "atendente",
+    "visualizador",
+  ]);
+  return raw
+    .map((item) => String(item).toLowerCase().trim() as AccessProfile)
+    .filter((item) => valid.has(item));
+}
+
 /**
  * Resolve o perfil do Painel de Ação a partir do RBAC existente sem breaking changes.
- * Administradores/Super Admins podem alternar visualização via previewRole;
- * Executivo Comercial NUNCA pode sobrescrever o próprio perfil.
+ * A barra "Visão por Perfil" só aparece para Super Admin (Administrador Global) e para
+ * os Perfis de Acesso autorizados pelo Administrador da Empresa em Pessoas & RBAC
+ * (padrão: Administrador, Diretor e Gerente Comercial/Gestor).
+ * Todos os demais perfis visualizam exclusivamente o próprio painel.
  */
 export function resolveDashboardRole(opts: {
   rawAccessProfile?: string | null;
@@ -135,10 +165,15 @@ export function resolveDashboardRole(opts: {
   isSuperAdmin?: boolean;
   isReadOnlyGroupViewer?: boolean;
   previewRole?: string | null;
+  allowedSwitcherProfiles?: AccessProfile[] | null;
+  settings?: Record<string, unknown> | null;
 }): { role: DashboardRole; canSwitchRolePreview: boolean; isPreview: boolean } {
   const raw = String(opts.rawAccessProfile ?? "").toLowerCase().trim();
+  const allowedList =
+    opts.allowedSwitcherProfiles ?? resolveAllowedRoleSwitcherProfiles(opts.settings);
   const canSwitchRolePreview =
-    !opts.isReadOnlyGroupViewer && (Boolean(opts.isSuperAdmin) || opts.profile === "administrador");
+    !opts.isReadOnlyGroupViewer &&
+    (Boolean(opts.isSuperAdmin) || allowedList.includes(opts.profile));
 
   let baseRole: DashboardRole;
   if (opts.isReadOnlyGroupViewer) {

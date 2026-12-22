@@ -56,6 +56,7 @@ import { isBotPaused, isContactOptedOut } from "./bot-control";
 import { loadHistory } from "./effects";
 import { recordAgentInteraction } from "./agent-metrics";
 import { isUnansweredAgentReply, recordUnansweredDemand } from "../security/demand-radar";
+import { handleChannelFormTurn } from "../forms/channel-runtime";
 
 const VALID_LEAD_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -177,6 +178,48 @@ export async function handleSiteAgentReply(opts: {
   const history = await loadHistory(opts.conversationId);
   if (history.at(-1)?.content !== opts.userMessage) {
     history.push({ role: "user", content: opts.userMessage });
+  }
+
+  // Formulários Omnichannel configurados no canal Chatbot do Site (bloco único, passo a passo ou link)
+  try {
+    const lastAssistantWeb = [...history].reverse().find((h) => h.role === "assistant")?.content ?? "";
+    const formTurn = await handleChannelFormTurn({
+      workspaceId: opts.workspaceId,
+      channel: "webchat",
+      accountId: "webchat",
+      contact: {
+        id: opts.contactId,
+        name: (contact?.name as string | null) ?? opts.contactName ?? null,
+        email: (contact?.email as string | null) ?? null,
+        phone_number: (contact?.phone_number as string | null) ?? null,
+        company: (contact?.company as string | null) ?? null,
+      },
+      conversationId: opts.conversationId,
+      userMessage: opts.userMessage,
+      lastAssistantMessage: lastAssistantWeb,
+      appUrl: env.appUrl,
+      isFirstContact: history.length <= 1,
+    });
+    if (formTurn.handled && formTurn.replyText) {
+      const cleanFormReply = formatMessageForChannel("webchat", formTurn.replyText);
+      const nowIso = new Date().toISOString();
+      await db.from("messages").insert({
+        workspace_id: opts.workspaceId,
+        conversation_id: opts.conversationId,
+        direction: "out",
+        source: "bot",
+        kind: "text",
+        text: cleanFormReply,
+      });
+      await db
+        .from("conversations")
+        .update({ last_message_at: nowIso, last_message_preview: cleanFormReply.slice(0, 140) })
+        .eq("id", opts.conversationId)
+        .eq("workspace_id", opts.workspaceId);
+      return { reply: cleanFormReply, handoff: false };
+    }
+  } catch (formErr) {
+    console.warn("[site-agent-reply] erro no fluxo de formulário do canal:", formErr);
   }
 
   const contactFields =

@@ -27,6 +27,7 @@ import {
   LayoutTemplate,
   Map,
   FolderKanban,
+  ClipboardList,
   type LucideIcon,
 } from "lucide-react";
 import type { Resource } from "@/lib/crm/rbac";
@@ -83,6 +84,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/app/maps", label: "Mapa e Plantas", icon: Map, resource: "cms" },
       { href: "/app/site-builder", label: "Landing Institucional", icon: LayoutTemplate, resource: "cms" },
       { href: "/app/agents", label: "Agentes & Canais", icon: Bot, resource: "agents" },
+      { href: "/app/forms", label: "Formulários", icon: ClipboardList, resource: "agents" },
       { href: "/app/flows", label: "Fluxos Instagram", icon: Workflow, resource: "flows" },
       { href: "/app/knowledge", label: "Conhecimento", icon: BookOpen, resource: "knowledge" },
       { href: "/app/automations", label: "Automações", icon: Zap, resource: "automations" },

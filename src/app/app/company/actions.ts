@@ -648,6 +648,73 @@ export async function updateMemberAccess(input: {
   }
 }
 
+/**
+ * Define quais Perfis de Acesso podem visualizar a barra "Visão por Perfil" no Dashboard.
+ * Restrito ao Administrador da Empresa ou Administrador Global (Super Admin).
+ */
+export async function saveRoleSwitcherProfilesAction(
+  profiles: AccessProfile[],
+): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    if (ctx.isReadOnlyGroupViewer || (!ctx.isSuperAdmin && ctx.profile !== "administrador")) {
+      return {
+        ok: false,
+        error: "Apenas o Administrador da Empresa pode alterar a permissão da barra de Visão por Perfil.",
+      };
+    }
+
+    const allowed = new Set<AccessProfile>([
+      "administrador",
+      "diretor",
+      "gestor",
+      "supervisor",
+      "coordenador",
+      "analista",
+      "atendente",
+      "visualizador",
+    ]);
+    const clean = Array.from(new Set(profiles.filter((p) => allowed.has(p))));
+
+    const db = admin();
+    const { data: ws } = await db
+      .from("workspaces")
+      .select("settings")
+      .eq("id", ctx.workspaceId)
+      .maybeSingle();
+
+    const currentSettings = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const nextSettings = {
+      ...currentSettings,
+      dashboard_role_switcher_profiles: clean,
+    };
+
+    const { error } = await db
+      .from("workspaces")
+      .update({ settings: nextSettings, updated_at: new Date().toISOString() })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_rbac_settings",
+      entityId: ctx.workspaceId,
+      summary: `Perfis com barra de Visão por Perfil atualizados: ${clean.join(", ") || "nenhum"}`,
+      severity: "warning",
+    });
+
+    invalidateWorkspaceCache(ctx.workspaceId);
+    revalidatePath("/app");
+    revalidatePath("/dashboard");
+    revalidatePath("/app/company");
+    return { ok: true, message: "Configuração da barra de Visão por Perfil salva." };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 export async function saveCustomField(input: {
   object: "contact" | "company" | "deal" | "ticket" | "product";
   key: string;

@@ -48,6 +48,7 @@ import {
   saveCustomField,
   saveCompanyLgpdAction,
   saveQueue,
+  saveRoleSwitcherProfilesAction,
   saveSlaPolicy,
   saveTeam,
   seedOperationalPresets,
@@ -573,6 +574,14 @@ export function CompanyAdminManager({
   const [simResource, setSimResource] = useState<Resource>("deals");
   const [simAction, setSimAction] = useState<Action>("U");
   const simResult = useMemo(() => explain(simProfile, simResource, simAction), [simProfile, simResource, simAction]);
+
+  // Perfis autorizados a ver a barra "Visão por Perfil" no Dashboard
+  const initialSwitcherProfiles: AccessProfile[] = (() => {
+    const raw = (workspace.settings as Record<string, unknown> | undefined)?.dashboard_role_switcher_profiles;
+    if (Array.isArray(raw)) return raw.map((x) => String(x) as AccessProfile);
+    return ["administrador", "diretor", "gestor"];
+  })();
+  const [roleSwitcherProfiles, setRoleSwitcherProfiles] = useState<AccessProfile[]>(initialSwitcherProfiles);
 
   // Campo customizado
   const [cfForm, setCfForm] = useState({
@@ -1574,60 +1583,135 @@ export function CompanyAdminManager({
       )}
 
       {tab === "rbac" && (
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="card space-y-3 p-5 lg:col-span-2">
-            <h2 className="text-sm font-bold text-zinc-900">Pessoas e Perfis de Acesso ({members.length})</h2>
-            <p className="text-xs text-zinc-500">
-              Perfis representam nível de permissão (não cargo). O sistema impede remover ou rebaixar o último Administrador ativo.
-            </p>
-            <div className="space-y-2.5">
-              {members.map((m) => (
-                <MemberRowEditor
-                  key={m.user_id}
-                  member={m}
-                  teams={teams}
-                  canEdit={canManageUsers}
-                  pending={pending}
-                  onSave={(patch) => run(() => updateMemberAccess(patch), "Permissões do membro atualizadas.")}
-                />
-              ))}
+        <div className="space-y-6">
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs leading-relaxed text-sky-950">
+            <strong>Diferença entre Cargo e Perfil de Acesso:</strong>{" "}
+            <span>
+              <strong>Cargo</strong> é o papel executado pelo profissional dentro da empresa, vinculado a um departamento.{" "}
+              <strong>Perfil de Acesso</strong> define o nível de acesso e permissão às informações da plataforma.
+            </span>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="card space-y-3 p-5 lg:col-span-2">
+              <h2 className="text-sm font-bold text-zinc-900">Pessoas e Perfis de Acesso ({members.length})</h2>
+              <p className="text-xs text-zinc-500">
+                Perfis representam nível de permissão às informações da plataforma (não cargo). O sistema impede remover ou rebaixar o último Administrador ativo.
+              </p>
+              <div className="space-y-2.5">
+                {members.map((m) => (
+                  <MemberRowEditor
+                    key={m.user_id}
+                    member={m}
+                    teams={teams}
+                    canEdit={canManageUsers}
+                    pending={pending}
+                    onSave={(patch) => run(() => updateMemberAccess(patch), "Permissões do membro atualizadas.")}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="card space-y-3 p-5">
+              <h2 className="text-sm font-bold text-zinc-900">Simulador de Permissões (RBAC)</h2>
+              <p className="text-xs text-zinc-500">Teste por que um perfil pode ou não executar determinada ação em qualquer módulo.</p>
+              <Field label="Perfil">
+                <select className="input text-xs" value={simProfile} onChange={(e) => setSimProfile(e.target.value as AccessProfile)}>
+                  {PROFILES.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Módulo / Recurso">
+                <select className="input text-xs" value={simResource} onChange={(e) => setSimResource(e.target.value as Resource)}>
+                  {(Object.keys(RESOURCE_LABELS) as Resource[]).map((r) => (
+                    <option key={r} value={r}>
+                      {RESOURCE_LABELS[r].label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Ação">
+                <select className="input text-xs" value={simAction} onChange={(e) => setSimAction(e.target.value as Action)}>
+                  {ACTIONS.map((a) => (
+                    <option key={a.key} value={a.key}>
+                      {a.key} — {a.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div className={`rounded-xl border p-3 text-xs ${simResult.allowed ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-red-200 bg-red-50 text-red-900"}`}>
+                <div className="font-bold">{simResult.allowed ? "Acesso PERMITIDO" : "Acesso NEGADO"}</div>
+                <p className="mt-1">{simResult.reason}</p>
+              </div>
             </div>
           </div>
 
           <div className="card space-y-3 p-5">
-            <h2 className="text-sm font-bold text-zinc-900">Simulador de Permissões (RBAC)</h2>
-            <p className="text-xs text-zinc-500">Teste por que um perfil pode ou não executar determinada ação em qualquer módulo.</p>
-            <Field label="Perfil">
-              <select className="input text-xs" value={simProfile} onChange={(e) => setSimProfile(e.target.value as AccessProfile)}>
-                {PROFILES.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Módulo / Recurso">
-              <select className="input text-xs" value={simResource} onChange={(e) => setSimResource(e.target.value as Resource)}>
-                {(Object.keys(RESOURCE_LABELS) as Resource[]).map((r) => (
-                  <option key={r} value={r}>
-                    {RESOURCE_LABELS[r].label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Ação">
-              <select className="input text-xs" value={simAction} onChange={(e) => setSimAction(e.target.value as Action)}>
-                {ACTIONS.map((a) => (
-                  <option key={a.key} value={a.key}>
-                    {a.key} — {a.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <div className={`rounded-xl border p-3 text-xs ${simResult.allowed ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-red-200 bg-red-50 text-red-900"}`}>
-              <div className="font-bold">{simResult.allowed ? "Acesso PERMITIDO" : "Acesso NEGADO"}</div>
-              <p className="mt-1">{simResult.reason}</p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">
+                  Barra de Seleção &ldquo;Visão por Perfil&rdquo; no Dashboard
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Escolha quais Perfis de Acesso podem alternar a visão de outros painéis no topo do Dashboard.
+                  Para todos os demais perfis, será exibida somente a página correspondente ao próprio perfil do usuário logado.
+                  (O <strong>Administrador Global</strong> sempre mantém acesso.)
+                </p>
+              </div>
+              {canManageUsers && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() =>
+                    run(
+                      () => saveRoleSwitcherProfilesAction(roleSwitcherProfiles),
+                      "Permissão da barra de Visão por Perfil atualizada.",
+                    )
+                  }
+                  className="btn-primary text-xs shrink-0"
+                >
+                  <Save className="h-3.5 w-3.5" /> Salvar configuração
+                </button>
+              )}
             </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {PROFILES.map((p) => {
+                const checked = roleSwitcherProfiles.includes(p.key);
+                return (
+                  <label
+                    key={p.key}
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 text-xs transition ${
+                      checked
+                        ? "border-brand-300 bg-brand-50/60 font-semibold text-navy-900"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                    } ${!canManageUsers ? "opacity-60 cursor-not-allowed" : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={!canManageUsers}
+                      checked={checked}
+                      onChange={(e) => {
+                        setRoleSwitcherProfiles((prev) =>
+                          e.target.checked
+                            ? Array.from(new Set([...prev, p.key]))
+                            : prev.filter((item) => item !== p.key),
+                        );
+                      }}
+                      className="accent-brand-600"
+                    />
+                    <span className="truncate">{p.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {!canManageUsers && (
+              <p className="text-[11px] text-zinc-400">
+                Somente o Administrador da Empresa pode alterar esta configuração.
+              </p>
+            )}
           </div>
         </div>
       )}

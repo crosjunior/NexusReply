@@ -24,6 +24,11 @@ import type {
   RoutingEmpreendimentoOption,
   RoutingQueueOption,
 } from "@/components/settings/ChannelRoutingCard";
+import {
+  ChannelFormTriggerCard,
+  type FormOptionItem,
+} from "@/components/forms/ChannelFormTriggerCard";
+import type { ChannelFormTriggerRecord } from "@/lib/forms/types";
 
 export type ChannelSubtabKey = "whatsapp" | "instagram" | "webchat";
 
@@ -51,12 +56,16 @@ function SingleChannelRoutingCard({
   agents,
   empreendimentos,
   defaultOrchestrator,
+  forms,
+  formTriggers,
 }: {
   initialRow: UnifiedChannelItem;
   queues: RoutingQueueOption[];
   agents: RoutingAgentOption[];
   empreendimentos: RoutingEmpreendimentoOption[];
   defaultOrchestrator: RoutingAgentOption | null;
+  forms: FormOptionItem[];
+  formTriggers: ChannelFormTriggerRecord[];
 }) {
   const [row, setRow] = useState<UnifiedChannelItem>(initialRow);
   const [saved, setSaved] = useState(false);
@@ -333,6 +342,13 @@ function SingleChannelRoutingCard({
           </div>
         </div>
       )}
+
+      <ChannelFormTriggerCard
+        channel={row.channel}
+        accountId={row.id}
+        forms={forms}
+        initialTriggers={formTriggers}
+      />
     </div>
   );
 }
@@ -346,6 +362,8 @@ export function ChannelsConfigPanel({
   queues,
   agents,
   empreendimentos,
+  forms = [],
+  formTriggers = [],
   webchatConfigSlot,
 }: {
   initialChannel?: ChannelSubtabKey;
@@ -356,6 +374,8 @@ export function ChannelsConfigPanel({
   queues: RoutingQueueOption[];
   agents: RoutingAgentOption[];
   empreendimentos: RoutingEmpreendimentoOption[];
+  forms?: FormOptionItem[];
+  formTriggers?: ChannelFormTriggerRecord[];
   webchatConfigSlot: ReactNode;
 }) {
   const [activeChannel, setActiveChannel] = useState<ChannelSubtabKey>(initialChannel);
@@ -521,6 +541,8 @@ export function ChannelsConfigPanel({
               agents={agents}
               empreendimentos={empreendimentos}
               defaultOrchestrator={defaultOrchestrator}
+              forms={forms}
+              formTriggers={formTriggers}
             />
           ))
         )}
@@ -555,6 +577,8 @@ export function ChannelsConfigPanel({
               agents={agents}
               empreendimentos={empreendimentos}
               defaultOrchestrator={defaultOrchestrator}
+              forms={forms}
+              formTriggers={formTriggers}
             />
           ))
         )}
@@ -568,6 +592,8 @@ export function ChannelsConfigPanel({
           agents={agents}
           empreendimentos={empreendimentos}
           defaultOrchestrator={defaultOrchestrator}
+          forms={forms}
+          formTriggers={formTriggers}
         />
         {webchatConfigSlot}
       </div>

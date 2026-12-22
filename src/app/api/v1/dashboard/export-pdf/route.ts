@@ -40,6 +40,7 @@ export async function GET(req: NextRequest) {
     isSuperAdmin: ctx.isSuperAdmin,
     isReadOnlyGroupViewer: ctx.isReadOnlyGroupViewer,
     previewRole,
+    settings: ctx.settings,
   });
 
   if (getWidgetPermission(role, "export_pdf") === "none") {

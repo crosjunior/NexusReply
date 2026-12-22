@@ -57,6 +57,11 @@ import {
   type IgTestContact,
 } from "@/components/settings/InstagramTestButton";
 import type { RoutingAgentOption } from "@/components/settings/ChannelRoutingCard";
+import type {
+  ChannelFormTriggerRecord,
+} from "@/lib/forms/types";
+import type { FormOptionItem } from "@/components/forms/ChannelFormTriggerCard";
+import { ensureDefaultMeetingForm } from "@/lib/forms/server";
 import {
   ConnectionsTabs,
   type ConnectionTabId,
@@ -110,6 +115,8 @@ export default async function AgentsPage({
     wsRes,
     empRes,
     webchatRes,
+    formsRes,
+    formTriggersRes,
   ] = await Promise.all([
     db
       .from("ai_agents")
@@ -164,6 +171,20 @@ export default async function AgentsPage({
       .select("is_enabled, show_on_landing_pages, landing_page_slugs")
       .eq("workspace_id", workspaceId)
       .maybeSingle(),
+    ensureDefaultMeetingForm(workspaceId)
+      .catch(() => undefined)
+      .then(() =>
+        db
+          .from("crm_forms")
+          .select("id, title, slug, is_active")
+          .eq("workspace_id", workspaceId)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false }),
+      ),
+    db
+      .from("channel_form_triggers")
+      .select("*")
+      .eq("workspace_id", workspaceId),
   ]);
 
   const list = agentsRes.data ?? [];
@@ -720,6 +741,8 @@ export default async function AgentsPage({
       queues={(queuesRes.data ?? []) as { id: string; name: string }[]}
       agents={routingAgents}
       empreendimentos={(empRes.error ? [] : (empRes.data ?? [])) as { id: string; nome: string }[]}
+      forms={((formsRes as { data?: FormOptionItem[] | null })?.data ?? [])}
+      formTriggers={((formTriggersRes as { data?: ChannelFormTriggerRecord[] | null })?.data ?? [])}
       webchatConfigSlot={
         <WebchatConnectionCard
           appUrl={env.appUrl}

@@ -36,6 +36,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     isSuperAdmin: ctx.isSuperAdmin,
     isReadOnlyGroupViewer: ctx.isReadOnlyGroupViewer,
     previewRole: resolvedParams?.perfil ?? null,
+    settings: ctx.settings,
   });
 
   const initialData = await loadProfileDashboardData({

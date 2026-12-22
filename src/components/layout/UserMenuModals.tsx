@@ -251,7 +251,15 @@ export function UserProfileModal({
               />
             </Field>
           </div>
-          <Field label="Departamento">
+          <div className="sm:col-span-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-[11px] leading-relaxed text-sky-950">
+            <p>
+              <strong>Cargo</strong> é o papel exercido pelo profissional dentro da empresa, vinculado ao seu departamento (ex.: Diretor, Gerente, Analista).
+            </p>
+            <p className="mt-1">
+              <strong>Perfil de Acesso</strong> define o nível de acesso e permissão às informações e módulos da plataforma — configurado exclusivamente pelo Administrador da Empresa em <em>Pessoas &amp; RBAC</em>.
+            </p>
+          </div>
+          <Field label="Departamento" hint="Área/equipe à qual o cargo está vinculado.">
             <select className="input w-full" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
               <option value="">Selecionar departamento</option>
               {deptOptions.map((d) => (
@@ -259,7 +267,7 @@ export function UserProfileModal({
               ))}
             </select>
           </Field>
-          <Field label="Cargo">
+          <Field label="Cargo (papel na empresa)" hint="Função profissional ligada ao departamento.">
             <select className="input w-full" value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })}>
               <option value="">Selecionar cargo</option>
               {roleOptions.map((r) => (
