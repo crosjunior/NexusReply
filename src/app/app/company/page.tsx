@@ -56,12 +56,21 @@ export default async function CompanyAdminPage({
         .select("user_id, email, display_name, job_title, access_profile, status, team_id, capacity")
         .eq("workspace_id", ctx.workspaceId)
         .limit(200),
-      db
-        .from("sla_policies")
-        .select("id, name, priority, first_response_minutes, resolution_minutes")
-        .eq("workspace_id", ctx.workspaceId)
-        .order("first_response_minutes")
-        .limit(50),
+      (async () => {
+        const withMeta = await db
+          .from("sla_policies")
+          .select("id, name, priority, description, criteria, first_response_minutes, resolution_minutes")
+          .eq("workspace_id", ctx.workspaceId)
+          .order("first_response_minutes")
+          .limit(50);
+        if (!withMeta.error) return withMeta;
+        return db
+          .from("sla_policies")
+          .select("id, name, priority, first_response_minutes, resolution_minutes")
+          .eq("workspace_id", ctx.workspaceId)
+          .order("first_response_minutes")
+          .limit(50);
+      })(),
       db
         .from("custom_field_definitions")
         .select("id, object, key, label, field_type, required, sensitive, options")
@@ -108,7 +117,30 @@ export default async function CompanyAdminPage({
         teams={(teamsRes.data ?? []) as TeamRow[]}
         queues={(queuesRes.data ?? []) as QueueRow[]}
         members={(membersRes.data ?? []) as MemberRow[]}
-        slas={(slasRes.data ?? []) as SlaRow[]}
+        slas={((slasRes.data ?? []) as Record<string, unknown>[]).map((row) => {
+          const settingsMeta = (
+            (wsRes.data?.settings as Record<string, unknown> | null | undefined)?.sla_policy_meta as
+              | Record<string, { description?: string | null; criteria?: string[] }>
+              | undefined
+          )?.[String(row.id)];
+          const rawCriteria = Array.isArray(row.criteria)
+            ? row.criteria
+            : Array.isArray(settingsMeta?.criteria)
+              ? settingsMeta.criteria
+              : [];
+          return {
+            id: String(row.id),
+            name: String(row.name),
+            priority: row.priority as SlaRow["priority"],
+            description:
+              typeof row.description === "string"
+                ? row.description
+                : (settingsMeta?.description ?? null),
+            criteria: rawCriteria.map((c) => String(c ?? "").trim()).filter(Boolean),
+            first_response_minutes: Number(row.first_response_minutes) || 60,
+            resolution_minutes: Number(row.resolution_minutes) || 480,
+          } satisfies SlaRow;
+        })}
         customFields={(cfRes.data ?? []) as CustomFieldRow[]}
         ticketCategories={ticketCategories}
         privacyRequests={(privRes.data ?? []) as PrivacyRow[]}

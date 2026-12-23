@@ -51,6 +51,9 @@ import {
   QueuesAdminSection,
   type QueueMetadataItem,
 } from "@/components/company/QueuesAdminSection";
+import { BusinessHoursHolidaysCard } from "@/components/company/BusinessHoursHolidaysCard";
+import { SlaPoliciesCard } from "@/components/company/SlaPoliciesCard";
+import type { HolidayEntry } from "@/lib/crm/sla";
 import { RbacMembersTable } from "@/components/company/RbacMembersTable";
 import {
   createPrivacyRequest,
@@ -162,6 +165,7 @@ export interface CompanyWorkspace {
       start?: string;
       end?: string;
       holidays?: string[];
+      holiday_details?: HolidayEntry[];
     };
   } & Record<string, unknown>) | null;
 }
@@ -201,6 +205,8 @@ export interface MemberRow {
 export interface SlaRow {
   id: string;
   name: string;
+  description?: string | null;
+  criteria?: string[];
   priority: "P1" | "P2" | "P3" | "P4";
   first_response_minutes: number;
   resolution_minutes: number;
@@ -682,10 +688,6 @@ export function CompanyAdminManager({
 
   // Horário comercial
   const bh = workspace.settings?.business_hours;
-  const [days, setDays] = useState<number[]>(bh?.days?.length ? bh.days : [1, 2, 3, 4, 5]);
-  const [bhStart, setBhStart] = useState(bh?.start || "09:00");
-  const [bhEnd, setBhEnd] = useState(bh?.end || "18:00");
-  const [holidaysRaw, setHolidaysRaw] = useState((bh?.holidays ?? []).join("\n"));
 
   // Simulador RBAC
   const [simProfile, setSimProfile] = useState<AccessProfile>("gestor");
@@ -743,7 +745,7 @@ export function CompanyAdminManager({
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard icon={Building} label="Empresa" value={workspace.trade_name || workspace.name} hint={workspace.cnpj || "CNPJ não informado"} tone="brand" />
         <StatCard icon={Users} label="Membros e equipes" value={`${members.length} usuários`} hint={`${teams.length} equipes · ${queues.length} filas`} tone="sky" />
-        <StatCard icon={Clock} label="Políticas de SLA" value={slas.length} hint={`Expediente ${bhStart}–${bhEnd}`} tone="emerald" />
+        <StatCard icon={Clock} label="Políticas de SLA" value={slas.length} hint={`Expediente ${bh?.start || "09:00"}–${bh?.end || "18:00"}`} tone="emerald" />
         <StatCard
           icon={ShieldCheck}
           label="Solicitações LGPD"
@@ -1741,73 +1743,25 @@ export function CompanyAdminManager({
       {tab === "sla" && (
         <div className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-2">
-            <div className="card space-y-4 p-5">
-              <h2 className="text-sm font-bold text-zinc-900">Expediente e Feriados (cálculo de SLA)</h2>
-              <div className="flex flex-wrap gap-2">
-                {WEEK_DAYS.map((d) => {
-                  const active = days.includes(d.n);
-                  return (
-                    <button
-                      key={d.n}
-                      type="button"
-                      onClick={() => setDays((prev) => (active ? prev.filter((x) => x !== d.n) : [...prev, d.n].sort()))}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${active ? "bg-brand-600 text-white" : "bg-zinc-100 text-zinc-600"}`}
-                    >
-                      {d.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Início do expediente">
-                  <input type="time" className="input text-sm" value={bhStart} onChange={(e) => setBhStart(e.target.value)} />
-                </Field>
-                <Field label="Fim do expediente">
-                  <input type="time" className="input text-sm" value={bhEnd} onChange={(e) => setBhEnd(e.target.value)} />
-                </Field>
-              </div>
-              <Field label="Feriados (um por linha no formato AAAA-MM-DD)">
-                <textarea rows={4} className="input font-mono text-xs" value={holidaysRaw} onChange={(e) => setHolidaysRaw(e.target.value)} placeholder="2026-12-25" />
-              </Field>
-              {canManageCompany && (
-                <button
-                  onClick={() =>
-                    run(
-                      () =>
-                        updateBusinessHours({
-                          days,
-                          start: bhStart,
-                          end: bhEnd,
-                          holidays: holidaysRaw
-                            .split(/\r?\n/)
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        }),
-                      "Horário comercial e feriados salvos.",
-                    )
-                  }
-                  disabled={pending}
-                  className="btn-primary text-xs"
-                >
-                  <Save className="h-4 w-4" /> Salvar expediente
-                </button>
-              )}
-            </div>
+            <BusinessHoursHolidaysCard
+              initialDays={bh?.days?.length ? bh.days : [1, 2, 3, 4, 5]}
+              initialStart={bh?.start || "09:00"}
+              initialEnd={bh?.end || "18:00"}
+              initialHolidays={bh?.holidays ?? []}
+              initialHolidayDetails={bh?.holiday_details ?? []}
+              canEdit={canManageCompany}
+              pending={pending}
+              onSave={(payload) =>
+                run(() => updateBusinessHours(payload), "Horário comercial e feriados salvos.")
+              }
+            />
 
-            <div className="card space-y-3 p-5">
-              <h2 className="text-sm font-bold text-zinc-900">Políticas de SLA por Prioridade</h2>
-              <div className="space-y-3">
-                {slas.map((s) => (
-                  <SlaPolicyEditor
-                    key={s.id}
-                    policy={s}
-                    canEdit={canManageCompany}
-                    pending={pending}
-                    onSave={(patch) => run(() => saveSlaPolicy(patch), `SLA (${patch.priority}) atualizado.`)}
-                  />
-                ))}
-              </div>
-            </div>
+            <SlaPoliciesCard
+              policies={slas}
+              canEdit={canManageCompany}
+              pending={pending}
+              onSave={(patch) => run(() => saveSlaPolicy(patch), `SLA (${patch.priority}) atualizado.`)}
+            />
           </div>
 
           <QueuesAdminSection
@@ -2149,58 +2103,6 @@ function MemberRowEditor({
               })
             }
             className="btn-secondary text-xs"
-          >
-            Salvar
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function SlaPolicyEditor({
-  policy,
-  canEdit,
-  pending,
-  onSave,
-}: {
-  policy: SlaRow;
-  canEdit: boolean;
-  pending: boolean;
-  onSave: (patch: { id: string; name: string; priority: SlaRow["priority"]; first_response_minutes: number; resolution_minutes: number }) => void;
-}) {
-  const [firstMin, setFirstMin] = useState(policy.first_response_minutes);
-  const [resMin, setResMin] = useState(policy.resolution_minutes);
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
-      <div>
-        <div className="font-bold text-zinc-900">{policy.name}</div>
-        <div className="uppercase text-zinc-500">Prioridade: {policy.priority}</div>
-      </div>
-      <div className="flex items-center gap-2">
-        <label className="text-[11px] text-zinc-500">
-          1ª resp. (min)
-          <input type="number" className="input mt-0.5 w-20 text-xs" value={firstMin} disabled={!canEdit} onChange={(e) => setFirstMin(Number(e.target.value) || 15)} />
-        </label>
-        <label className="text-[11px] text-zinc-500">
-          Resolução (min)
-          <input type="number" className="input mt-0.5 w-20 text-xs" value={resMin} disabled={!canEdit} onChange={(e) => setResMin(Number(e.target.value) || 60)} />
-        </label>
-        {canEdit && (
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() =>
-              onSave({
-                id: policy.id,
-                name: policy.name,
-                priority: policy.priority,
-                first_response_minutes: firstMin,
-                resolution_minutes: resMin,
-              })
-            }
-            className="btn-secondary mt-4 text-xs"
           >
             Salvar
           </button>

@@ -273,22 +273,128 @@ export async function updateCompanyBrand(brand: {
   }
 }
 
+export interface HolidayEntryInput {
+  date: string;
+  name?: string;
+  type?: string;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function normalizeHolidays(
+  dates: string[],
+  details?: HolidayEntryInput[],
+): { holidays: string[]; holiday_details: HolidayEntryInput[] } {
+  const map = new Map<string, HolidayEntryInput>();
+  for (const d of details ?? []) {
+    const clean = String(d?.date ?? "").trim();
+    if (!ISO_DATE_RE.test(clean)) continue;
+    map.set(clean, {
+      date: clean,
+      name: d.name ? String(d.name).trim() : undefined,
+      type: d.type ? String(d.type).trim() : undefined,
+    });
+  }
+  for (const raw of dates ?? []) {
+    const clean = String(raw ?? "").trim();
+    if (!ISO_DATE_RE.test(clean)) continue;
+    if (!map.has(clean)) {
+      map.set(clean, { date: clean, type: "custom" });
+    }
+  }
+  const sorted = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    holidays: sorted.map((item) => item.date),
+    holiday_details: sorted,
+  };
+}
+
+export async function fetchNationalHolidaysAction(year: number): Promise<
+  ActionResult<{
+    year: number;
+    source: string;
+    holidays: { date: string; name: string; type: string }[];
+  }>
+> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "sla", "U");
+    const parsedYear = Math.trunc(Number(year));
+    if (!Number.isFinite(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+      return { ok: false, error: "Informe um ano válido entre 2000 e 2100." };
+    }
+
+    const res = await fetch(`https://brasilapi.com.br/api/feriados/v1/${parsedYear}`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `Não foi possível consultar os feriados nacionais para ${parsedYear} (HTTP ${res.status}).`,
+      };
+    }
+
+    const raw = (await res.json()) as unknown;
+    if (!Array.isArray(raw)) {
+      return { ok: false, error: "Resposta inválida da fonte de feriados nacionais." };
+    }
+
+    const holidays = raw
+      .map((item) => {
+        const rec = item as { date?: unknown; name?: unknown; type?: unknown };
+        const date = String(rec?.date ?? "").trim();
+        const name = String(rec?.name ?? "").trim();
+        const type = String(rec?.type ?? "national").trim() || "national";
+        return { date, name, type };
+      })
+      .filter((h) => ISO_DATE_RE.test(h.date) && h.name.length > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    return {
+      ok: true,
+      data: {
+        year: parsedYear,
+        source: "BrasilAPI",
+        holidays,
+      },
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === "TimeoutError"
+        ? "A consulta de feriados nacionais expirou. Tente novamente."
+        : "Não foi possível consultar os feriados nacionais agora. Verifique sua conexão e tente novamente.";
+    return { ok: false, error: msg };
+  }
+}
+
 export async function updateBusinessHours(bh: {
   days: number[];
   start: string;
   end: string;
   holidays: string[];
+  holiday_details?: HolidayEntryInput[];
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "sla", "U");
     const db = admin();
+    const { holidays, holiday_details } = normalizeHolidays(bh.holidays, bh.holiday_details);
     const { data: ws } = await db.from("workspaces").select("settings").eq("id", ctx.workspaceId).maybeSingle();
     const current = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const nextBh = {
+      days: Array.from(new Set(bh.days.map(Number))).filter((n) => n >= 0 && n <= 6).sort(),
+      start: bh.start || "09:00",
+      end: bh.end || "18:00",
+      holidays,
+      holiday_details,
+    };
     const { error } = await db
       .from("workspaces")
       .update({
-        settings: { ...current, business_hours: bh },
+        settings: { ...current, business_hours: nextBh },
         updated_at: new Date().toISOString(),
       })
       .eq("id", ctx.workspaceId);
@@ -299,7 +405,7 @@ export async function updateBusinessHours(bh: {
       action: "update",
       entity: "business_hours",
       entityId: ctx.workspaceId,
-      summary: `Expediente atualizado (${bh.start}–${bh.end}, ${bh.holidays.length} feriado(s))`,
+      summary: `Expediente atualizado (${nextBh.start}–${nextBh.end}, ${holidays.length} feriado(s))`,
     });
     invalidateWorkspaceCache(ctx.workspaceId);
     invalidateTenantSlugCache();
@@ -769,6 +875,8 @@ export async function seedOperationalPresets(): Promise<ActionResult<{ createdTe
 export async function saveSlaPolicy(input: {
   id?: string;
   name: string;
+  description?: string | null;
+  criteria?: string[];
   priority: "P1" | "P2" | "P3" | "P4";
   first_response_minutes: number;
   resolution_minutes: number;
@@ -778,7 +886,15 @@ export async function saveSlaPolicy(input: {
     assertCan(ctx, "sla", input.id ? "U" : "C");
     const db = admin();
     const firstMin = Math.max(5, Number(input.first_response_minutes) || 60);
-    const payload = {
+    const cleanDescription = input.description?.trim() ? input.description.trim() : null;
+    const cleanCriteria = Array.from(
+      new Set(
+        (input.criteria ?? [])
+          .map((c) => String(c ?? "").trim())
+          .filter(Boolean),
+      ),
+    );
+    const basePayload = {
       name: input.name.trim(),
       priority: input.priority,
       first_response_minutes: firstMin,
@@ -786,13 +902,92 @@ export async function saveSlaPolicy(input: {
       resolution_minutes: Math.max(15, Number(input.resolution_minutes) || 480),
       updated_at: new Date().toISOString(),
     };
-    if (!payload.name) return { ok: false, error: "Informe o nome da política de SLA." };
+    const extendedPayload = {
+      ...basePayload,
+      description: cleanDescription,
+      criteria: cleanCriteria,
+    };
+    if (!basePayload.name) return { ok: false, error: "Informe o nome da política de SLA." };
+
+    let policyId = input.id ?? null;
+    let usedSettingsFallback = false;
+
     if (input.id) {
-      await db.from("sla_policies").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+      const { error } = await db
+        .from("sla_policies")
+        .update(extendedPayload)
+        .eq("id", input.id)
+        .eq("workspace_id", ctx.workspaceId);
+      if (error) {
+        const isMissingCol =
+          /column|schema cache/i.test(error.message ?? "") ||
+          error.code === "42703" ||
+          error.code === "PGRST204";
+        if (!isMissingCol) throw error;
+        const { error: retryErr } = await db
+          .from("sla_policies")
+          .update(basePayload)
+          .eq("id", input.id)
+          .eq("workspace_id", ctx.workspaceId);
+        if (retryErr) throw retryErr;
+        usedSettingsFallback = true;
+      }
     } else {
-      await db.from("sla_policies").insert({ ...payload, workspace_id: ctx.workspaceId });
+      const { data: inserted, error } = await db
+        .from("sla_policies")
+        .insert({ ...extendedPayload, workspace_id: ctx.workspaceId })
+        .select("id")
+        .single();
+      if (error) {
+        const isMissingCol =
+          /column|schema cache/i.test(error.message ?? "") ||
+          error.code === "42703" ||
+          error.code === "PGRST204";
+        if (!isMissingCol) throw error;
+        const { data: retryInserted, error: retryErr } = await db
+          .from("sla_policies")
+          .insert({ ...basePayload, workspace_id: ctx.workspaceId })
+          .select("id")
+          .single();
+        if (retryErr) throw retryErr;
+        policyId = retryInserted?.id ? String(retryInserted.id) : null;
+        usedSettingsFallback = true;
+      } else {
+        policyId = inserted?.id ? String(inserted.id) : null;
+      }
     }
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "update", entity: "sla_policy", summary: `Política SLA "${payload.name}" (${payload.priority}) salva` });
+
+    if (usedSettingsFallback && policyId) {
+      const { data: ws } = await db.from("workspaces").select("settings").eq("id", ctx.workspaceId).maybeSingle();
+      const current = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+      const prevMeta = ((current.sla_policy_meta as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+      const { error: wsErr } = await db
+        .from("workspaces")
+        .update({
+          settings: {
+            ...current,
+            sla_policy_meta: {
+              ...prevMeta,
+              [policyId]: {
+                description: cleanDescription,
+                criteria: cleanCriteria,
+              },
+            },
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", ctx.workspaceId);
+      if (wsErr) throw wsErr;
+      invalidateWorkspaceCache(ctx.workspaceId);
+    }
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "sla_policy",
+      summary: `Política SLA "${basePayload.name}" (${basePayload.priority}) salva (${cleanCriteria.length} critério(s))`,
+    });
     revalidatePath("/app/company");
     return { ok: true };
   } catch (err) {

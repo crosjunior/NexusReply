@@ -178,9 +178,17 @@ export function computePriority(
   return matrix[impact]?.[urgency] ?? DEFAULT_PRIORITY_MATRIX[impact]?.[urgency] ?? "P3";
 }
 
+export interface HolidayEntry {
+  date: string; // "YYYY-MM-DD"
+  name?: string;
+  type?: string; // "national" | "custom" | ...
+}
+
 export interface SlaPolicyInput {
   priority: Priority;
   name: string;
+  description?: string | null;
+  criteria?: string[];
   first_response_minutes: number;
   update_minutes: number;
   resolution_minutes: number;
@@ -200,6 +208,7 @@ export interface BusinessHours {
   start: string; // "09:00"
   end: string; // "18:00"
   holidays?: string[]; // "YYYY-MM-DD"
+  holiday_details?: HolidayEntry[];
   tzOffsetMinutes?: number; // padrão -180 (Brasília)
 }
 
