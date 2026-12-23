@@ -49,7 +49,7 @@ export default async function CompanyAdminPage({
           .eq("id", ctx.workspaceId)
           .single();
       })(),
-      db.from("teams").select("id, name, kind, description, capacity").eq("workspace_id", ctx.workspaceId).order("name").limit(100),
+      db.from("teams").select("id, name, kind, description, capacity, manager_user_id, business_hours").eq("workspace_id", ctx.workspaceId).order("name").limit(100),
       db.from("queues").select("id, name, description, channels, is_default").eq("workspace_id", ctx.workspaceId).order("name").limit(100),
       db
         .from("workspace_members")

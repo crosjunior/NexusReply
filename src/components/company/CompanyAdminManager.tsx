@@ -43,19 +43,23 @@ import type {
   UserProfileRecord,
 } from "@/lib/company/rules";
 import {
+  DepartmentsAndTeamsTab,
+  type DepartmentLevel,
+  type DepartmentRecord,
+} from "@/components/company/DepartmentsAndTeamsTab";
+import {
+  QueuesAdminSection,
+  type QueueMetadataItem,
+} from "@/components/company/QueuesAdminSection";
+import { RbacMembersTable } from "@/components/company/RbacMembersTable";
+import {
   createPrivacyRequest,
   deleteCustomField,
-  deleteQueue,
-  deleteTeam,
   extractBrandFromWebsiteAction,
   saveCustomField,
-  saveCompanyDepartmentsAction,
   saveCompanyLgpdAction,
-  saveQueue,
   saveRoleSwitcherProfilesAction,
   saveSlaPolicy,
-  saveTeam,
-  seedOperationalPresets,
   updateBusinessHours,
   updateCompanyBrand,
   updateCompanyProfile,
@@ -168,6 +172,11 @@ export interface TeamRow {
   kind: string;
   description: string | null;
   capacity: number;
+  manager_user_id?: string | null;
+  business_hours?: {
+    member_user_ids?: string[];
+    archived?: boolean;
+  } | null;
 }
 
 export interface QueueRow {
@@ -302,12 +311,12 @@ const ADMIN_TAB_HELP: Record<
     ],
   },
   teams: {
-    title: "Equipes & Filas",
+    title: "Departamentos e Equipes",
     whatItDoes:
-      "Define as equipes internas de atendimento/comercial e as filas de roteamento por canal (WhatsApp, Instagram, Portal).",
+      "Gerencia os departamentos da empresa (com nível hierárquico, gerente, descrição e profissionais) lado a lado com as equipes internas (que podem reunir profissionais de um ou vários departamentos).",
     requiredInfo: [
-      "Nome da equipe, área/tipo e capacidade simultânea por atendente.",
-      "Nome da fila e canais vinculados (ou use o botão de presets iniciais).",
+      "Departamentos: nome, nível (Executivo, Estratégico, Tático ou Operacional), gerente, descrição e profissionais.",
+      "Equipes: nome, descrição, gerente da equipe e profissionais selecionados via busca.",
     ],
   },
   categories: {
@@ -331,10 +340,11 @@ const ADMIN_TAB_HELP: Record<
   sla: {
     title: "Expediente & SLA",
     whatItDoes:
-      "Configura os dias úteis, horário de funcionamento, feriados e metas de tempo de primeira resposta e resolução por prioridade.",
+      "Configura os dias úteis, horário de funcionamento, feriados, metas de tempo de primeira resposta e resolução por prioridade, além das Filas de Atendimento.",
     requiredInfo: [
       "Dias da semana, horário de início/fim e lista de feriados (AAAA-MM-DD).",
       "Políticas de SLA com minutos para primeira resposta e resolução.",
+      "Filas de Atendimento: nome, descrição, profissional responsável e canais.",
     ],
   },
   fields: {
@@ -537,17 +547,51 @@ export function CompanyAdminManager({
   });
   const [cepLoading, setCepLoading] = useState(false);
 
-  // Departamentos da empresa (aba Equipes & Filas)
-  const initialDepartments: string[] = Array.isArray(
-    (workspace.settings as Record<string, unknown> | null)?.departments,
-  )
-    ? ((workspace.settings as Record<string, unknown>).departments as unknown[])
-        .map((d) => String(d).trim())
-        .filter(Boolean)
-    : [];
-  const [departments, setDepartments] = useState<string[]>(initialDepartments);
-  const [deptDraft, setDeptDraft] = useState("");
-  const [editingDeptIdx, setEditingDeptIdx] = useState<number | null>(null);
+  // Departamentos da empresa (aba Departamentos e Equipes)
+  const initialDepartmentRecords: DepartmentRecord[] = (() => {
+    const settingsObj = (workspace.settings as Record<string, unknown> | null) ?? {};
+    const rawRecords = settingsObj.department_records;
+    if (Array.isArray(rawRecords) && rawRecords.length > 0) {
+      return rawRecords
+        .map((item, idx) => {
+          const r = item as Record<string, unknown>;
+          const name = String(r.name ?? "").trim();
+          if (!name) return null;
+          const level = String(r.level ?? "operacional") as DepartmentLevel;
+          return {
+            id: String(r.id ?? `dept_${idx}`),
+            name,
+            description: String(r.description ?? ""),
+            manager_user_id: r.manager_user_id ? String(r.manager_user_id) : null,
+            level: ["executivo", "estrategico", "tatico", "operacional"].includes(level)
+              ? level
+              : "operacional",
+            member_user_ids: Array.isArray(r.member_user_ids)
+              ? r.member_user_ids.map((id) => String(id)).filter(Boolean)
+              : [],
+            archived: Boolean(r.archived),
+          } as DepartmentRecord;
+        })
+        .filter((x): x is DepartmentRecord => Boolean(x));
+    }
+    const legacy = Array.isArray(settingsObj.departments)
+      ? (settingsObj.departments as unknown[]).map((d) => String(d).trim()).filter(Boolean)
+      : [];
+    return legacy.map((name, idx) => ({
+      id: `dept_legacy_${idx}_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+      name,
+      description: "",
+      manager_user_id: null,
+      level: "operacional" as DepartmentLevel,
+      member_user_ids: [],
+      archived: false,
+    }));
+  })();
+  const [departments, setDepartments] = useState<DepartmentRecord[]>(initialDepartmentRecords);
+  const queueMetadata = (((workspace.settings as Record<string, unknown> | null)?.queue_metadata ?? {}) as Record<
+    string,
+    QueueMetadataItem
+  >);
 
   async function lookupCep(rawCep: string) {
     const digits = rawCep.replace(/\D/g, "").slice(0, 8);
@@ -715,7 +759,7 @@ export function CompanyAdminManager({
         {[
           { id: "profile" as const, label: "Informações", icon: Globe },
           { id: "brand" as const, label: "Marca & Portal", icon: Palette },
-          { id: "teams" as const, label: "Equipes & Filas", icon: Users },
+          { id: "teams" as const, label: "Departamentos e Equipes", icon: Users },
           { id: "categories" as const, label: "Categorias", icon: Tag },
           { id: "rbac" as const, label: "Pessoas & RBAC", icon: Lock },
           { id: "sla" as const, label: "Expediente & SLA", icon: Clock },
@@ -1527,323 +1571,15 @@ export function CompanyAdminManager({
       )}
 
       {tab === "teams" && (
-        <div className="space-y-6">
-          <div className="card space-y-4 p-5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-zinc-900">Departamentos da Empresa ({departments.length})</h2>
-                <p className="text-xs text-zinc-500">
-                  Os departamentos cadastrados aqui ficam disponíveis no campo <strong>Departamento</strong> do modal <em>Meu Perfil Profissional</em> (onde cada profissional vincula seu Cargo).
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {departments.length === 0 ? (
-                <p className="text-xs text-zinc-400">Nenhum departamento cadastrado ainda.</p>
-              ) : (
-                departments.map((dept, idx) => (
-                  <div
-                    key={`${dept}-${idx}`}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800"
-                  >
-                    <span>{dept}</span>
-                    {canManageCompany && (
-                      <>
-                        <button
-                          type="button"
-                          title="Editar departamento"
-                          onClick={() => {
-                            setEditingDeptIdx(idx);
-                            setDeptDraft(dept);
-                          }}
-                          className="rounded p-0.5 text-zinc-400 hover:text-zinc-900"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Remover departamento"
-                          onClick={() => {
-                            const next = departments.filter((_, i) => i !== idx);
-                            setDepartments(next);
-                            run(() => saveCompanyDepartmentsAction(next), "Departamento removido.");
-                          }}
-                          className="rounded p-0.5 text-zinc-400 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-            {canManageCompany && (
-              <div className="flex flex-wrap gap-2">
-                <input
-                  className="input max-w-sm text-xs"
-                  placeholder="Nome do departamento (ex.: Comercial, Marketing, Financeiro)"
-                  value={deptDraft}
-                  onChange={(e) => setDeptDraft(e.target.value)}
-                />
-                <button
-                  type="button"
-                  disabled={pending || deptDraft.trim().length < 2}
-                  onClick={() => {
-                    const cleanName = deptDraft.trim();
-                    if (cleanName.length < 2) return;
-                    const next =
-                      editingDeptIdx !== null
-                        ? departments.map((d, i) => (i === editingDeptIdx ? cleanName : d))
-                        : Array.from(new Set([...departments, cleanName]));
-                    setDepartments(next);
-                    setDeptDraft("");
-                    setEditingDeptIdx(null);
-                    run(
-                      () => saveCompanyDepartmentsAction(next),
-                      editingDeptIdx !== null ? "Departamento atualizado." : "Departamento adicionado.",
-                    );
-                  }}
-                  className="btn-primary text-xs"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {editingDeptIdx !== null ? "Salvar departamento" : "Adicionar departamento"}
-                </button>
-                {editingDeptIdx !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingDeptIdx(null);
-                      setDeptDraft("");
-                    }}
-                    className="btn-secondary text-xs"
-                  >
-                    Cancelar
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-          <div className="card space-y-4 p-5">
-            <h2 className="text-sm font-bold text-zinc-900">Equipes internas ({teams.length})</h2>
-            <div className="space-y-2">
-              {teams.map((t) => (
-                <div key={t.id} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-bold text-zinc-900">{t.name}</div>
-                    <div className="text-zinc-500">
-                      {t.kind} · capacidade {t.capacity} {t.description ? `· ${t.description}` : ""}
-                    </div>
-                  </div>
-                  {canManageCompany && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        title="Editar equipe"
-                        onClick={() =>
-                          setTeamForm({
-                            id: t.id,
-                            name: t.name,
-                            kind: t.kind,
-                            description: t.description ?? "",
-                            capacity: t.capacity,
-                          })
-                        }
-                        className="rounded p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Excluir equipe"
-                        onClick={async () => {
-                          const ok = await confirmDialog({
-                            title: "Excluir equipe",
-                            description: `Tem certeza que deseja excluir a equipe "${t.name}"? Esta ação não pode ser desfeita.`,
-                            confirmLabel: "Excluir equipe",
-                            danger: true,
-                          });
-                          if (!ok) return;
-                          run(() => deleteTeam(t.id), "Equipe removida.");
-                        }}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-              {teams.length === 0 && <EmptyState title="Nenhuma equipe criada" />}
-            </div>
-            {canManageCompany && (
-              <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-bold text-zinc-700">{teamForm.id ? "Editar equipe" : "Nova equipe"}</div>
-                  {teamForm.id && (
-                    <button
-                      type="button"
-                      onClick={() => setTeamForm({ name: "", kind: "comercial", description: "", capacity: 5 })}
-                      className="text-[11px] text-zinc-500 hover:text-zinc-900"
-                    >
-                      Cancelar edição
-                    </button>
-                  )}
-                </div>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <input className="input bg-white text-xs sm:col-span-1" placeholder="Nome da equipe" value={teamForm.name} onChange={(e) => setTeamForm({ ...teamForm, name: e.target.value })} />
-                  <select className="input bg-white text-xs" value={teamForm.kind} onChange={(e) => setTeamForm({ ...teamForm, kind: e.target.value })}>
-                    <option value="comercial">Comercial</option>
-                    <option value="relacionamento">Relacionamento B2B</option>
-                    <option value="visitantes">Visitantes</option>
-                    <option value="operacional">Operacional</option>
-                    <option value="atendimento">Atendimento / Suporte</option>
-                    <option value="implantacao">Implantação / CS</option>
-                    <option value="financeiro">Financeiro</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    className="input bg-white text-xs"
-                    placeholder="Capacidade"
-                    value={teamForm.capacity}
-                    onChange={(e) => setTeamForm({ ...teamForm, capacity: Math.max(1, Number(e.target.value) || 5) })}
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <input className="input bg-white text-xs" placeholder="Descrição breve" value={teamForm.description} onChange={(e) => setTeamForm({ ...teamForm, description: e.target.value })} />
-                  <button
-                    onClick={() =>
-                      run(async () => {
-                        const wasEdit = Boolean(teamForm.id);
-                        const res = await saveTeam(teamForm);
-                        if (res.ok) setTeamForm({ name: "", kind: "comercial", description: "", capacity: 5 });
-                        return res.ok ? { ...res, message: wasEdit ? "Equipe atualizada." : "Equipe criada." } : res;
-                      }, teamForm.id ? "Equipe atualizada." : "Equipe criada.")
-                    }
-                    disabled={pending}
-                    className="btn-primary shrink-0 text-xs"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> {teamForm.id ? "Salvar" : "Criar"}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="card space-y-4 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-zinc-900">Filas de Atendimento ({queues.length})</h2>
-              {canManageCompany && (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() =>
-                    run(
-                      () => seedOperationalPresets(),
-                      "Equipes e filas operacionais (Comercial, B2B, Visitantes, Bombeiros, Elétrica, Hidráulica, Manutenção, Logística) aplicadas!",
-                    )
-                  }
-                  className="btn-secondary text-[11px]"
-                >
-                  <Plus className="h-3 w-3" /> Aplicar modelo operacional
-                </button>
-              )}
-            </div>
-            <div className="space-y-2">
-              {queues.map((q) => (
-                <div key={q.id} className="flex items-start justify-between gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-zinc-900">{q.name}</span>
-                      {q.is_default && <Badge className="bg-brand-50 text-brand-700">Padrão</Badge>}
-                    </div>
-                    <div className="text-zinc-500">{q.description || "Fila operacional"} · Canais: {q.channels?.join(", ")}</div>
-                  </div>
-                  {canManageCompany && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        title="Editar fila"
-                        onClick={() =>
-                          setQueueForm({
-                            id: q.id,
-                            name: q.name,
-                            description: q.description ?? "",
-                            channels: q.channels,
-                            is_default: q.is_default,
-                          })
-                        }
-                        className="rounded p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Excluir fila"
-                        onClick={async () => {
-                          const ok = await confirmDialog({
-                            title: "Excluir fila de atendimento",
-                            description: `Tem certeza que deseja excluir a fila "${q.name}"? Esta ação não pode ser desfeita.`,
-                            confirmLabel: "Excluir fila",
-                            danger: true,
-                          });
-                          if (!ok) return;
-                          run(() => deleteQueue(q.id), "Fila removida.");
-                        }}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            {canManageCompany && (
-              <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-bold text-zinc-700">{queueForm.id ? "Editar fila" : "Nova fila"}</div>
-                  {queueForm.id && (
-                    <button
-                      type="button"
-                      onClick={() => setQueueForm({ name: "", description: "" })}
-                      className="text-[11px] text-zinc-500 hover:text-zinc-900"
-                    >
-                      Cancelar edição
-                    </button>
-                  )}
-                </div>
-                <input className="input bg-white text-xs" placeholder="Nome da fila (ex.: Suporte N2)" value={queueForm.name} onChange={(e) => setQueueForm({ ...queueForm, name: e.target.value })} />
-                <div className="flex gap-2">
-                  <input className="input bg-white text-xs" placeholder="Descrição" value={queueForm.description} onChange={(e) => setQueueForm({ ...queueForm, description: e.target.value })} />
-                  <button
-                    onClick={() =>
-                      run(async () => {
-                        const res = await saveQueue({
-                          id: queueForm.id,
-                          name: queueForm.name,
-                          description: queueForm.description,
-                          channels: queueForm.channels ?? ["whatsapp", "instagram", "portal", "manual"],
-                          is_default: queueForm.is_default,
-                        });
-                        if (res.ok) setQueueForm({ name: "", description: "" });
-                        return res;
-                      }, queueForm.id ? "Fila atualizada." : "Fila criada.")
-                    }
-                    disabled={pending}
-                    className="btn-primary shrink-0 text-xs"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> {queueForm.id ? "Salvar fila" : "Criar fila"}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-          </div>
-        </div>
+        <DepartmentsAndTeamsTab
+          departments={departments}
+          onDepartmentsChange={setDepartments}
+          teams={teams}
+          members={members}
+          canManage={canManageCompany}
+          pending={pending}
+          run={run}
+        />
       )}
 
       {tab === "rbac" && (
@@ -1856,48 +1592,29 @@ export function CompanyAdminManager({
             </span>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            <div className="card space-y-3 p-5 lg:col-span-2">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-zinc-900">Pessoas e Perfis de Acesso ({members.length})</h2>
-                  <p className="text-xs text-zinc-500">
-                    Perfis representam nível de permissão às informações da plataforma (não cargo). O sistema impede remover ou rebaixar o último Administrador ativo.
-                  </p>
-                </div>
-                {isCompanyAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setAddMemberOpen(true)}
-                    className="btn-primary text-xs shrink-0"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" /> Adicionar Profissional
-                  </button>
-                )}
-              </div>
-              <div className="space-y-2.5">
-                {members.map((m) => (
-                  <MemberRowEditor
-                    key={m.user_id}
-                    member={m}
-                    teams={teams}
-                    canEdit={canManageUsers}
-                    canResendInvite={isCompanyAdmin}
-                    pending={pending}
-                    onSave={(patch) => run(() => updateMemberAccess(patch), "Permissões do membro atualizadas.")}
-                    onResendInvite={() =>
-                      run(async () => {
-                        const r = await resendMemberInviteAction(m.user_id);
-                        if (!r.ok) return { ok: false, error: r.error };
-                        if (!r.data?.emailSent) {
-                          return { ok: false, error: r.data?.emailError || "Falha ao enviar e-mail." };
-                        }
-                        return { ok: true };
-                      }, `E-mail de confirmação reenviado para ${m.email || "o profissional"}.`)
+          <div className="grid gap-6 xl:grid-cols-3">
+            <div className="xl:col-span-2">
+              <RbacMembersTable
+                members={members}
+                teams={teams}
+                canEdit={canManageUsers}
+                isCompanyAdmin={isCompanyAdmin}
+                pending={pending}
+                onAddMember={() => setAddMemberOpen(true)}
+                onSaveMember={(patch) =>
+                  run(() => updateMemberAccess(patch), "Permissões e status do profissional atualizados.")
+                }
+                onResendInvite={(m) =>
+                  run(async () => {
+                    const r = await resendMemberInviteAction(m.user_id);
+                    if (!r.ok) return { ok: false, error: r.error };
+                    if (!r.data?.emailSent) {
+                      return { ok: false, error: r.data?.emailError || "Falha ao enviar e-mail." };
                     }
-                  />
-                ))}
-              </div>
+                    return { ok: true };
+                  }, `E-mail de confirmação reenviado para ${m.email || "o profissional"}.`)
+                }
+              />
               <AddCompanyMemberModal
                 open={addMemberOpen}
                 onClose={() => setAddMemberOpen(false)}
@@ -2022,74 +1739,85 @@ export function CompanyAdminManager({
       )}
 
       {tab === "sla" && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="card space-y-4 p-5">
-            <h2 className="text-sm font-bold text-zinc-900">Expediente e Feriados (cálculo de SLA)</h2>
-            <div className="flex flex-wrap gap-2">
-              {WEEK_DAYS.map((d) => {
-                const active = days.includes(d.n);
-                return (
-                  <button
-                    key={d.n}
-                    type="button"
-                    onClick={() => setDays((prev) => (active ? prev.filter((x) => x !== d.n) : [...prev, d.n].sort()))}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${active ? "bg-brand-600 text-white" : "bg-zinc-100 text-zinc-600"}`}
-                  >
-                    {d.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Início do expediente">
-                <input type="time" className="input text-sm" value={bhStart} onChange={(e) => setBhStart(e.target.value)} />
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="card space-y-4 p-5">
+              <h2 className="text-sm font-bold text-zinc-900">Expediente e Feriados (cálculo de SLA)</h2>
+              <div className="flex flex-wrap gap-2">
+                {WEEK_DAYS.map((d) => {
+                  const active = days.includes(d.n);
+                  return (
+                    <button
+                      key={d.n}
+                      type="button"
+                      onClick={() => setDays((prev) => (active ? prev.filter((x) => x !== d.n) : [...prev, d.n].sort()))}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${active ? "bg-brand-600 text-white" : "bg-zinc-100 text-zinc-600"}`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Início do expediente">
+                  <input type="time" className="input text-sm" value={bhStart} onChange={(e) => setBhStart(e.target.value)} />
+                </Field>
+                <Field label="Fim do expediente">
+                  <input type="time" className="input text-sm" value={bhEnd} onChange={(e) => setBhEnd(e.target.value)} />
+                </Field>
+              </div>
+              <Field label="Feriados (um por linha no formato AAAA-MM-DD)">
+                <textarea rows={4} className="input font-mono text-xs" value={holidaysRaw} onChange={(e) => setHolidaysRaw(e.target.value)} placeholder="2026-12-25" />
               </Field>
-              <Field label="Fim do expediente">
-                <input type="time" className="input text-sm" value={bhEnd} onChange={(e) => setBhEnd(e.target.value)} />
-              </Field>
+              {canManageCompany && (
+                <button
+                  onClick={() =>
+                    run(
+                      () =>
+                        updateBusinessHours({
+                          days,
+                          start: bhStart,
+                          end: bhEnd,
+                          holidays: holidaysRaw
+                            .split(/\r?\n/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }),
+                      "Horário comercial e feriados salvos.",
+                    )
+                  }
+                  disabled={pending}
+                  className="btn-primary text-xs"
+                >
+                  <Save className="h-4 w-4" /> Salvar expediente
+                </button>
+              )}
             </div>
-            <Field label="Feriados (um por linha no formato AAAA-MM-DD)">
-              <textarea rows={4} className="input font-mono text-xs" value={holidaysRaw} onChange={(e) => setHolidaysRaw(e.target.value)} placeholder="2026-12-25" />
-            </Field>
-            {canManageCompany && (
-              <button
-                onClick={() =>
-                  run(
-                    () =>
-                      updateBusinessHours({
-                        days,
-                        start: bhStart,
-                        end: bhEnd,
-                        holidays: holidaysRaw
-                          .split(/\r?\n/)
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      }),
-                    "Horário comercial e feriados salvos.",
-                  )
-                }
-                disabled={pending}
-                className="btn-primary text-xs"
-              >
-                <Save className="h-4 w-4" /> Salvar expediente
-              </button>
-            )}
+
+            <div className="card space-y-3 p-5">
+              <h2 className="text-sm font-bold text-zinc-900">Políticas de SLA por Prioridade</h2>
+              <div className="space-y-3">
+                {slas.map((s) => (
+                  <SlaPolicyEditor
+                    key={s.id}
+                    policy={s}
+                    canEdit={canManageCompany}
+                    pending={pending}
+                    onSave={(patch) => run(() => saveSlaPolicy(patch), `SLA (${patch.priority}) atualizado.`)}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="card space-y-3 p-5">
-            <h2 className="text-sm font-bold text-zinc-900">Políticas de SLA por Prioridade</h2>
-            <div className="space-y-3">
-              {slas.map((s) => (
-                <SlaPolicyEditor
-                  key={s.id}
-                  policy={s}
-                  canEdit={canManageCompany}
-                  pending={pending}
-                  onSave={(patch) => run(() => saveSlaPolicy(patch), `SLA (${patch.priority}) atualizado.`)}
-                />
-              ))}
-            </div>
-          </div>
+          <QueuesAdminSection
+            queues={queues}
+            queueMetadata={queueMetadata}
+            members={members}
+            canManage={canManageCompany}
+            pending={pending}
+            run={run}
+          />
         </div>
       )}
 

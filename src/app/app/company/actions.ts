@@ -311,25 +311,118 @@ export async function updateBusinessHours(bh: {
   }
 }
 
-export async function saveTeam(input: { id?: string; name: string; kind: string; description?: string; capacity: number }): Promise<ActionResult> {
+export interface DepartmentRecordInput {
+  id?: string;
+  name: string;
+  description?: string;
+  manager_user_id?: string | null;
+  level: "executivo" | "estrategico" | "tatico" | "operacional";
+  member_user_ids?: string[];
+  archived?: boolean;
+}
+
+export async function saveTeam(input: {
+  id?: string;
+  name: string;
+  kind: string;
+  description?: string;
+  capacity: number;
+  manager_user_id?: string | null;
+  member_user_ids?: string[];
+  archived?: boolean;
+}): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "teams", input.id ? "U" : "C");
     const db = admin();
+    const cleanName = input.name.trim();
+    if (!cleanName) return { ok: false, error: "Informe o nome da equipe." };
+
+    let existingBh: Record<string, unknown> = {};
+    if (input.id) {
+      const { data: cur } = await db
+        .from("teams")
+        .select("business_hours")
+        .eq("id", input.id)
+        .eq("workspace_id", ctx.workspaceId)
+        .maybeSingle();
+      if (cur?.business_hours && typeof cur.business_hours === "object") {
+        existingBh = cur.business_hours as Record<string, unknown>;
+      }
+    }
+
+    const memberIds = Array.from(
+      new Set((input.member_user_ids ?? []).map((id) => String(id).trim()).filter(Boolean)),
+    );
+
     const payload = {
-      name: input.name.trim(),
+      name: cleanName,
       kind: input.kind || "atendimento",
       description: input.description?.trim() || null,
       capacity: Math.max(1, Number(input.capacity) || 5),
+      manager_user_id: input.manager_user_id?.trim() || null,
+      business_hours: {
+        ...existingBh,
+        member_user_ids: memberIds,
+        archived: Boolean(input.archived),
+      },
       updated_at: new Date().toISOString(),
     };
-    if (!payload.name) return { ok: false, error: "Informe o nome da equipe." };
+
     if (input.id) {
-      await db.from("teams").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+      const { error } = await db.from("teams").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+      if (error) throw error;
     } else {
-      await db.from("teams").insert({ ...payload, workspace_id: ctx.workspaceId });
+      const { error } = await db.from("teams").insert({ ...payload, workspace_id: ctx.workspaceId });
+      if (error) throw error;
     }
-    await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: input.id ? "update" : "create", entity: "team", summary: `Equipe "${payload.name}" salva` });
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: input.id ? "update" : "create",
+      entity: "team",
+      summary: `Equipe "${payload.name}" salva${payload.business_hours.archived ? " (arquivada)" : ""}`,
+    });
+    invalidateWorkspaceCache(ctx.workspaceId);
+    revalidatePath("/app/company");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function toggleTeamArchive(id: string, archived: boolean): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "teams", "U");
+    const db = admin();
+    const { data: cur } = await db
+      .from("teams")
+      .select("name, business_hours")
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId)
+      .maybeSingle();
+    if (!cur) return { ok: false, error: "Equipe não encontrada." };
+    const bh = (cur.business_hours && typeof cur.business_hours === "object"
+      ? cur.business_hours
+      : {}) as Record<string, unknown>;
+    const { error } = await db
+      .from("teams")
+      .update({
+        business_hours: { ...bh, archived },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId);
+    if (error) throw error;
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "team",
+      entityId: id,
+      summary: `Equipe "${cur.name}" ${archived ? "arquivada" : "reativada"}`,
+    });
     invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     return { ok: true };
@@ -481,7 +574,15 @@ export async function extractBrandFromWebsiteAction(websiteUrl: string): Promise
   }
 }
 
-export async function saveQueue(input: { id?: string; name: string; description?: string; channels: string[]; is_default?: boolean }): Promise<ActionResult> {
+export async function saveQueue(input: {
+  id?: string;
+  name: string;
+  description?: string;
+  channels: string[];
+  is_default?: boolean;
+  responsible_user_id?: string | null;
+  archived?: boolean;
+}): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
     assertCan(ctx, "tickets", input.id ? "U" : "C");
@@ -493,11 +594,94 @@ export async function saveQueue(input: { id?: string; name: string; description?
       is_default: !!input.is_default,
     };
     if (!payload.name) return { ok: false, error: "Informe o nome da fila." };
-    if (input.id) {
-      await db.from("queues").update(payload).eq("id", input.id).eq("workspace_id", ctx.workspaceId);
+
+    let queueId = input.id;
+    if (queueId) {
+      const { error } = await db.from("queues").update(payload).eq("id", queueId).eq("workspace_id", ctx.workspaceId);
+      if (error) throw error;
     } else {
-      await db.from("queues").insert({ ...payload, workspace_id: ctx.workspaceId });
+      const { data: inserted, error } = await db
+        .from("queues")
+        .insert({ ...payload, workspace_id: ctx.workspaceId })
+        .select("id")
+        .single();
+      if (error) throw error;
+      queueId = inserted?.id as string | undefined;
     }
+
+    if (queueId && (input.responsible_user_id !== undefined || input.archived !== undefined)) {
+      const { data: ws } = await db
+        .from("workspaces")
+        .select("settings")
+        .eq("id", ctx.workspaceId)
+        .maybeSingle();
+      const currentSettings = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+      const currentMeta = ((currentSettings.queue_metadata as Record<string, Record<string, unknown>>) ?? {});
+      const prev = currentMeta[queueId] ?? {};
+      const nextMeta = {
+        ...currentMeta,
+        [queueId]: {
+          ...prev,
+          ...(input.responsible_user_id !== undefined
+            ? { responsible_user_id: input.responsible_user_id?.trim() || null }
+            : {}),
+          ...(input.archived !== undefined ? { archived: Boolean(input.archived) } : {}),
+        },
+      };
+      await db
+        .from("workspaces")
+        .update({
+          settings: { ...currentSettings, queue_metadata: nextMeta },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", ctx.workspaceId);
+    }
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: input.id ? "update" : "create",
+      entity: "queue",
+      entityId: queueId,
+      summary: `Fila "${payload.name}" salva`,
+    });
+    invalidateWorkspaceCache(ctx.workspaceId);
+    revalidatePath("/app/company");
+    revalidatePath("/app/tickets");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function toggleQueueArchive(id: string, archived: boolean): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "tickets", "U");
+    const db = admin();
+    const { data: ws } = await db
+      .from("workspaces")
+      .select("settings")
+      .eq("id", ctx.workspaceId)
+      .maybeSingle();
+    const currentSettings = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const currentMeta = ((currentSettings.queue_metadata as Record<string, Record<string, unknown>>) ?? {});
+    const prev = currentMeta[id] ?? {};
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        settings: {
+          ...currentSettings,
+          queue_metadata: {
+            ...currentMeta,
+            [id]: { ...prev, archived },
+          },
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+    invalidateWorkspaceCache(ctx.workspaceId);
     revalidatePath("/app/company");
     revalidatePath("/app/tickets");
     return { ok: true };
@@ -749,6 +933,73 @@ export async function saveRoleSwitcherProfilesAction(
  * Salva a lista de departamentos da empresa em `workspaces.settings.departments`.
  * Os departamentos cadastrados também alimentam o seletor de Departamento no modal Meu Perfil Profissional.
  */
+export async function saveCompanyDepartmentRecordsAction(
+  records: DepartmentRecordInput[],
+): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "teams", "U");
+    const allowedLevels = new Set(["executivo", "estrategico", "tatico", "operacional"]);
+    const clean = records
+      .map((r) => {
+        const name = String(r.name ?? "").trim();
+        if (name.length < 2) return null;
+        const level = allowedLevels.has(r.level) ? r.level : "operacional";
+        return {
+          id: r.id?.trim() || `dept_${crypto.randomUUID().slice(0, 8)}`,
+          name,
+          description: String(r.description ?? "").trim(),
+          manager_user_id: r.manager_user_id?.trim() || null,
+          level,
+          member_user_ids: Array.from(
+            new Set((r.member_user_ids ?? []).map((id) => String(id).trim()).filter(Boolean)),
+          ),
+          archived: Boolean(r.archived),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .slice(0, 100);
+
+    const activeNames = Array.from(new Set(clean.filter((d) => !d.archived).map((d) => d.name)));
+
+    const db = admin();
+    const { data: ws } = await db
+      .from("workspaces")
+      .select("settings")
+      .eq("id", ctx.workspaceId)
+      .maybeSingle();
+
+    const currentSettings = ((ws?.settings as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const { error } = await db
+      .from("workspaces")
+      .update({
+        settings: {
+          ...currentSettings,
+          departments: activeNames,
+          department_records: clean,
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ctx.workspaceId);
+    if (error) throw error;
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "update",
+      entity: "workspace_departments",
+      entityId: ctx.workspaceId,
+      summary: `Departamentos atualizados (${clean.length} registro(s), ${activeNames.length} ativo(s))`,
+    });
+    invalidateWorkspaceCache(ctx.workspaceId);
+    revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
+    return { ok: true, message: "Departamentos atualizados." };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 export async function saveCompanyDepartmentsAction(
   departments: string[],
 ): Promise<ActionResult> {
