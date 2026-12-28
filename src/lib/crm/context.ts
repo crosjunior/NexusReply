@@ -1,6 +1,8 @@
 import "server-only";
 import { cache } from "react";
 import { canMutateCompany, type AccessibleCompany, type CompanyAccessLevel, type WorkspaceViewMode } from "../company/rules";
+import { reportSystemErrorAsync } from "../errors/service";
+import { FRIENDLY_INSTABILITY_MESSAGE, type ErrorForensicContext } from "../errors/types";
 import { requireSession } from "../supabase/server";
 import { can, normalizeProfile, type AccessProfile, type Action, type Resource } from "./rbac";
 
@@ -90,9 +92,39 @@ export function assertCan(ctx: CrmContext, resource: Resource, action: Action) {
 /** Resultado padrão das server actions. */
 export type ActionResult<T = undefined> = { ok: true; data?: T; message?: string } | { ok: false; error: string };
 
-export function fail(err: unknown): { ok: false; error: string } {
+export interface FailErrorOptions {
+  codigo?: string;
+  workspaceId?: string;
+  workspaceName?: string | null;
+  userId?: string | null;
+  userEmail?: string | null;
+  canal?: string;
+  forensic?: ErrorForensicContext;
+}
+
+export function fail(err: unknown, options?: FailErrorOptions): { ok: false; error: string } {
   if (err instanceof ForbiddenError) return { ok: false, error: err.message };
   const msg = err instanceof Error ? err.message : String(err);
+  const stack = err instanceof Error ? err.stack : undefined;
   console.error("[crm action]", msg);
-  return { ok: false, error: msg || "Erro inesperado." };
+
+  if (options?.workspaceId) {
+    reportSystemErrorAsync({
+      workspaceId: options.workspaceId,
+      workspaceName: options.workspaceName ?? null,
+      codigo: options.codigo || "[CRM:ACTION_ERR]",
+      descricao: `Falha em ação CRM: ${msg.slice(0, 220)}`,
+      origem: options.forensic?.screen ?? null,
+      canal: options.canal || "crm",
+      severidade: "high",
+      reportadoPorUserId: options.userId ?? null,
+      reportadoPorEmail: options.userEmail ?? null,
+      forensic: {
+        ...options.forensic,
+        logs: options.forensic?.logs ?? [msg, stack].filter(Boolean).join("\n"),
+      },
+    });
+  }
+
+  return { ok: false, error: FRIENDLY_INSTABILITY_MESSAGE };
 }

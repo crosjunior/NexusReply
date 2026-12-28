@@ -35,13 +35,17 @@ async function loadCtxByContact(contactId: string) {
     .from("conversations")
     .select("id, workspace_id, contact_id, status, empreendimento_id, bot_paused_until")
     .eq("contact_id", contact.id)
-    .single<ConversationRow>();
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<ConversationRow>();
   if (convErr) {
     const legacy = await db
       .from("conversations")
       .select("id, workspace_id, contact_id, status")
       .eq("contact_id", contact.id)
-      .single<ConversationRow>();
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<ConversationRow>();
     conversation = legacy.data;
   }
   if (!conversation) return null;

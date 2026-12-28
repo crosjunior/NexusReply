@@ -73,7 +73,7 @@ export async function generateProposalAction(input: {
 
     const db = admin();
 
-    const [dealRes, wsRes, dealPropsRes, wsPropsRes, tplRes] = await Promise.all([
+    const [dealRes, wsRes, dealPropsRes, tplRes] = await Promise.all([
       db
         .from("deals")
         .select("id, title, contact_id, company_id, contacts(id, name, email, phone_number), companies(id, name, trade_name)")
@@ -93,12 +93,6 @@ export async function generateProposalAction(input: {
         .eq("deal_id", input.dealId)
         .order("created_at", { ascending: false })
         .limit(50),
-      db
-        .from("proposals")
-        .select("number")
-        .eq("workspace_id", ctx.workspaceId)
-        .order("created_at", { ascending: false })
-        .limit(500),
       input.templateId
         ? db
             .from("proposal_templates")
@@ -127,7 +121,6 @@ export async function generateProposalAction(input: {
     if (!deal) return { ok: false, error: "Negócio não encontrado." };
 
     const dealProposals = (dealPropsRes.data ?? []) as Array<{ id: string; number: string; version: number }>;
-    const wsProposals = (wsPropsRes.data ?? []) as Array<{ number: string }>;
     const year = new Date().getUTCFullYear();
 
     let proposalNumber: string;
@@ -140,10 +133,24 @@ export async function generateProposalAction(input: {
         .map((p) => Number(p.version) || 1);
       version = nextProposalVersion(sameNumberVersions);
     } else {
-      proposalNumber = nextProposalNumber(
-        wsProposals.map((p) => p.number),
-        year,
-      );
+      const { data: rpcPropNum, error: rpcPropErr } = await db.rpc("next_proposal_number", {
+        p_workspace_id: ctx.workspaceId,
+        p_year: year,
+      });
+      if (!rpcPropErr && typeof rpcPropNum === "string" && rpcPropNum.trim()) {
+        proposalNumber = rpcPropNum.trim();
+      } else {
+        const { data: wsProps } = await db
+          .from("proposals")
+          .select("number")
+          .eq("workspace_id", ctx.workspaceId)
+          .order("created_at", { ascending: false })
+          .limit(500);
+        proposalNumber = nextProposalNumber(
+          ((wsProps ?? []) as Array<{ number: string }>).map((p) => p.number),
+          year,
+        );
+      }
       version = 1;
     }
 

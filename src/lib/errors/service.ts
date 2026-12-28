@@ -12,7 +12,9 @@ import {
   generateErrorProtocol,
   normalizeErrorCode,
   normalizeOriginUrl,
+  sanitizeForensicData,
   type ErrorCatalogEntry,
+  type ErrorForensicContext,
   type ErrorSeverity,
   type ErrorTicketNote,
   type ErrorTicketRow,
@@ -97,6 +99,7 @@ export interface ReportPlatformErrorInput {
   reportadoPorUserId?: string | null;
   reportadoPorEmail?: string | null;
   meta?: Record<string, unknown>;
+  forensic?: ErrorForensicContext;
   deduplicateWindowHours?: number;
   forceNew?: boolean;
   sendEmail?: boolean;
@@ -226,7 +229,25 @@ export async function reportPlatformError(
       reportado_por_user_id: input.reportadoPorUserId ?? null,
       reportado_por_email: input.reportadoPorEmail ?? null,
       historico_notas: initialNotes,
-      meta: input.meta ?? {},
+      meta: {
+        ...(input.meta ?? {}),
+        ...(input.forensic
+          ? {
+              forensic: {
+                feature: input.forensic.feature ?? null,
+                screen: input.forensic.screen ?? null,
+                actionTrigger: input.forensic.actionTrigger ?? null,
+                collections: input.forensic.collections ?? null,
+                screenData: input.forensic.screenData
+                  ? sanitizeForensicData(input.forensic.screenData)
+                  : null,
+                logs: input.forensic.logs
+                  ? sanitizeForensicData(input.forensic.logs)
+                  : null,
+              },
+            }
+          : {}),
+      },
     })
     .select("*")
     .single();

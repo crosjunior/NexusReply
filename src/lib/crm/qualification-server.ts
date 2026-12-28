@@ -354,10 +354,10 @@ export async function processQualificationTurn(
 
     // Dispara automação conversation_handoff quando o handoff foi iniciado pela qualificação (não duplicar quando já disparado por palavra-chave)
     if (!input.forceHandoff) {
-      await runAutomations(input.workspaceId, "conversation_handoff", {
-        entityType: "conversation",
-        entityId: input.conversationId,
-        data: {
+      await runAutomations(
+        input.workspaceId,
+        "conversation_handoff",
+        {
           channel: input.channel,
           contact_id: input.contactId,
           contact_name: input.contactLabel,
@@ -366,7 +366,8 @@ export async function processQualificationTurn(
           assigned_user_id: assignedUserId,
           critical: criticalRouted,
         },
-      });
+        { entityType: "conversation", entityId: input.conversationId },
+      );
     }
 
     try {

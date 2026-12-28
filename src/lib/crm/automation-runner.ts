@@ -96,10 +96,17 @@ export async function runAutomations(
         steps: results,
         error: failed ? results.find((r) => !r.ok)?.error ?? null : null,
       });
-      await db
-        .from("automations")
-        .update({ run_count: (Number(a.run_count) || 0) + 1, last_run_at: new Date().toISOString() })
-        .eq("id", a.id);
+      const { error: incErr } = await db.rpc("increment_automation_run_count", {
+        p_automation_id: a.id,
+        p_workspace_id: workspaceId,
+      });
+      if (incErr) {
+        await db
+          .from("automations")
+          .update({ run_count: (Number(a.run_count) || 0) + 1, last_run_at: new Date().toISOString() })
+          .eq("id", a.id)
+          .eq("workspace_id", workspaceId);
+      }
 
       if (failed) {
         await notify(workspaceId, {
@@ -178,16 +185,20 @@ async function executeStep(
     case "assign_user": {
       const userId = params.email ? await findUserIdByEmail(workspaceId, params.email) : null;
       if (!userId) throw new Error(`Usuário ${params.email} não encontrado na empresa`);
-      if (opts.entityType === "ticket") await db.from("tickets").update({ assignee_user_id: userId }).eq("id", opts.entityId!);
-      else if (opts.entityType === "deal") await db.from("deals").update({ owner_user_id: userId }).eq("id", opts.entityId!);
-      else if (opts.entityType === "contact") await db.from("contacts").update({ owner_user_id: userId }).eq("id", opts.entityId!);
+      if (opts.entityType === "ticket") {
+        await db.from("tickets").update({ assignee_user_id: userId }).eq("id", opts.entityId!).eq("workspace_id", workspaceId);
+      } else if (opts.entityType === "deal") {
+        await db.from("deals").update({ owner_user_id: userId }).eq("id", opts.entityId!).eq("workspace_id", workspaceId);
+      } else if (opts.entityType === "contact") {
+        await db.from("contacts").update({ owner_user_id: userId }).eq("id", opts.entityId!).eq("workspace_id", workspaceId);
+      }
       return;
     }
 
     case "set_priority":
       if (opts.entityType !== "ticket") throw new Error("Ação válida apenas para chamados");
       if (!["P1", "P2", "P3", "P4"].includes(params.priority)) throw new Error("Prioridade inválida");
-      await db.from("tickets").update({ priority: params.priority, updated_at: new Date().toISOString() }).eq("id", opts.entityId!);
+      await db.from("tickets").update({ priority: params.priority, updated_at: new Date().toISOString() }).eq("id", opts.entityId!).eq("workspace_id", workspaceId);
       await db.from("ticket_events").insert({
         workspace_id: workspaceId,
         ticket_id: opts.entityId,
@@ -200,7 +211,7 @@ async function executeStep(
 
     case "set_ticket_status":
       if (opts.entityType !== "ticket") throw new Error("Ação válida apenas para chamados");
-      await db.from("tickets").update({ status: params.status, updated_at: new Date().toISOString() }).eq("id", opts.entityId!);
+      await db.from("tickets").update({ status: params.status, updated_at: new Date().toISOString() }).eq("id", opts.entityId!).eq("workspace_id", workspaceId);
       await db.from("ticket_events").insert({
         workspace_id: workspaceId,
         ticket_id: opts.entityId,
@@ -250,14 +261,26 @@ async function executeStep(
         .maybeSingle();
       const stages = ((pipe?.pipeline_stages as { id: string; position: number }[]) ?? []).sort((a, b) => a.position - b.position);
       if (!pipe || !stages.length) throw new Error("Nenhum funil configurado");
-      await db.from("deals").insert({
+      const { data: createdDeal, error: dealErr } = await db
+        .from("deals")
+        .insert({
+          workspace_id: workspaceId,
+          pipeline_id: pipe.id,
+          stage_id: stages[0].id,
+          title: params.title || "Novo negócio",
+          value: Number(params.value) || 0,
+          contact_id: contactId,
+          source: "automação",
+        })
+        .select("id")
+        .single();
+      if (dealErr || !createdDeal) throw new Error(dealErr?.message || "Falha ao criar negócio por automação");
+      await db.from("deal_stage_history").insert({
         workspace_id: workspaceId,
-        pipeline_id: pipe.id,
-        stage_id: stages[0].id,
-        title: params.title || "Novo negócio",
-        value: Number(params.value) || 0,
-        contact_id: contactId,
-        source: "automação",
+        deal_id: createdDeal.id,
+        to_stage_id: stages[0].id,
+        to_value: Number(params.value) || 0,
+        reason: "Negócio criado por automação",
       });
       return;
     }

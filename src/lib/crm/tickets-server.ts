@@ -119,7 +119,7 @@ export async function createTicketRecord(
   const urgency: Urgency = input.urgency ?? "medium";
   const priority: Priority = input.priority ?? computePriority(impact, urgency, matrix);
 
-  const [{ data: policy }, { data: last }, { data: defQueue }] = await Promise.all([
+  const [{ data: policy }, { data: rpcNextNumber, error: rpcNumErr }, { data: defQueue }] = await Promise.all([
     db
       .from("sla_policies")
       .select("id, first_response_minutes, resolution_minutes, business_hours_only")
@@ -128,11 +128,23 @@ export async function createTicketRecord(
       .order("is_default", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    db.from("tickets").select("number").eq("workspace_id", workspaceId).order("number", { ascending: false }).limit(1).maybeSingle(),
+    db.rpc("next_ticket_number", { p_workspace_id: workspaceId }),
     input.queueId
       ? Promise.resolve({ data: null })
       : db.from("queues").select("id").eq("workspace_id", workspaceId).eq("is_default", true).limit(1).maybeSingle(),
   ]);
+
+  let nextNumber = typeof rpcNextNumber === "number" && rpcNextNumber > 0 ? rpcNextNumber : 0;
+  if (rpcNumErr || nextNumber === 0) {
+    const { data: last } = await db
+      .from("tickets")
+      .select("number")
+      .eq("workspace_id", workspaceId)
+      .order("number", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    nextNumber = (Number(last?.number) || 0) + 1;
+  }
 
   const now = new Date();
   const due = policy ? computeDueDates(now, policy, businessHoursFrom(settings)) : null;
@@ -141,7 +153,7 @@ export async function createTicketRecord(
     .from("tickets")
     .insert({
       workspace_id: workspaceId,
-      number: (Number(last?.number) || 0) + 1,
+      number: nextNumber,
       subject: input.subject.slice(0, 300),
       description: input.description ?? null,
       category: input.category ?? null,

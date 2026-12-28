@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AdSectionModal } from "@/components/cms-v2/AdSectionModal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Badge, Btn, Card, Empty, fmtDate, PageHeader, SiteChips, Spinner } from "@/components/cms-v2/ui";
 import {
   AD_FORMAT_LIST,
@@ -51,6 +52,8 @@ export default function CmsAdsPage() {
   const [loadingSections, setLoadingSections] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSection, setEditingSection] = useState<Section | null>(null);
+  const [sectionToDelete, setSectionToDelete] = useState<Section | null>(null);
+  const [deletingSection, setDeletingSection] = useState(false);
 
   const loadAdSections = useCallback(async () => {
     const targetSlugs = current ? [current] : sites.map((s) => s.slug);
@@ -131,14 +134,22 @@ export default function CmsAdsPage() {
     }
   };
 
-  const removeSection = async (sec: Section) => {
-    if (!window.confirm(`Remover a seção de publicidade "${sec.label}" da landing page?`)) return;
+  const removeSection = (sec: Section) => {
+    setSectionToDelete(sec);
+  };
+
+  const confirmRemoveSection = async () => {
+    if (!sectionToDelete) return;
+    setDeletingSection(true);
     try {
-      await cmsApi.deleteSection(sec.id);
-      setAdSections((prev) => prev.filter((s) => s.id !== sec.id));
+      await cmsApi.deleteSection(sectionToDelete.id);
+      setAdSections((prev) => prev.filter((s) => s.id !== sectionToDelete.id));
       toast("Seção de publicidade removida");
+      setSectionToDelete(null);
     } catch (e: any) {
       toast("Erro ao remover seção: " + (e?.message || String(e)), "error");
+    } finally {
+      setDeletingSection(false);
     }
   };
 
@@ -405,6 +416,23 @@ export default function CmsAdsPage() {
           loadAdSections();
         }}
       />
+
+      <ConfirmDialog
+        open={Boolean(sectionToDelete)}
+        title="Remover seção de publicidade"
+        confirmLabel="Remover"
+        pending={deletingSection}
+        danger
+        onConfirm={() => {
+          void confirmRemoveSection();
+        }}
+        onClose={() => setSectionToDelete(null)}
+      >
+        <p className="text-sm text-zinc-600">
+          Deseja remover a seção de publicidade{" "}
+          <strong>{sectionToDelete?.label}</strong> da landing page?
+        </p>
+      </ConfirmDialog>
     </>
   );
 }

@@ -64,7 +64,7 @@ async function processTickets(tickets: Record<string, unknown>[]) {
       const workspaceId = String(t.workspace_id);
       const patch: Record<string, unknown> = { sla_warning_level: ev.level };
       if (ev.level === 100) patch.sla_breached = true;
-      await db.from("tickets").update(patch).eq("id", t.id as string);
+      await db.from("tickets").update(patch).eq("id", t.id as string).eq("workspace_id", workspaceId);
 
       await db.from("ticket_events").insert({
         workspace_id: workspaceId,

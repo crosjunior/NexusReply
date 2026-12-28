@@ -59,6 +59,25 @@ export function buildErrorSupportEmailContent(opts: {
   const channelLabel = getChannelLabel(ticket.canal);
   const occurredBr = formatBrDateTime(ticket.ocorrencia_at);
   const companyName = ticket.workspace_name || ticket.workspace_id;
+  const meta = (ticket.meta && typeof ticket.meta === "object" ? ticket.meta : {}) as Record<string, unknown>;
+  const forensic = (meta.forensic && typeof meta.forensic === "object"
+    ? meta.forensic
+    : {}) as Record<string, unknown>;
+  const fFeature = typeof forensic.feature === "string" ? forensic.feature : null;
+  const fScreen = typeof forensic.screen === "string" ? forensic.screen : null;
+  const fAction = typeof forensic.actionTrigger === "string" ? forensic.actionTrigger : null;
+  const fCollections = Array.isArray(forensic.collections)
+    ? forensic.collections.map((c) => String(c)).filter(Boolean)
+    : [];
+  const fScreenData =
+    forensic.screenData && typeof forensic.screenData === "object"
+      ? JSON.stringify(forensic.screenData, null, 2).slice(0, 2500)
+      : null;
+  const fLogs = Array.isArray(forensic.logs)
+    ? forensic.logs.map((l) => String(l)).join("\n").slice(0, 3500)
+    : typeof forensic.logs === "string"
+      ? forensic.logs.slice(0, 3500)
+      : null;
 
   // Assunto obrigatório: nome da aplicação, nome da empresa e código do erro
   const subject = `[${appName}] ${companyName} — Erro ${ticket.codigo} (${ticket.protocolo})`;
@@ -72,12 +91,18 @@ export function buildErrorSupportEmailContent(opts: {
     `Empresa: ${companyName} (ID: ${ticket.workspace_id})`,
     `Canal: ${channelLabel}`,
     `Origem: ${ticket.origem || "Não informada"}`,
+    fFeature ? `Funcionalidade: ${fFeature}` : null,
+    fScreen ? `Tela: ${fScreen}` : null,
+    fAction ? `Botão / Ação acionada: ${fAction}` : null,
+    fCollections.length > 0 ? `Coleções / Tabelas acessadas: ${fCollections.join(", ")}` : null,
     `Data/Hora: ${occurredBr} (Brasília)`,
     `Status: ${statusLabel}`,
     `Severidade: ${severityLabel}`,
     `Ocorrências registradas: ${ticket.ocorrencias_count}`,
     triggeredBy ? `Acionado por: ${triggeredBy}` : null,
     ticket.relatorio ? `\nRelatório / Detalhes:\n${ticket.relatorio}` : null,
+    fScreenData ? `\nDados da Tela (sanitizados):\n${fScreenData}` : null,
+    fLogs ? `\nLogs / Stack Trace:\n${fLogs}` : null,
     extraMessage ? `\nObservação adicional do administrador:\n${extraMessage}` : null,
     ticket.imagem_url ? `\nPrint / Evidência: ${ticket.imagem_url}` : null,
     "",
@@ -104,8 +129,30 @@ export function buildErrorSupportEmailContent(opts: {
           <tr><td style="padding: 6px 0; color: #71717a;"><strong>Origem:</strong></td><td style="padding: 6px 0; word-break: break-all;">${escapeHtml(ticket.origem || "Não informada")}</td></tr>
           <tr><td style="padding: 6px 0; color: #71717a;"><strong>Data e Hora:</strong></td><td style="padding: 6px 0;">${escapeHtml(occurredBr)} (Brasília)</td></tr>
           <tr><td style="padding: 6px 0; color: #71717a;"><strong>Status:</strong></td><td style="padding: 6px 0;"><strong>${escapeHtml(statusLabel)}</strong> • Severidade: ${escapeHtml(severityLabel)} • Ocorrências: ${ticket.ocorrencias_count}</td></tr>
+          ${fFeature ? `<tr><td style="padding: 6px 0; color: #71717a;"><strong>Funcionalidade:</strong></td><td style="padding: 6px 0; font-family: monospace;">${escapeHtml(fFeature)}</td></tr>` : ""}
+          ${fScreen ? `<tr><td style="padding: 6px 0; color: #71717a;"><strong>Tela:</strong></td><td style="padding: 6px 0; font-family: monospace;">${escapeHtml(fScreen)}</td></tr>` : ""}
+          ${fAction ? `<tr><td style="padding: 6px 0; color: #71717a;"><strong>Botão / Ação:</strong></td><td style="padding: 6px 0;">${escapeHtml(fAction)}</td></tr>` : ""}
+          ${fCollections.length > 0 ? `<tr><td style="padding: 6px 0; color: #71717a;"><strong>Coleções acessadas:</strong></td><td style="padding: 6px 0; font-family: monospace; font-size: 12px;">${escapeHtml(fCollections.join(", "))}</td></tr>` : ""}
           ${triggeredBy ? `<tr><td style="padding: 6px 0; color: #71717a;"><strong>Acionado por:</strong></td><td style="padding: 6px 0;">${escapeHtml(triggeredBy)}</td></tr>` : ""}
         </table>
+
+        ${
+          fScreenData
+            ? `<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+                 <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: #475569; margin-bottom: 6px;">Dados da Tela (sanitizados)</div>
+                 <pre style="font-size: 11px; line-height: 1.45; white-space: pre-wrap; margin: 0; overflow-x: auto;">${escapeHtml(fScreenData)}</pre>
+               </div>`
+            : ""
+        }
+
+        ${
+          fLogs
+            ? `<div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+                 <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: #991b1b; margin-bottom: 6px;">Logs / Stack Trace</div>
+                 <pre style="font-size: 11px; line-height: 1.45; white-space: pre-wrap; margin: 0; overflow-x: auto;">${escapeHtml(fLogs)}</pre>
+               </div>`
+            : ""
+        }
 
         ${
           ticket.relatorio

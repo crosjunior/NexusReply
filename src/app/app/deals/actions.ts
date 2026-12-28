@@ -33,8 +33,10 @@ export interface DealInput {
 }
 
 export async function saveDeal(input: DealInput): Promise<ActionResult<{ id: string; stage_id?: string }>> {
+  let ctxRef: Awaited<ReturnType<typeof getCrmContext>> | null = null;
   try {
     const ctx = await getCrmContext();
+    ctxRef = ctx;
     assertCan(ctx, "deals", input.id ? "U" : "C");
     if (!input.title?.trim()) return { ok: false, error: "Informe o título do negócio." };
     const db = admin();
@@ -101,14 +103,29 @@ export async function saveDeal(input: DealInput): Promise<ActionResult<{ id: str
     revalidateDeals();
     return { ok: true, data: { id: data.id, stage_id: stageId } };
   } catch (err) {
-    return fail(err);
+    return fail(err, {
+      codigo: input.id ? "[CRM:DEAL_UPDATE]" : "[CRM:DEAL_CREATE]",
+      workspaceId: ctxRef?.workspaceId,
+      workspaceName: ctxRef?.workspaceName,
+      userId: ctxRef?.userId,
+      userEmail: ctxRef?.userEmail,
+      forensic: {
+        feature: "deals.saveDeal",
+        screen: input.id ? `/app/deals/${input.id}` : "/app/deals",
+        actionTrigger: input.id ? "Salvar negócio" : "Criar negócio",
+        collections: ["deals", "pipeline_stages", "deal_stage_history", "conversations", "audit_logs"],
+        screenData: { dealId: input.id ?? null, pipelineId: input.pipeline_id, title: input.title },
+      },
+    });
   }
 }
 
 /** Move o negócio aplicando os guardrails da etapa (campos obrigatórios, motivo de perda/retrocesso). */
 export async function moveDealStage(input: { dealId: string; toStageId: string; reason?: string; lostReason?: string; competitor?: string }): Promise<ActionResult> {
+  let ctxRef: Awaited<ReturnType<typeof getCrmContext>> | null = null;
   try {
     const ctx = await getCrmContext();
+    ctxRef = ctx;
     assertCan(ctx, "deals", "U");
     const db = admin();
     const { data: deal } = await db.from("deals").select("*").eq("id", input.dealId).eq("workspace_id", ctx.workspaceId).maybeSingle();
@@ -118,7 +135,8 @@ export async function moveDealStage(input: { dealId: string; toStageId: string; 
     const { data: stages } = await db
       .from("pipeline_stages")
       .select("id, name, position, probability, max_days, required_fields, is_won, is_lost, requires_approval")
-      .eq("pipeline_id", deal.pipeline_id);
+      .eq("pipeline_id", deal.pipeline_id)
+      .eq("workspace_id", ctx.workspaceId);
     const from = (stages ?? []).find((s) => s.id === deal.stage_id) as StageLike | undefined;
     const to = (stages ?? []).find((s) => s.id === input.toStageId) as (StageLike & { requires_approval: boolean }) | undefined;
     if (!to) return { ok: false, error: "Etapa de destino inválida para este funil." };
@@ -156,27 +174,66 @@ export async function moveDealStage(input: { dealId: string; toStageId: string; 
     if (status === "won") {
       await runAutomations(ctx.workspaceId, "deal_won", payload, { entityType: "deal", entityId: deal.id });
       await notify(ctx.workspaceId, { type: "deal_won", title: `🎉 Negócio ganho: ${deal.title}`, link: `/app/deals/${deal.id}` });
-      if (deal.contact_id) await db.from("contacts").update({ lifecycle_stage: "customer" }).eq("id", deal.contact_id);
+      if (deal.contact_id) {
+        await db
+          .from("contacts")
+          .update({ lifecycle_stage: "customer" })
+          .eq("id", deal.contact_id)
+          .eq("workspace_id", ctx.workspaceId);
+      }
     }
     if (status === "lost") await runAutomations(ctx.workspaceId, "deal_lost", payload, { entityType: "deal", entityId: deal.id });
 
     revalidateDeals(deal.id);
     return { ok: true };
   } catch (err) {
-    return fail(err);
+    return fail(err, {
+      codigo: "[CRM:DEAL_MOVE_STAGE]",
+      workspaceId: ctxRef?.workspaceId,
+      workspaceName: ctxRef?.workspaceName,
+      userId: ctxRef?.userId,
+      userEmail: ctxRef?.userEmail,
+      forensic: {
+        feature: "deals.moveDealStage",
+        screen: `/app/deals/${input.dealId}`,
+        actionTrigger: "Mover etapa do negócio",
+        collections: ["deals", "pipeline_stages", "deal_stage_history", "contacts", "audit_logs"],
+        screenData: { dealId: input.dealId, toStageId: input.toStageId },
+      },
+    });
   }
 }
 
 export async function deleteDeal(id: string): Promise<ActionResult> {
+  let ctxRef: Awaited<ReturnType<typeof getCrmContext>> | null = null;
   try {
     const ctx = await getCrmContext();
+    ctxRef = ctx;
     assertCan(ctx, "deals", "D");
-    await admin().from("deals").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("workspace_id", ctx.workspaceId);
+    const { error } = await admin()
+      .from("deals")
+      .update({ deleted_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("workspace_id", ctx.workspaceId);
+    if (error) throw error;
     await logAudit(ctx.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "delete", entity: "deal", entityId: id, summary: "Negócio excluído (lógico)", severity: "warning" });
     revalidateDeals();
     return { ok: true };
   } catch (err) {
-    return fail(err);
+    return fail(err, {
+      codigo: "[CRM:DEAL_DELETE]",
+      workspaceId: ctxRef?.workspaceId,
+      workspaceName: ctxRef?.workspaceName,
+      userId: ctxRef?.userId,
+      userEmail: ctxRef?.userEmail,
+      forensic: {
+        feature: "deals.deleteDeal",
+        screen: `/app/deals/${id}`,
+        actionTrigger: "Excluir negócio",
+        collections: ["deals", "audit_logs"],
+        screenData: { dealId: id },
+      },
+    });
   }
 }
 
@@ -254,9 +311,17 @@ export async function saveStages(pipelineId: string, stages: StageInput[]): Prom
     const keepIds = new Set(stages.filter((s) => s.id).map((s) => s.id));
     const toRemove = (existing ?? []).filter((s) => !keepIds.has(s.id)).map((s) => s.id);
     if (toRemove.length) {
-      const { count } = await db.from("deals").select("id", { count: "exact", head: true }).in("stage_id", toRemove);
+      const { count } = await db
+        .from("deals")
+        .select("id", { count: "exact", head: true })
+        .eq("workspace_id", ctx.workspaceId)
+        .in("stage_id", toRemove);
       if ((count ?? 0) > 0) return { ok: false, error: `Não é possível remover etapas com ${count} negócio(s). Mova-os antes.` };
-      await db.from("pipeline_stages").delete().in("id", toRemove);
+      await db
+        .from("pipeline_stages")
+        .delete()
+        .eq("workspace_id", ctx.workspaceId)
+        .in("id", toRemove);
     }
     for (let i = 0; i < stages.length; i++) {
       const s = stages[i];

@@ -121,6 +121,50 @@ export function getTechSupportEmail(envValue: string | undefined = process.env.T
   return clean && clean.includes("@") ? clean : TECH_SUPPORT_DEFAULT_EMAIL;
 }
 
+export const FRIENDLY_INSTABILITY_MESSAGE =
+  "Identificamos uma possível instabilidade temporária ao processar esta ação. Por favor, feche esta página, abra novamente e tente em outro momento. Nosso suporte técnico já recebeu todas as informações e está atuando na correção.";
+
+export function buildFriendlyErrorMessage(protocol?: string | null): string {
+  const clean = (protocol ?? "").trim();
+  if (clean) {
+    return `${FRIENDLY_INSTABILITY_MESSAGE} (Protocolo: ${clean})`;
+  }
+  return FRIENDLY_INSTABILITY_MESSAGE;
+}
+
+export interface ErrorForensicContext {
+  feature?: string | null;
+  screen?: string | null;
+  actionTrigger?: string | null;
+  screenData?: Record<string, unknown> | null;
+  collections?: string[] | null;
+  logs?: string | string[] | null;
+}
+
+const SENSITIVE_KEY_RE =
+  /pass|senha|secret|token|apikey|api_key|authorization|cookie|credit|card|cvv|cpf|cnpj|private_key/i;
+
+export function sanitizeForensicData(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    return value.length > 500 ? `${value.slice(0, 500)}…` : value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (depth >= 3) return "[truncated]";
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((item) => sanitizeForensicData(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    const entries = Object.entries(value as Record<string, unknown>).slice(0, 40);
+    for (const [k, v] of entries) {
+      out[k] = SENSITIVE_KEY_RE.test(k) ? "[REDACTED]" : sanitizeForensicData(v, depth + 1);
+    }
+    return out;
+  }
+  return String(value).slice(0, 200);
+}
+
 export function normalizeErrorCode(raw: string): string {
   const cleaned = raw.trim().toUpperCase().replace(/\s+/g, "");
   if (!cleaned) return "[SYS:E0R0R0]";
