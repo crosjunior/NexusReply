@@ -541,3 +541,86 @@ export async function triageContactAction(
     return fail(err);
   }
 }
+
+export interface StageDealDetailItem {
+  id: string;
+  title: string;
+  value: number;
+  status: string;
+  contact_name: string | null;
+  company_name: string | null;
+  owner_name: string | null;
+  days_in_stage: number;
+  is_stalled: boolean;
+}
+
+/**
+ * Retorna os negócios abertos de uma etapa específica do funil para o modal de detalhes
+ * do card "Saúde do Pipeline por Etapa", respeitando o escopo do perfil do usuário.
+ */
+export async function listDealsByStageAction(
+  stageId: string,
+  maxDays = 14,
+): Promise<ActionResult<StageDealDetailItem[]>> {
+  try {
+    const { ctx, role } = await resolveActionAuth();
+    if (!stageId) return { ok: true, data: [] };
+    const scopeIds = ctx.selectedWorkspaceIds.length > 0 ? ctx.selectedWorkspaceIds : [ctx.workspaceId];
+    const db = admin();
+
+    let query = db
+      .from("deals")
+      .select("id, title, value, status, owner_user_id, stage_entered_at, created_at, contacts(name, username, phone_number), companies(name, trade_name)")
+      .in("workspace_id", scopeIds)
+      .eq("stage_id", stageId)
+      .eq("status", "open")
+      .is("deleted_at", null)
+      .order("stage_entered_at", { ascending: true })
+      .limit(60);
+
+    if (role === "commercial_executive") {
+      query = query.eq("owner_user_id", ctx.userId);
+    }
+
+    const [dealsRes, membersRes] = await Promise.all([
+      query,
+      db
+        .from("workspace_members")
+        .select("user_id, display_name, email")
+        .in("workspace_id", scopeIds)
+        .limit(300),
+    ]);
+    if (dealsRes.error) return { ok: false, error: dealsRes.error.message };
+
+    const memberNames = new Map<string, string>();
+    for (const m of (membersRes.data ?? []) as Array<{ user_id: string; display_name: string | null; email: string | null }>) {
+      if (!memberNames.has(m.user_id)) {
+        memberNames.set(m.user_id, m.display_name || m.email || "Equipe");
+      }
+    }
+
+    const nowMs = Date.now();
+    const items: StageDealDetailItem[] = ((dealsRes.data ?? []) as Array<Record<string, unknown>>).map((d) => {
+      const refIso = String(d.stage_entered_at || d.created_at || new Date().toISOString());
+      const days = Math.max(0, Math.floor((nowMs - Date.parse(refIso)) / 86_400_000));
+      const contact = d.contacts as { name?: string | null; username?: string | null; phone_number?: string | null } | null;
+      const company = d.companies as { name?: string | null; trade_name?: string | null } | null;
+      const ownerId = d.owner_user_id ? String(d.owner_user_id) : null;
+      return {
+        id: String(d.id),
+        title: String(d.title ?? "Negócio"),
+        value: Number(d.value) || 0,
+        status: String(d.status ?? "open"),
+        contact_name: contact?.name || (contact?.username ? `@${contact.username}` : contact?.phone_number) || null,
+        company_name: company?.trade_name || company?.name || null,
+        owner_name: ownerId ? (memberNames.get(ownerId) ?? null) : null,
+        days_in_stage: days,
+        is_stalled: days > maxDays,
+      };
+    });
+
+    return { ok: true, data: items };
+  } catch (err) {
+    return fail(err);
+  }
+}

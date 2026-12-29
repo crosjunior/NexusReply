@@ -323,6 +323,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           isWorkspaceAdmin={isWorkspaceAdmin}
           workspaceGroupName={workspaceGroupName}
           workspaceGroupLogoUrl={workspaceGroupLogoUrl}
+          allowedRoutes={allowed}
+          isSuperAdmin={workspace.isSuperAdmin}
         />
       }
       banner={topBanner}
@@ -361,6 +363,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 ((user.user_metadata?.profile_completed_at as string | undefined) ?? null)
               }
               activeSlug={activeSlug}
+              allowedRoutes={allowed}
+              isSuperAdmin={workspace.isSuperAdmin}
             />
           </FirstLoginOnboardingGate>
         )}

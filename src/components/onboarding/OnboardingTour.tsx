@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { Compass, ArrowRight, ArrowLeft, X, Sparkles } from "lucide-react";
 import { completeOnboardingTourAction } from "@/app/app/company/multi-company-actions";
 import { toTenantHref } from "@/lib/company/slug";
+import { isRouteAllowedForProfile } from "@/lib/crm/profile-access";
 
 const TOUR_STEPS = [
   {
@@ -45,14 +46,23 @@ export function OnboardingTour({
   tourCompletedAt,
   profileCompletedAt,
   activeSlug,
+  allowedRoutes = [],
+  isSuperAdmin = false,
 }: {
   tourCompletedAt?: string | null;
   profileCompletedAt?: string | null;
   activeSlug?: string | null;
+  allowedRoutes?: string[];
+  isSuperAdmin?: boolean;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const forceOpen = searchParams?.get("tour") === "1";
+
+  const visibleSteps = TOUR_STEPS.filter(
+    (s) => s.href === "/app" || s.href === "/app/ajuda" || isRouteAllowedForProfile(s.href, allowedRoutes, isSuperAdmin),
+  );
+  const steps = visibleSteps.length > 0 ? visibleSteps : [TOUR_STEPS[0]];
 
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
@@ -76,8 +86,9 @@ export function OnboardingTour({
 
   if (!open) return null;
 
-  const current = TOUR_STEPS[step];
-  const isLast = step === TOUR_STEPS.length - 1;
+  const safeIdx = Math.min(step, steps.length - 1);
+  const current = steps[safeIdx];
+  const isLast = safeIdx === steps.length - 1;
 
   function finish() {
     setOpen(false);
@@ -105,7 +116,7 @@ export function OnboardingTour({
         <div className="flex items-center gap-2 text-xs font-bold">
           <Compass className="h-4 w-4 text-cyan-electric" />
           <span>
-            Tour Guiado · Passo {step + 1} de {TOUR_STEPS.length}
+            Tour Guiado · Passo {safeIdx + 1} de {steps.length}
           </span>
         </div>
         <button
@@ -124,11 +135,11 @@ export function OnboardingTour({
         </div>
         <p className="leading-relaxed text-gray-600 dark:text-gray-300">{current.description}</p>
         <div className="flex gap-1 pt-1">
-          {TOUR_STEPS.map((_, idx) => (
+          {steps.map((_, idx) => (
             <span
               key={idx}
               className={`h-1.5 flex-1 rounded-full ${
-                idx <= step ? "bg-brand-500" : "bg-gray-200 dark:bg-charcoal-700"
+                idx <= safeIdx ? "bg-brand-500" : "bg-gray-200 dark:bg-charcoal-700"
               }`}
             />
           ))}
@@ -137,7 +148,7 @@ export function OnboardingTour({
           <button
             type="button"
             onClick={() => setStep((s) => Math.max(0, s - 1))}
-            disabled={step === 0}
+            disabled={safeIdx === 0}
             className="inline-flex items-center gap-1 text-gray-500 hover:text-gray-800 disabled:opacity-40"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Anterior
@@ -163,7 +174,7 @@ export function OnboardingTour({
             ) : (
               <button
                 type="button"
-                onClick={() => setStep((s) => Math.min(TOUR_STEPS.length - 1, s + 1))}
+                onClick={() => setStep((s) => Math.min(steps.length - 1, s + 1))}
                 className="btn-primary inline-flex items-center gap-1 px-3 py-1 text-[11px]"
               >
                 Próximo <ArrowRight className="h-3 w-3" />

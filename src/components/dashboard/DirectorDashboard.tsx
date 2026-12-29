@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import {
   AlertTriangle,
+  ArrowUpDown,
   Bot,
   CalendarDays,
   Check,
@@ -12,12 +13,14 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Target,
+  Users,
   Video,
 } from "lucide-react";
 import { Badge, ComponentCard, StatCard } from "@/components/ui/page";
 import { fmtDateTime, fmtMoney } from "@/lib/crm/format";
 import { decideDealApprovalAction, upsertSalesTargetAction } from "@/app/app/dashboard-actions";
-import type { ChatDrawerTarget, ProfileDashboardData } from "@/lib/dashboard/types";
+import type { ChatDrawerTarget, PipelineStageMetric, ProfileDashboardData } from "@/lib/dashboard/types";
+import { PipelineStageModal } from "./PipelineStageModal";
 import {
   GoalProgressBar,
   GroupedGoalBarChart,
@@ -44,6 +47,41 @@ export function DirectorDashboard({
   const [editingTarget, setEditingTarget] = useState(false);
   const [targetInput, setTargetInput] = useState(() => String(data.goal?.planned ?? 0));
   const [isPending, startTransition] = useTransition();
+  const [inspectedStage, setInspectedStage] = useState<PipelineStageMetric | null>(null);
+  const [perfSortKey, setPerfSortKey] = useState<"name" | "focus" | "realized" | "active_leads" | "week_meetings" | "overdue_fups" | "conversion_pct">("active_leads");
+  const [perfSortAsc, setPerfSortAsc] = useState(false);
+
+  const togglePerfSort = (key: typeof perfSortKey) => {
+    if (perfSortKey === key) setPerfSortAsc((v) => !v);
+    else {
+      setPerfSortKey(key);
+      setPerfSortAsc(key === "name" || key === "focus");
+    }
+  };
+
+  const sortedPerf = useMemo(() => {
+    const copy = [...data.executive_performance];
+    copy.sort((a, b) => {
+      if (perfSortKey === "name" || perfSortKey === "focus") {
+        const cmp = String(a[perfSortKey] ?? "").localeCompare(String(b[perfSortKey] ?? ""), "pt-BR");
+        return perfSortAsc ? cmp : -cmp;
+      }
+      const diff = Number(a[perfSortKey] ?? 0) - Number(b[perfSortKey] ?? 0);
+      return perfSortAsc ? diff : -diff;
+    });
+    return copy;
+  }, [data.executive_performance, perfSortKey, perfSortAsc]);
+
+  const totalActiveLeads = useMemo(
+    () => data.executive_performance.reduce((s, e) => s + Number(e.active_leads || 0), 0),
+    [data.executive_performance],
+  );
+  const avgConversionPct = useMemo(() => {
+    const withLeads = data.executive_performance.filter((e) => e.active_leads > 0 || e.conversion_pct > 0);
+    if (withLeads.length === 0) return 0;
+    const sum = withLeads.reduce((s, e) => s + Number(e.conversion_pct || 0), 0);
+    return Number((sum / withLeads.length).toFixed(1));
+  }, [data.executive_performance]);
 
   const filteredMeetings = useMemo(() => {
     if (selectedExec === "all") return data.meetings_schedule;
@@ -100,8 +138,8 @@ export function DirectorDashboard({
         </div>
       )}
 
-      {/* A. Cards de Indicadores (Topo) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 md:gap-5">
+      {/* A. Cards de Indicadores (5 cards na mesma linha em telas largas) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {!hideSalesGoals && (
         <div className="card-highlight flex h-full flex-col justify-between p-5">
           <div className="flex items-start justify-between gap-2">
@@ -201,33 +239,192 @@ export function DirectorDashboard({
             </div>
           }
         />
+
+        <StatCard
+          icon={Users}
+          tone="cyan"
+          label="Leads Ativos & Conversão"
+          value={totalActiveLeads}
+          hint={
+            <span>
+              Conv. média: <strong>{avgConversionPct}%</strong> ·{" "}
+              {data.executive_performance.length} profissional(is)
+            </span>
+          }
+        />
+
+        <StatCard
+          icon={AlertTriangle}
+          tone={data.fup_summary.total_overdue > 0 || pipeline.stalled_count > 0 ? "amber" : "emerald"}
+          label="Saúde de FUP & SLA"
+          value={data.fup_summary.total_overdue + pipeline.stalled_count}
+          hint={
+            <span>
+              FUPs atrasados: <strong>{data.fup_summary.total_overdue}</strong> · Parados:{" "}
+              <strong>{pipeline.stalled_count}</strong>
+            </span>
+          }
+        />
       </div>
 
-      {/* B. Gráficos: Planejado vs Realizado (6 meses) + Saúde do Pipeline por Etapa */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <ComponentCard
-          title="Planejado vs. Realizado (Últimos 6 meses)"
-          desc="Evolução mensal de metas do empreendimento versus negócios ganhos (won)."
-          className="lg:col-span-7"
-          actions={
-            <Badge color="cyan" variant="light">
-              Mês ref. {data.month_ref}
-            </Badge>
-          }
-        >
-          <GroupedGoalBarChart
-            data={data.monthly_series.map((m) => ({
-              label: m.label,
-              planned: Number(m.planned || 0),
-              realized: Number(m.realized || 0),
-            }))}
-          />
-        </ComponentCard>
+      {/* B+C. Esquerda: Planejado vs Realizado compacto + Aprovações & Agenda | Direita: Saúde do Pipeline alinhada */}
+      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
+        <div className="flex flex-col gap-5 lg:col-span-7">
+          <ComponentCard
+            title="Planejado vs. Realizado (Últimos 6 meses)"
+            desc="Evolução mensal de metas do empreendimento versus negócios ganhos (won)."
+            actions={
+              <Badge color="cyan" variant="light">
+                Mês ref. {data.month_ref}
+              </Badge>
+            }
+          >
+            <GroupedGoalBarChart
+              compact
+              data={data.monthly_series.map((m) => ({
+                label: m.label,
+                planned: Number(m.planned || 0),
+                realized: Number(m.realized || 0),
+              }))}
+            />
+          </ComponentCard>
+
+          <div className="grid flex-1 grid-cols-1 gap-5 md:grid-cols-2">
+            <ComponentCard
+              title="Aprovações Pendentes (Alçada Diretoria)"
+              desc="Condições comerciais especiais aguardando decisão de alçada."
+              className="h-full"
+              highlight={data.pending_approvals.length > 0}
+              actions={
+                <Badge color={data.pending_approvals.length > 0 ? "warning" : "success"} variant="light">
+                  {data.pending_approvals.length} pendente(s)
+                </Badge>
+              }
+            >
+              {data.pending_approvals.length === 0 ? (
+                <div className="flex items-center gap-2 rounded-xl border border-dashed border-gray-200 px-4 py-6 text-xs text-gray-500 dark:border-gray-800 dark:text-gray-400">
+                  <CheckCircle2 className="h-4 w-4 text-success-500" />
+                  Nenhuma aprovação pendente de alçada no momento.
+                </div>
+              ) : (
+                <ul className="divide-y divide-gray-100 dark:divide-white/5">
+                  {data.pending_approvals.map((item) => {
+                    const busy = isPending && pendingId === item.id;
+                    return (
+                      <li key={item.id} className="flex flex-col gap-2.5 py-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-navy-900 dark:text-white">{item.title}</span>
+                            <Badge color="primary" variant="light">
+                              {fmtMoney(item.amount)}
+                            </Badge>
+                          </div>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                            {item.brand_or_company || item.contact_name} · Executivo: <strong>{item.executive_name}</strong>
+                          </p>
+                          {item.approval_notes && (
+                            <p className="text-[11px] italic text-gray-600 dark:text-gray-300">
+                              “{item.approval_notes}”
+                            </p>
+                          )}
+                        </div>
+                        {!isReadOnly && (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleApproval(item.id, "approved")}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-success-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-success-700 disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5" /> Aprovar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleApproval(item.id, "revision_requested")}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-warning-300 bg-warning-50 px-3 py-1.5 text-[11px] font-semibold text-warning-800 transition hover:bg-warning-100 disabled:opacity-50 dark:border-warning-500/30 dark:bg-warning-500/10 dark:text-warning-300"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" /> Revisar
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </ComponentCard>
+
+            <ComponentCard
+              title="Agenda Consolidada da Operação"
+              desc="Reuniões confirmadas da semana atual."
+              className="h-full"
+              actions={
+                <div className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-gray-400" />
+                  <select
+                    value={selectedExec}
+                    onChange={(e) => setSelectedExec(e.target.value)}
+                    aria-label="Filtrar agenda por executivo"
+                    className="h-8 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-navy-900 dark:border-gray-700 dark:bg-charcoal-900 dark:text-white"
+                  >
+                    <option value="all">Todos executivos</option>
+                    {data.executives.map((ex) => (
+                      <option key={ex.user_id} value={ex.user_id}>
+                        {ex.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              }
+            >
+              {filteredMeetings.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-200 px-4 py-6 text-center text-xs text-gray-400 dark:border-gray-800">
+                  Nenhuma reunião confirmada para o filtro selecionado.
+                </div>
+              ) : (
+                <ul className="divide-y divide-gray-100 dark:divide-white/5">
+                  {filteredMeetings.slice(0, 8).map((m) => (
+                    <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-navy-900 dark:text-white">
+                          <span>{m.lead_name}</span>
+                          {m.brand_name && (
+                            <Badge color="cyan" variant="light">
+                              {m.brand_name}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">
+                          {fmtDateTime(m.scheduled_at)} · Executivo: <strong>{m.executive_name}</strong>
+                        </p>
+                      </div>
+                      {m.meeting_url ? (
+                        <a
+                          href={m.meeting_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-secondary shrink-0 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <Video className="h-3.5 w-3.5 text-brand-500" /> Sala
+                        </a>
+                      ) : (
+                        <Badge color="neutral" variant="light">
+                          Confirmada
+                        </Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </ComponentCard>
+          </div>
+        </div>
 
         <ComponentCard
           title="Saúde do Pipeline por Etapa"
-          desc="Negócios abertos distribuídos no funil com alerta de SLA por etapa."
-          className="lg:col-span-5"
+          desc="Ordene, filtre etapas e clique em Detalhes para abrir os negócios."
+          className="flex h-full flex-col lg:col-span-5"
           actions={
             pipeline.stalled_count > 0 ? (
               <Badge color="error" variant="light">
@@ -241,143 +438,20 @@ export function DirectorDashboard({
           }
         >
           <PipelineHealthBars
+            interactive
             stages={pipeline.stages}
             stalledTotal={pipeline.stalled_count}
+            onInspectStage={(stage) => setInspectedStage(stage)}
           />
         </ComponentCard>
       </div>
 
-      {/* C. Aprovações Pendentes (Alçada Diretoria) + D. Agenda Consolidada */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <ComponentCard
-          title="Aprovações Pendentes (Alçada Diretoria)"
-          desc="Condições comerciais especiais aguardando decisão de alçada."
-          className="lg:col-span-6"
-          highlight={data.pending_approvals.length > 0}
-          actions={
-            <Badge color={data.pending_approvals.length > 0 ? "warning" : "success"} variant="light">
-              {data.pending_approvals.length} pendente(s)
-            </Badge>
-          }
-        >
-          {data.pending_approvals.length === 0 ? (
-            <div className="flex items-center gap-2 rounded-xl border border-dashed border-gray-200 px-4 py-6 text-xs text-gray-500 dark:border-gray-800 dark:text-gray-400">
-              <CheckCircle2 className="h-4 w-4 text-success-500" />
-              Nenhuma aprovação pendente de alçada no momento.
-            </div>
-          ) : (
-            <ul className="divide-y divide-gray-100 dark:divide-white/5">
-              {data.pending_approvals.map((item) => {
-                const busy = isPending && pendingId === item.id;
-                return (
-                  <li key={item.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-navy-900 dark:text-white">{item.title}</span>
-                        <Badge color="primary" variant="light">
-                          {fmtMoney(item.amount)}
-                        </Badge>
-                      </div>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        {item.brand_or_company || item.contact_name} · Executivo: <strong>{item.executive_name}</strong>
-                      </p>
-                      {item.approval_notes && (
-                        <p className="text-[11px] italic text-gray-600 dark:text-gray-300">
-                          “{item.approval_notes}”
-                        </p>
-                      )}
-                    </div>
-                    {!isReadOnly && (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleApproval(item.id, "approved")}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-success-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-success-700 disabled:opacity-50"
-                        >
-                          <Check className="h-3.5 w-3.5" /> Aprovar
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleApproval(item.id, "revision_requested")}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-warning-300 bg-warning-50 px-3 py-1.5 text-[11px] font-semibold text-warning-800 transition hover:bg-warning-100 disabled:opacity-50 dark:border-warning-500/30 dark:bg-warning-500/10 dark:text-warning-300"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" /> Revisar
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </ComponentCard>
-
-        <ComponentCard
-          title="Agenda Consolidada da Operação"
-          desc="Reuniões confirmadas da semana atual."
-          className="lg:col-span-6"
-          actions={
-            <div className="flex items-center gap-1.5">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-gray-400" />
-              <select
-                value={selectedExec}
-                onChange={(e) => setSelectedExec(e.target.value)}
-                aria-label="Filtrar agenda por executivo"
-                className="h-8 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-navy-900 dark:border-gray-700 dark:bg-charcoal-900 dark:text-white"
-              >
-                <option value="all">Todos executivos</option>
-                {data.executives.map((ex) => (
-                  <option key={ex.user_id} value={ex.user_id}>
-                    {ex.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          }
-        >
-          {filteredMeetings.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-gray-200 px-4 py-6 text-center text-xs text-gray-400 dark:border-gray-800">
-              Nenhuma reunião confirmada para o filtro selecionado.
-            </div>
-          ) : (
-            <ul className="divide-y divide-gray-100 dark:divide-white/5">
-              {filteredMeetings.slice(0, 8).map((m) => (
-                <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-navy-900 dark:text-white">
-                      <span>{m.lead_name}</span>
-                      {m.brand_name && (
-                        <Badge color="cyan" variant="light">
-                          {m.brand_name}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">
-                      {fmtDateTime(m.scheduled_at)} · Executivo: <strong>{m.executive_name}</strong>
-                    </p>
-                  </div>
-                  {m.meeting_url ? (
-                    <a
-                      href={m.meeting_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-secondary shrink-0 px-2.5 py-1.5 text-[11px]"
-                    >
-                      <Video className="h-3.5 w-3.5 text-brand-500" /> Sala
-                    </a>
-                  ) : (
-                    <Badge color="neutral" variant="light">
-                      Confirmada
-                    </Badge>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </ComponentCard>
-      </div>
+      {inspectedStage && (
+        <PipelineStageModal
+          stage={inspectedStage}
+          onClose={() => setInspectedStage(null)}
+        />
+      )}
 
       {/* E. Tabela: Performance da Equipe Comercial */}
       <ComponentCard
@@ -393,24 +467,54 @@ export function DirectorDashboard({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-gray-100 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:border-white/10 dark:text-gray-400">
-                <th className="py-2.5 pr-3">Executivo</th>
-                <th className="px-3 py-2.5">Carteira / Foco</th>
-                <th className="px-3 py-2.5">Meta vs. Realizado</th>
-                <th className="px-3 py-2.5 text-right">Leads Ativos</th>
-                <th className="px-3 py-2.5 text-right">Reuniões (Sem)</th>
-                <th className="px-3 py-2.5 text-right">FUPs Atrasados</th>
-                <th className="pl-3 py-2.5 text-right">Conversão</th>
+                <th className="py-2.5 pr-3">
+                  <button type="button" onClick={() => togglePerfSort("name")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                    Executivo <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "name" ? "text-brand-600" : "opacity-40"}`} />
+                  </button>
+                </th>
+                <th className="px-3 py-2.5">
+                  <button type="button" onClick={() => togglePerfSort("focus")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                    Carteira / Foco <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "focus" ? "text-brand-600" : "opacity-40"}`} />
+                  </button>
+                </th>
+                {!hideSalesGoals && (
+                  <th className="px-3 py-2.5">
+                    <button type="button" onClick={() => togglePerfSort("realized")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                      Meta vs. Realizado <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "realized" ? "text-brand-600" : "opacity-40"}`} />
+                    </button>
+                  </th>
+                )}
+                <th className="px-3 py-2.5 text-right">
+                  <button type="button" onClick={() => togglePerfSort("active_leads")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                    Leads Ativos <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "active_leads" ? "text-brand-600" : "opacity-40"}`} />
+                  </button>
+                </th>
+                <th className="px-3 py-2.5 text-right">
+                  <button type="button" onClick={() => togglePerfSort("week_meetings")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                    Reuniões (Sem) <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "week_meetings" ? "text-brand-600" : "opacity-40"}`} />
+                  </button>
+                </th>
+                <th className="px-3 py-2.5 text-right">
+                  <button type="button" onClick={() => togglePerfSort("overdue_fups")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                    FUPs Atrasados <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "overdue_fups" ? "text-brand-600" : "opacity-40"}`} />
+                  </button>
+                </th>
+                <th className="pl-3 py-2.5 text-right">
+                  <button type="button" onClick={() => togglePerfSort("conversion_pct")} className="inline-flex cursor-pointer items-center gap-1 hover:text-navy-900 dark:hover:text-white">
+                    Conversão <ArrowUpDown className={`h-3 w-3 ${perfSortKey === "conversion_pct" ? "text-brand-600" : "opacity-40"}`} />
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-              {data.executive_performance.length === 0 ? (
+              {sortedPerf.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-gray-400">
+                  <td colSpan={hideSalesGoals ? 6 : 7} className="py-6 text-center text-gray-400">
                     Nenhum executivo ativo encontrado neste empreendimento.
                   </td>
                 </tr>
               ) : (
-                data.executive_performance.map((ex) => {
+                sortedPerf.map((ex) => {
                   const attPct = ex.planned > 0 ? Math.round((ex.realized / ex.planned) * 100) : 0;
                   return (
                     <tr key={ex.user_id} className="hover:bg-gray-50/70 dark:hover:bg-white/[0.02]">
@@ -418,28 +522,30 @@ export function DirectorDashboard({
                         {ex.name}
                       </td>
                       <td className="px-3 py-3 text-gray-500 dark:text-gray-400">{ex.focus}</td>
-                      <td className="min-w-[180px] px-3 py-3">
-                        <div className="flex items-center justify-between text-[11px] tabular-nums">
-                          <span className="font-semibold text-navy-900 dark:text-white">
-                            {fmtMoney(ex.realized)}
-                          </span>
-                          <span className="text-gray-400">
-                            / {fmtMoney(ex.planned)} ({attPct}%)
-                          </span>
-                        </div>
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
-                          <div
-                            className={`h-full rounded-full ${
-                              attPct >= 80
-                                ? "bg-success-500"
-                                : attPct >= 50
-                                  ? "bg-warning-500"
-                                  : "bg-error-500"
-                            }`}
-                            style={{ width: `${Math.min(100, attPct)}%` }}
-                          />
-                        </div>
-                      </td>
+                      {!hideSalesGoals && (
+                        <td className="min-w-[180px] px-3 py-3">
+                          <div className="flex items-center justify-between text-[11px] tabular-nums">
+                            <span className="font-semibold text-navy-900 dark:text-white">
+                              {fmtMoney(ex.realized)}
+                            </span>
+                            <span className="text-gray-400">
+                              / {fmtMoney(ex.planned)} ({attPct}%)
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
+                            <div
+                              className={`h-full rounded-full ${
+                                attPct >= 80
+                                  ? "bg-success-500"
+                                  : attPct >= 50
+                                    ? "bg-warning-500"
+                                    : "bg-error-500"
+                              }`}
+                              style={{ width: `${Math.min(100, attPct)}%` }}
+                            />
+                          </div>
+                        </td>
+                      )}
                       <td className="px-3 py-3 text-right tabular-nums font-medium text-gray-700 dark:text-gray-200">
                         {ex.active_leads}
                       </td>

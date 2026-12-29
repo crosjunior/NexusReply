@@ -7,6 +7,7 @@ import {
   aggregateFormQuestionResults,
   buildFranchiseExpansionTemplateFields,
 } from "@/lib/forms/engine";
+import { searchHelpGlossary } from "@/lib/help/knowledge-glossary";
 
 describe("canTransferContacts — transferência exclusiva", () => {
   it("permite Administrador, Diretor, Gerente e SuperAdmin", () => {
@@ -138,5 +139,21 @@ describe("Formulários v2 — template e agregação", () => {
       count: 2,
       pct: 67,
     });
+  });
+});
+
+describe("searchHelpGlossary — ajuda e busca filtradas por perfil", () => {
+  it("retorna explicações relevantes para Admin/acesso total", () => {
+    const res = searchHelpGlossary("conciliacao abl", ["*"], false);
+    expect(res.length).toBeGreaterThan(0);
+    expect(res[0].id).toBe("conciliacao-abl");
+  });
+
+  it("oculta itens de telas não permitidas ao perfil do usuário", () => {
+    const res = searchHelpGlossary("conciliacao abl", ["/app", "/app/contacts"], false);
+    expect(res.some((r) => r.id === "conciliacao-abl")).toBe(false);
+
+    const profileRes = searchHelpGlossary("perfil de acesso", ["/app", "/app/contacts"], false);
+    expect(profileRes.some((r) => r.id === "perfil-acesso")).toBe(true);
   });
 });

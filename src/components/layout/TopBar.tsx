@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { CATEGORY_LABELS, searchHelpGlossary } from "@/lib/help/knowledge-glossary";
 import {
   Bell,
   Search,
@@ -89,6 +90,8 @@ export function TopBar({
   isWorkspaceAdmin = false,
   workspaceGroupName = "Workspace",
   workspaceGroupLogoUrl = null,
+  allowedRoutes = [],
+  isSuperAdmin = false,
 }: {
   userEmail: string;
   unreadCount: number;
@@ -110,7 +113,16 @@ export function TopBar({
   isWorkspaceAdmin?: boolean;
   workspaceGroupName?: string;
   workspaceGroupLogoUrl?: string | null;
+  allowedRoutes?: string[];
+  isSuperAdmin?: boolean;
 }) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const searchContainerRef = useRef<HTMLFormElement>(null);
+  const glossaryMatches = useMemo(
+    () => searchHelpGlossary(searchQuery, allowedRoutes, isSuperAdmin, 5),
+    [searchQuery, allowedRoutes, isSuperAdmin],
+  );
   const router = useRouter();
   const rawPathname = usePathname() ?? "/app";
   const pathname = stripTenantPrefix(rawPathname, activeSlug);
@@ -214,6 +226,7 @@ export function TopBar({
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setOpen(false);
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
       if (wsFilterRef.current && !wsFilterRef.current.contains(e.target as Node)) setWsFilterOpen(false);
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) setSearchDropdownOpen(false);
     }
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -462,10 +475,12 @@ export function TopBar({
         )}
       </div>
 
-      {/* Centro: Barra de pesquisa global TailAdmin com atalho ⌘ K */}
+      {/* Centro: Barra de pesquisa global (Registros CRM + Dúvidas sobre telas e campos) */}
       <form
+        ref={searchContainerRef}
         action={toTenantHref("/app/search", activeSlug)}
         method="get"
+        onSubmit={() => setSearchDropdownOpen(false)}
         className="hidden flex-1 justify-center px-2 md:flex"
         role="search"
       >
@@ -475,12 +490,58 @@ export function TopBar({
           <input
             ref={searchInputRef}
             name="q"
-            placeholder="Buscar contatos, clientes, negócios, chamados..."
+            value={searchQuery}
+            onFocus={() => setSearchDropdownOpen(true)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setSearchDropdownOpen(true);
+            }}
+            placeholder="Buscar contatos, negócios ou tirar dúvida sobre campos..."
             className="h-10 w-full rounded-xl border border-gray-200 bg-gray-50/80 py-2 ps-10 pe-16 text-sm text-navy-900 shadow-theme-xs outline-none transition placeholder:text-gray-400 focus:border-brand-500 focus:bg-white focus:ring-3 focus:ring-brand-500/15 dark:border-gray-800 dark:bg-white/[0.03] dark:text-white/90 dark:placeholder:text-gray-500 dark:focus:border-cyan-electric"
           />
           <kbd className="pointer-events-none absolute end-2.5 hidden items-center gap-0.5 rounded-lg border border-gray-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-500 sm:inline-flex dark:border-gray-700 dark:bg-charcoal-800 dark:text-gray-400">
             ⌘ K
           </kbd>
+
+          {searchDropdownOpen && searchQuery.trim().length >= 2 && (
+            <div className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-theme-xl dark:border-gray-800 dark:bg-charcoal-900">
+              {glossaryMatches.length > 0 && (
+                <div className="border-b border-gray-100 p-2 dark:border-gray-800">
+                  <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-brand-600 dark:text-cyan-electric">
+                    Ajuda rápida (seu perfil)
+                  </div>
+                  <ul className="space-y-0.5">
+                    {glossaryMatches.map((entry) => (
+                      <li key={entry.id}>
+                        <Link
+                          href={toTenantHref(entry.href, activeSlug)}
+                          onClick={() => setSearchDropdownOpen(false)}
+                          className="block rounded-xl px-2.5 py-2 transition hover:bg-gray-50 dark:hover:bg-white/5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-navy-900 dark:text-white">
+                            <span>{entry.title}</span>
+                            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-gray-500 dark:bg-charcoal-800">
+                              {CATEGORY_LABELS[entry.category]}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+                            {entry.summary}
+                          </p>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <button
+                type="submit"
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-xs font-semibold text-brand-600 hover:bg-brand-50 dark:text-cyan-electric dark:hover:bg-white/5"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span>Buscar registros no CRM por &ldquo;{searchQuery.trim()}&rdquo;</span>
+              </button>
+            </div>
+          )}
         </div>
       </form>
 
@@ -562,7 +623,7 @@ export function TopBar({
           <button
             type="button"
             onClick={() => setUserMenuOpen((v) => !v)}
-            className="flex items-center gap-2.5 rounded-full border border-gray-200 bg-white py-1 ps-1 pe-2.5 text-start shadow-theme-xs transition-colors hover:border-brand-300 hover:bg-gray-50 dark:border-gray-800 dark:bg-charcoal-900 dark:hover:border-cyan-electric/40 dark:hover:bg-white/5"
+            className="flex items-center gap-2.5 rounded-xl border border-gray-200 bg-white py-1 ps-1 pe-2.5 text-start shadow-theme-xs transition-colors hover:border-brand-300 hover:bg-gray-50 dark:border-gray-800 dark:bg-charcoal-900 dark:hover:border-cyan-electric/40 dark:hover:bg-white/5"
             aria-expanded={userMenuOpen}
             aria-label="Menu do usuário"
           >
@@ -571,10 +632,10 @@ export function TopBar({
               <img
                 src={userProfile.avatar_url}
                 alt={userDisplayName}
-                className="h-8 w-8 shrink-0 rounded-full border border-gray-200 object-cover dark:border-gray-700"
+                className="h-9 w-9 shrink-0 rounded-xl border border-gray-200 object-cover dark:border-gray-700"
               />
             ) : (
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-900 text-xs font-bold text-white ring-1 ring-cyan-electric/30 dark:bg-brand-500">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-xs font-bold text-white ring-1 ring-cyan-electric/30 dark:bg-brand-500">
                 {userInitial}
               </div>
             )}

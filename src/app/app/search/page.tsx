@@ -4,6 +4,8 @@ import { getCrmContext } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { fmtMoney } from "@/lib/crm/format";
 import { Badge, EmptyState, PageHeader } from "@/components/ui/page";
+import { getProfileAccessPolicy } from "@/lib/crm/profile-access";
+import { CATEGORY_LABELS, searchHelpGlossary } from "@/lib/help/knowledge-glossary";
 
 export const dynamic = "force-dynamic";
 
@@ -72,7 +74,9 @@ export default async function GlobalSearchPage({
   const tickets = ticketsRes.data ?? [];
   const products = productsRes.data ?? [];
   const kbDocs = kbRes.data ?? [];
-  const total = contacts.length + companies.length + deals.length + tickets.length + products.length + kbDocs.length;
+  const policy = getProfileAccessPolicy(ctx.profile, ctx.isSuperAdmin);
+  const helpResults = q ? searchHelpGlossary(q, policy.allowedHrefs, ctx.isSuperAdmin, 8) : [];
+  const total = contacts.length + companies.length + deals.length + tickets.length + products.length + kbDocs.length + helpResults.length;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-8">
@@ -110,6 +114,31 @@ export default async function GlobalSearchPage({
           <p className="text-xs font-medium text-zinc-500">
             {total} resultado(s) encontrado(s) para <span className="font-bold text-zinc-800">“{q}”</span>
           </p>
+
+          {helpResults.length > 0 && (
+            <section className="card space-y-2 p-4">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-navy-900">
+                <BookOpen className="h-4 w-4 text-brand-600" /> Ajuda, Telas e Campos ({helpResults.length})
+              </h2>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {helpResults.map((entry) => (
+                  <Link
+                    key={entry.id}
+                    href={entry.href}
+                    className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 transition hover:border-brand-300 hover:bg-brand-50/30"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold text-navy-900">
+                      <span>{entry.title}</span>
+                      <span className="rounded bg-white px-1.5 py-0.5 text-[9px] uppercase text-gray-500 ring-1 ring-gray-200">
+                        {CATEGORY_LABELS[entry.category]}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-gray-600">{entry.summary}</p>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           {contacts.length > 0 && (
             <section className="card space-y-2 p-4">

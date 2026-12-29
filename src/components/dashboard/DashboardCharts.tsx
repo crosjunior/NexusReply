@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { AlertTriangle, Clock } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Clock, Eye } from "lucide-react";
 import { fmtMoney } from "@/lib/crm/format";
 import type { PipelineStageMetric } from "@/lib/dashboard/types";
 
@@ -84,16 +84,18 @@ export interface GroupedGoalBarItem {
 export function GroupedGoalBarChart({
   data,
   height = 220,
+  compact = false,
   emptyLabel = "Sem metas ou vendas registradas no período.",
 }: {
   data: GroupedGoalBarItem[];
   height?: number;
+  compact?: boolean;
   emptyLabel?: string;
 }) {
   const gradId = useId();
   if (!data.length) {
     return (
-      <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-gray-200 text-xs text-gray-400 dark:border-gray-800">
+      <div className={`flex items-center justify-center rounded-xl border border-dashed border-gray-200 text-xs text-gray-400 dark:border-gray-800 ${compact ? "h-28" : "h-44"}`}>
         {emptyLabel}
       </div>
     );
@@ -101,9 +103,9 @@ export function GroupedGoalBarChart({
 
   const maxVal = Math.max(1, ...data.flatMap((d) => [d.planned, d.realized]));
   const vbWidth = 580;
-  const vbHeight = 215;
-  const padTop = 24;
-  const padBottom = 36;
+  const vbHeight = compact ? 132 : 215;
+  const padTop = compact ? 18 : 24;
+  const padBottom = compact ? 26 : 36;
   const padX = 18;
   const plotH = vbHeight - padTop - padBottom;
   const slotW = (vbWidth - padX * 2) / data.length;
@@ -117,7 +119,7 @@ export function GroupedGoalBarChart({
   };
 
   return (
-    <div className="w-full space-y-2" style={{ minHeight: height }}>
+    <div className="w-full space-y-1.5" style={{ minHeight: compact ? 130 : height }}>
       <div className="flex items-center justify-end gap-4 text-[11px] text-gray-500 dark:text-gray-400">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-sm bg-gray-300 dark:bg-white/25" />
@@ -220,14 +222,47 @@ export function PipelineHealthBars({
   stages,
   stalledTotal,
   compact = false,
+  interactive = false,
   onSelectStage,
+  onInspectStage,
 }: {
   stages: PipelineStageMetric[];
   stalledTotal: number;
   compact?: boolean;
+  interactive?: boolean;
   onSelectStage?: (stageId: string) => void;
+  onInspectStage?: (stage: PipelineStageMetric) => void;
 }) {
-  const maxCount = Math.max(1, ...stages.map((s) => s.deal_count));
+  const [sortBy, setSortBy] = useState<"position" | "count" | "value">("position");
+  const [sortAsc, setSortAsc] = useState(true);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const toggleStageFilter = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const handleSort = (next: "position" | "count" | "value") => {
+    if (sortBy === next) {
+      setSortAsc((v) => !v);
+    } else {
+      setSortBy(next);
+      setSortAsc(next === "position");
+    }
+  };
+
+  const filteredAndSorted = [...stages]
+    .filter((s) => selectedIds.length === 0 || selectedIds.includes(s.id))
+    .sort((a, b) => {
+      let diff = 0;
+      if (sortBy === "count") diff = a.deal_count - b.deal_count;
+      else if (sortBy === "value") diff = a.total_value - b.total_value;
+      else diff = (a.position ?? 0) - (b.position ?? 0);
+      return sortAsc ? diff : -diff;
+    });
+
+  const maxCount = Math.max(1, ...filteredAndSorted.map((s) => s.deal_count));
 
   return (
     <div className="space-y-3">
@@ -240,19 +275,92 @@ export function PipelineHealthBars({
         </div>
       )}
 
-      {stages.length === 0 ? (
+      {interactive && stages.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-gray-100 bg-gray-50/70 p-2.5 text-[11px] dark:border-gray-800 dark:bg-charcoal-950">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-gray-500">Ordenar:</span>
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { key: "position", label: "Funil" },
+                  { key: "count", label: "Qtd." },
+                  { key: "value", label: "Valor" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => handleSort(opt.key)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition ${
+                    sortBy === opt.key
+                      ? "bg-navy-900 text-white"
+                      : "bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-100 dark:bg-charcoal-800 dark:text-gray-300 dark:ring-gray-700"
+                  }`}
+                >
+                  {opt.label}
+                  {sortBy === opt.key && <ArrowUpDown className="h-2.5 w-2.5" />}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className={`rounded-full px-2 py-0.5 font-semibold transition ${
+                selectedIds.length === 0
+                  ? "bg-brand-600 text-white"
+                  : "bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-100 dark:bg-charcoal-800 dark:text-gray-300 dark:ring-gray-700"
+              }`}
+            >
+              Todas ({stages.length})
+            </button>
+            {stages.map((st) => {
+              const active = selectedIds.includes(st.id);
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => toggleStageFilter(st.id)}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium transition ${
+                    active
+                      ? "bg-brand-600 text-white"
+                      : "bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-100 dark:bg-charcoal-800 dark:text-gray-300 dark:ring-gray-700"
+                  }`}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: active ? "#ffffff" : st.color || "#3B82F6" }}
+                  />
+                  {st.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {filteredAndSorted.length === 0 ? (
         <div className="rounded-xl border border-dashed border-gray-200 p-6 text-center text-xs text-gray-400 dark:border-gray-800">
           Nenhuma etapa ativa configurada no funil.
         </div>
       ) : (
         <ul className={compact ? "space-y-2.5" : "space-y-3"}>
-          {stages.map((st) => {
+          {filteredAndSorted.map((st) => {
             const widthPct = st.deal_count > 0 ? Math.max(8, Math.round((st.deal_count / maxCount) * 100)) : 0;
+            const clickable = Boolean(onInspectStage || onSelectStage);
             return (
               <li
                 key={st.id}
-                onClick={onSelectStage ? () => onSelectStage(st.id) : undefined}
-                className={onSelectStage ? "cursor-pointer rounded-lg p-1.5 -mx-1.5 transition hover:bg-gray-50 dark:hover:bg-white/[0.03]" : ""}
+                onClick={
+                  onInspectStage
+                    ? () => onInspectStage(st)
+                    : onSelectStage
+                      ? () => onSelectStage(st.id)
+                      : undefined
+                }
+                className={clickable ? "cursor-pointer rounded-xl border border-transparent p-2 -mx-2 transition hover:border-brand-200 hover:bg-brand-50/40 dark:hover:border-white/10 dark:hover:bg-white/[0.03]" : ""}
               >
                 <div className="mb-1 flex items-center justify-between gap-2 text-xs">
                   <div className="flex min-w-0 items-center gap-2">
@@ -267,11 +375,26 @@ export function PipelineHealthBars({
                       </span>
                     )}
                   </div>
-                  <div className="shrink-0 text-right tabular-nums">
-                    <span className="font-bold text-navy-900 dark:text-white">{st.deal_count}</span>
-                    <span className="ml-1.5 text-[11px] text-gray-500 dark:text-gray-400">
-                      ({fmtMoney(st.total_value)})
-                    </span>
+                  <div className="flex shrink-0 items-center gap-2 text-right tabular-nums">
+                    <div>
+                      <span className="font-bold text-navy-900 dark:text-white">{st.deal_count}</span>
+                      <span className="ml-1 text-[11px] text-gray-500 dark:text-gray-400">
+                        ({fmtMoney(st.total_value)})
+                      </span>
+                    </div>
+                    {onInspectStage && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onInspectStage(st);
+                        }}
+                        title={`Ver detalhes de ${st.name}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-brand-700 hover:border-brand-300 hover:bg-brand-50 dark:border-gray-700 dark:bg-charcoal-800 dark:text-cyan-electric"
+                      >
+                        <Eye className="h-3 w-3" /> Detalhes
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">

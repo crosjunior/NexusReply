@@ -10,7 +10,8 @@
   --breakpoint-xsm: 425px;
   --breakpoint-3xl: 2000px;
 
-  /* Escala global de containers (+10% de largura útil em toda a aplicação, mantendo responsividade) */
+  /* Escala global de containers (+16% em 4xl e +10% em 5xl-7xl de largura útil em toda a aplicação) */
+  --container-4xl: 65rem;
   --container-5xl: 70.4rem;
   --container-6xl: 79.2rem;
   --container-7xl: 88rem;

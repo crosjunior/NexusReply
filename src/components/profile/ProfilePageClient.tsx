@@ -4,28 +4,51 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   UserCircle,
-  CheckCircle2,
+  User,
+  Briefcase,
+  Building2,
+  Phone,
+  FileText,
   Camera,
   ShieldCheck,
+  Lock,
   Loader2,
   ArrowRight,
   Sparkles,
+  CheckCircle2,
+  type LucideIcon,
 } from "lucide-react";
 import { saveUserProfileAction } from "@/app/app/company/multi-company-actions";
 import { RichTextBioEditor } from "@/components/company/RichTextBioEditor";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { computeProfileCompleteness, type UserProfileRecord } from "@/lib/company/rules";
 import { toTenantHref } from "@/lib/company/slug";
 
 interface ProfilePageClientProps {
   profile: UserProfileRecord;
   departments: string[];
+  jobTitles: string[];
+  accessProfileLabel: string;
+  accessProfileDescription?: string | null;
   activeSlug?: string | null;
   isOnboarding?: boolean;
 }
 
+const STEP_ICON_MAP: Record<string, LucideIcon> = {
+  full_name: User,
+  job_title: Briefcase,
+  department: Building2,
+  phone: Phone,
+  avatar_url: Camera,
+  bio: FileText,
+};
+
 export function ProfilePageClient({
   profile,
   departments,
+  jobTitles,
+  accessProfileLabel,
+  accessProfileDescription,
   activeSlug,
   isOnboarding = false,
 }: ProfilePageClientProps) {
@@ -82,6 +105,10 @@ export function ProfilePageClient({
       setMsg({ ok: false, text: "Informe seu nome completo." });
       return;
     }
+    if (!jobTitle.trim()) {
+      setMsg({ ok: false, text: "Selecione seu cargo/função na lista oficial da empresa." });
+      return;
+    }
     startTransition(async () => {
       const res = await saveUserProfileAction({
         full_name: fullName.trim(),
@@ -117,7 +144,7 @@ export function ProfilePageClient({
           <div>
             <p className="font-bold">Quase pronto! Complete seu perfil profissional</p>
             <p className="mt-0.5 text-xs text-gray-700 dark:text-gray-300">
-              Preencha seu cargo, telefone/WhatsApp corporativo, foto e mini-bio. Esses dados identificam você para a equipe e nas confirmações de reunião com clientes.
+              Preencha seu cargo, departamento, telefone/WhatsApp corporativo, foto e mini-bio. Esses dados identificam você para a equipe e nas confirmações de reunião com clientes.
             </p>
           </div>
         </div>
@@ -172,20 +199,57 @@ export function ProfilePageClient({
         </div>
 
         <div className="space-y-6 p-6">
+          {/* Tags de passos com ícones (mobile: somente ícone; telas maiores: ícone + nome) */}
           <div className="flex flex-wrap gap-2">
-            {completeness.items.map((item) => (
-              <span
-                key={item.key}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                  item.done
-                    ? "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300"
-                    : "bg-gray-100 text-gray-600 dark:bg-charcoal-800 dark:text-gray-400"
-                }`}
-              >
-                <CheckCircle2 className={`h-3 w-3 ${item.done ? "text-success-600" : "text-gray-400"}`} />
-                {item.label}
+            {completeness.items.map((item) => {
+              const Icon = STEP_ICON_MAP[item.key] ?? CheckCircle2;
+              return (
+                <span
+                  key={item.key}
+                  title={`${item.label}${item.done ? " (concluído)" : " (pendente)"}`}
+                  aria-label={`${item.label}${item.done ? " (concluído)" : " (pendente)"}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition sm:py-1 ${
+                    item.done
+                      ? "bg-success-50 text-success-700 ring-1 ring-success-200 dark:bg-success-500/15 dark:text-success-300 dark:ring-success-500/30"
+                      : "bg-gray-100 text-gray-600 ring-1 ring-gray-200 dark:bg-charcoal-800 dark:text-gray-400 dark:ring-gray-700"
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      item.done ? "text-success-600 dark:text-success-400" : "text-gray-400"
+                    }`}
+                  />
+                  <span className="hidden sm:inline">{item.label}</span>
+                  {item.done && (
+                    <CheckCircle2 className="hidden h-3 w-3 text-success-600 sm:inline dark:text-success-400" />
+                  )}
+                </span>
+              );
+            })}
+          </div>
+
+          {/* Perfil de acesso (somente leitura) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs dark:border-gray-700 dark:bg-charcoal-950">
+            <div className="flex items-start gap-2.5">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-navy-900 text-cyan-electric">
+                <Lock className="h-4 w-4" />
               </span>
-            ))}
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                  Perfil de acesso (somente leitura)
+                </div>
+                <div className="text-sm font-bold text-navy-900 dark:text-white">
+                  {accessProfileLabel}
+                </div>
+                <p className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">
+                  {accessProfileDescription ? `${accessProfileDescription} ` : ""}
+                  Alterável exclusivamente pelo Administrador da Empresa ou Admin Global da Plataforma.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[10px] font-semibold text-gray-600 ring-1 ring-gray-200 dark:bg-charcoal-800 dark:text-gray-300 dark:ring-gray-700">
+              <Lock className="h-3 w-3" /> Protegido
+            </span>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -199,32 +263,38 @@ export function ProfilePageClient({
                 placeholder="Ex.: Ana Paula Souza"
               />
             </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-semibold text-gray-700 dark:text-gray-200">Cargo / função *</span>
-              <input
-                type="text"
+
+            <div className="space-y-1 text-xs">
+              <span className="block font-semibold text-gray-700 dark:text-gray-200">
+                Cargo / função *
+              </span>
+              <SearchableSelect
                 value={jobTitle}
-                onChange={(e) => setJobTitle(e.target.value)}
-                className="input w-full"
-                placeholder="Ex.: Executiva de Locação"
+                onChange={setJobTitle}
+                options={jobTitles}
+                placeholder="Selecione um cargo da empresa"
+                searchPlaceholder="Digite para buscar um cargo..."
+                emptyText="Nenhum cargo encontrado na lista da empresa."
+                ariaLabel="Cargo ou função"
               />
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-semibold text-gray-700 dark:text-gray-200">Departamento / equipe</span>
-              <input
-                type="text"
-                list="profile-departments"
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <span className="block font-semibold text-gray-700 dark:text-gray-200">
+                Departamento / equipe
+              </span>
+              <SearchableSelect
                 value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="input w-full"
-                placeholder="Ex.: Comercial"
+                onChange={setDepartment}
+                options={departments}
+                placeholder="Selecione um departamento da empresa"
+                searchPlaceholder="Digite para buscar um departamento..."
+                emptyText="Nenhum departamento encontrado na lista da empresa."
+                allowClear
+                ariaLabel="Departamento ou equipe"
               />
-              <datalist id="profile-departments">
-                {departments.map((d) => (
-                  <option key={d} value={d} />
-                ))}
-              </datalist>
-            </label>
+            </div>
+
             <label className="space-y-1 text-xs">
               <span className="font-semibold text-gray-700 dark:text-gray-200">
                 Telefone / WhatsApp corporativo *

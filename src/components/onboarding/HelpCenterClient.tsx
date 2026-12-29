@@ -14,6 +14,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { toTenantHref } from "@/lib/company/slug";
+import { isRouteAllowedForProfile, type CanonicalProfileKey } from "@/lib/crm/profile-access";
+import { CATEGORY_LABELS, searchHelpGlossary } from "@/lib/help/knowledge-glossary";
 
 type GuideProfileKey = "executivo" | "gerente" | "diretor" | "analista";
 
@@ -82,11 +84,11 @@ const ROLE_GUIDES: Record<
 };
 
 const MICRO_VIDEOS = [
-  { id: "v1", title: "Primeiros passos e aceite LGPD", duration: "1:15", topic: "Perfil & Acesso", desc: "Como aceitar os termos no 1º login e completar seu card profissional para reuniões." },
-  { id: "v2", title: "Como transferir leads com histórico", duration: "1:40", topic: "Governança", desc: "Passo a passo do modal de transferência para Admin, Diretor e Gerente." },
-  { id: "v3", title: "Empreendimentos, Lojas e Conciliação de ABL", duration: "2:00", topic: "Catálogo", desc: "Como cadastrar lojas vinculadas ao shopping, ver o Mix e validar metragens (m²)." },
-  { id: "v4", title: "Ranking de Executivos e Tempo de Funil", duration: "1:35", topic: "Relatórios", desc: "Como interpretar contratos assinados, conversão e gargalos por etapa." },
-  { id: "v5", title: "Formulários Personalizados & Resultados", duration: "1:50", topic: "Captação", desc: "Como criar perguntas condicionais, usar o template Franquia & Expansão e ler gráficos." },
+  { id: "v1", title: "Primeiros passos e aceite LGPD", duration: "1:15", topic: "Perfil & Acesso", requiredHref: "/app/profile", desc: "Como aceitar os termos no 1º login e completar seu card profissional para reuniões." },
+  { id: "v2", title: "Como transferir leads com histórico", duration: "1:40", topic: "Governança", requiredHref: "/app/contacts", desc: "Passo a passo do modal de transferência para Admin, Diretor e Gerente." },
+  { id: "v3", title: "Empreendimentos, Lojas e Conciliação de ABL", duration: "2:00", topic: "Catálogo", requiredHref: "/app/crm/products", desc: "Como cadastrar lojas vinculadas ao shopping, ver o Mix e validar metragens (m²)." },
+  { id: "v4", title: "Ranking de Executivos e Tempo de Funil", duration: "1:35", topic: "Relatórios", requiredHref: "/app/reports", desc: "Como interpretar contratos assinados, conversão e gargalos por etapa." },
+  { id: "v5", title: "Formulários Personalizados & Resultados", duration: "1:50", topic: "Captação", requiredHref: "/app/forms", desc: "Como criar perguntas condicionais, usar o template Franquia & Expansão e ler gráficos." },
 ];
 
 const INITIAL_CHECKLIST = [
@@ -100,26 +102,60 @@ const INITIAL_CHECKLIST = [
 export function HelpCenterClient({
   activeSlug,
   profileCompleted,
+  allowedRoutes = ["*"],
+  isSuperAdmin = false,
+  profileKey = "administrador",
 }: {
   activeSlug?: string | null;
   profileCompleted?: boolean;
+  allowedRoutes?: string[];
+  isSuperAdmin?: boolean;
+  profileKey?: CanonicalProfileKey;
 }) {
+  const allowedGuides = useMemo<GuideProfileKey[]>(() => {
+    if (isSuperAdmin || profileKey === "administrador") {
+      return ["executivo", "gerente", "diretor", "analista"];
+    }
+    if (profileKey === "diretor") return ["diretor", "gerente", "executivo"];
+    if (profileKey === "commercial_manager") return ["gerente", "executivo"];
+    if (profileKey === "commercial_analyst") return ["analista"];
+    return ["executivo"];
+  }, [isSuperAdmin, profileKey]);
+
   const [search, setSearch] = useState("");
-  const [activeGuide, setActiveGuide] = useState<GuideProfileKey>("executivo");
+  const [activeGuide, setActiveGuide] = useState<GuideProfileKey>(allowedGuides[0] ?? "executivo");
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     profileCompleted ? { chk_profile: true } : ({} as Record<string, boolean>),
   );
 
+  const visibleChecklist = useMemo(
+    () =>
+      INITIAL_CHECKLIST.filter(
+        (c) => c.href === "/app/profile" || isRouteAllowedForProfile(c.href, allowedRoutes, isSuperAdmin),
+      ),
+    [allowedRoutes, isSuperAdmin],
+  );
+
   const filteredVideos = useMemo(() => {
+    const permitted = MICRO_VIDEOS.filter(
+      (v) =>
+        v.requiredHref === "/app/profile" ||
+        isRouteAllowedForProfile(v.requiredHref, allowedRoutes, isSuperAdmin),
+    );
     const q = search.trim().toLowerCase();
-    if (!q) return MICRO_VIDEOS;
-    return MICRO_VIDEOS.filter((v) =>
+    if (!q) return permitted;
+    return permitted.filter((v) =>
       `${v.title} ${v.topic} ${v.desc}`.toLowerCase().includes(q),
     );
-  }, [search]);
+  }, [search, allowedRoutes, isSuperAdmin]);
 
-  const guide = ROLE_GUIDES[activeGuide];
-  const doneCount = INITIAL_CHECKLIST.filter((c) => checked[c.id]).length;
+  const glossaryResults = useMemo(
+    () => searchHelpGlossary(search, allowedRoutes, isSuperAdmin, 8),
+    [search, allowedRoutes, isSuperAdmin],
+  );
+
+  const guide = ROLE_GUIDES[allowedGuides.includes(activeGuide) ? activeGuide : allowedGuides[0]];
+  const doneCount = visibleChecklist.filter((c) => checked[c.id]).length;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
@@ -160,10 +196,35 @@ export function HelpCenterClient({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar tópico, vídeo ou dúvida..."
+          placeholder="Pergunte sobre um campo, tela ou dúvida..."
           className="input w-full pl-9 text-xs"
         />
       </div>
+
+      {glossaryResults.length > 0 && (
+        <div className="card space-y-2 p-4 print:hidden">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-brand-600">
+            Respostas rápidas para &ldquo;{search.trim()}&rdquo;
+          </h2>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {glossaryResults.map((entry) => (
+              <Link
+                key={entry.id}
+                href={toTenantHref(entry.href, activeSlug)}
+                className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 transition hover:border-brand-300 hover:bg-brand-50/30"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-navy-900">
+                  <span>{entry.title}</span>
+                  <span className="rounded bg-white px-1.5 py-0.5 text-[9px] uppercase text-gray-500 ring-1 ring-gray-200">
+                    {CATEGORY_LABELS[entry.category]}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-gray-600">{entry.summary}</p>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Cartilha por Perfil (imprimível em PDF) */}
@@ -176,7 +237,9 @@ export function HelpCenterClient({
                 { key: "diretor", label: "Diretor" },
                 { key: "analista", label: "Analista" },
               ] as const
-            ).map((t) => (
+            )
+              .filter((t) => allowedGuides.includes(t.key))
+              .map((t) => (
               <button
                 key={t.key}
                 type="button"
@@ -230,17 +293,17 @@ export function HelpCenterClient({
               Checklist de primeiros passos
             </h2>
             <span className="text-xs font-semibold text-brand-600">
-              {doneCount}/{INITIAL_CHECKLIST.length}
+              {doneCount}/{visibleChecklist.length}
             </span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
             <div
               className="h-full rounded-full bg-emerald-500 transition-all"
-              style={{ width: `${Math.round((doneCount / INITIAL_CHECKLIST.length) * 100)}%` }}
+              style={{ width: `${visibleChecklist.length > 0 ? Math.round((doneCount / visibleChecklist.length) * 100) : 0}%` }}
             />
           </div>
           <ul className="space-y-2 text-xs">
-            {INITIAL_CHECKLIST.map((item) => {
+            {visibleChecklist.map((item) => {
               const isDone = Boolean(checked[item.id]);
               return (
                 <li
