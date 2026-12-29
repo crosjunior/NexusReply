@@ -45,7 +45,20 @@ export async function saveFormAction(input: {
     const nowIso = new Date().toISOString();
 
     if (input.id) {
-      const { data, error } = await db
+      const { data: currentForm } = await db
+        .from("crm_forms")
+        .select("fields, version")
+        .eq("id", input.id)
+        .eq("workspace_id", ctx.workspaceId)
+        .maybeSingle();
+
+      const fieldsChanged =
+        JSON.stringify(currentForm?.fields ?? []) !== JSON.stringify(cleanFields);
+      const nextVersion =
+        Number((currentForm as { version?: number } | null)?.version ?? 1) +
+        (fieldsChanged ? 1 : 0);
+
+      let { data, error } = await db
         .from("crm_forms")
         .update({
           title,
@@ -54,12 +67,31 @@ export async function saveFormAction(input: {
           is_active: input.is_active,
           fields: cleanFields,
           settings: input.settings,
+          version: nextVersion,
           updated_at: nowIso,
         })
         .eq("id", input.id)
         .eq("workspace_id", ctx.workspaceId)
         .select("id, slug")
         .single();
+
+      if (error && /version|schema cache/i.test(error.message ?? "")) {
+        ({ data, error } = await db
+          .from("crm_forms")
+          .update({
+            title,
+            description: input.description?.trim() || null,
+            purpose: input.purpose,
+            is_active: input.is_active,
+            fields: cleanFields,
+            settings: input.settings,
+            updated_at: nowIso,
+          })
+          .eq("id", input.id)
+          .eq("workspace_id", ctx.workspaceId)
+          .select("id, slug")
+          .single());
+      }
 
       if (error || !data) {
         return { ok: false, error: error?.message ?? "Formulário não encontrado." };

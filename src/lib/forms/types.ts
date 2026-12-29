@@ -74,6 +74,7 @@ export interface CrmFormRecord {
   deleted_at: string | null;
   fields: FormFieldDef[];
   settings: FormSettings;
+  version?: number;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -111,6 +112,8 @@ export interface CrmFormSubmissionRecord {
   status: FormSubmissionStatus;
   answers: Record<string, string | string[] | boolean | number>;
   current_step_index: number;
+  form_version?: number;
+  fields_snapshot?: FormFieldDef[];
   metadata: Record<string, unknown>;
   sent_at: string;
   started_at: string | null;

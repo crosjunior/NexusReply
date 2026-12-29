@@ -1,5 +1,142 @@
 export type AvailabilityStatus = "available" | "negotiating" | "sold" | "reserved" | "unavailable";
 export type OfferType = "sale" | "rent" | "subscription" | "service" | "other";
+export type ProductType = "enterprise" | "unit" | "product" | "service";
+
+export const PRODUCT_TYPE_LABELS: Record<ProductType, string> = {
+  enterprise: "Empreendimento",
+  unit: "Loja / Unidade",
+  product: "Produto",
+  service: "Serviço",
+};
+
+export interface AblReconciliationRow {
+  unit_code: string;
+  official_area_m2: number;
+  floor_label?: string;
+  segment?: string;
+}
+
+export interface AblReconciliationDiff {
+  unit_code: string;
+  product_id: string | null;
+  product_name: string | null;
+  current_area_m2: number | null;
+  official_area_m2: number;
+  diff_m2: number | null;
+  diff_pct: number | null;
+  status: "match" | "divergent" | "new_unit";
+}
+
+/**
+ * Compara a planilha oficial de ABL (m²) com as unidades (`product_type = 'unit'`)
+ * cadastradas em um empreendimento, destacando divergências > 0,01 m².
+ */
+export function computeAblReconciliation(
+  existingUnits: Array<{ id: string; name: string; unit_code?: string | null; sku?: string | null; area_m2?: number | null }>,
+  officialRows: AblReconciliationRow[],
+): AblReconciliationDiff[] {
+  const normalizeCode = (s?: string | null) =>
+    (s ?? "").trim().toUpperCase().replace(/\s+/g, "");
+
+  const byCode = new Map<string, { id: string; name: string; area_m2: number | null }>();
+  for (const u of existingUnits) {
+    const key = normalizeCode(u.unit_code || u.sku);
+    if (key) byCode.set(key, { id: u.id, name: u.name, area_m2: u.area_m2 ?? null });
+  }
+
+  return officialRows.map((row) => {
+    const key = normalizeCode(row.unit_code);
+    const match = byCode.get(key);
+    const official = Number(row.official_area_m2) || 0;
+    if (!match) {
+      return {
+        unit_code: row.unit_code.trim(),
+        product_id: null,
+        product_name: null,
+        current_area_m2: null,
+        official_area_m2: official,
+        diff_m2: null,
+        diff_pct: null,
+        status: "new_unit",
+      };
+    }
+    const current = match.area_m2;
+    if (current === null || current === undefined) {
+      return {
+        unit_code: row.unit_code.trim(),
+        product_id: match.id,
+        product_name: match.name,
+        current_area_m2: null,
+        official_area_m2: official,
+        diff_m2: official,
+        diff_pct: null,
+        status: "divergent",
+      };
+    }
+    const diff = Number((official - current).toFixed(2));
+    const pct = current > 0 ? Number(((diff / current) * 100).toFixed(2)) : null;
+    return {
+      unit_code: row.unit_code.trim(),
+      product_id: match.id,
+      product_name: match.name,
+      current_area_m2: current,
+      official_area_m2: official,
+      diff_m2: diff,
+      diff_pct: pct,
+      status: Math.abs(diff) > 0.01 ? "divergent" : "match",
+    };
+  });
+}
+
+export interface SegmentFloorMix {
+  segments: Array<{ segment: string; totalCount: number; totalAreaM2: number; byFloor: Record<string, { count: number; areaM2: number }> }>;
+  floors: string[];
+  grandTotalCount: number;
+  grandTotalAreaM2: number;
+}
+
+/**
+ * Calcula o Mix por Segmento × Piso (quantidade de lojas e ABL m²)
+ * sem qualquer indicador de disponibilidade comercial.
+ */
+export function computeSegmentFloorMix(
+  units: Array<{ segment?: string | null; floor_label?: string | null; area_m2?: number | null }>,
+): SegmentFloorMix {
+  const floorSet = new Set<string>();
+  const segMap = new Map<string, { segment: string; totalCount: number; totalAreaM2: number; byFloor: Record<string, { count: number; areaM2: number }> }>();
+  let grandTotalCount = 0;
+  let grandTotalAreaM2 = 0;
+
+  for (const u of units) {
+    const seg = (u.segment ?? "").trim() || "Não classificado";
+    const floor = (u.floor_label ?? "").trim() || "Geral";
+    const area = Number(u.area_m2) || 0;
+    floorSet.add(floor);
+    grandTotalCount += 1;
+    grandTotalAreaM2 += area;
+
+    let entry = segMap.get(seg);
+    if (!entry) {
+      entry = { segment: seg, totalCount: 0, totalAreaM2: 0, byFloor: {} };
+      segMap.set(seg, entry);
+    }
+    entry.totalCount += 1;
+    entry.totalAreaM2 = Number((entry.totalAreaM2 + area).toFixed(2));
+    const cell = entry.byFloor[floor] ?? { count: 0, areaM2: 0 };
+    cell.count += 1;
+    cell.areaM2 = Number((cell.areaM2 + area).toFixed(2));
+    entry.byFloor[floor] = cell;
+  }
+
+  const segments = Array.from(segMap.values()).sort((a, b) => b.totalCount - a.totalCount || a.segment.localeCompare(b.segment, "pt-BR"));
+  const floors = Array.from(floorSet).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  return {
+    segments,
+    floors,
+    grandTotalCount,
+    grandTotalAreaM2: Number(grandTotalAreaM2.toFixed(2)),
+  };
+}
 
 export const AVAILABILITY_LABELS: Record<AvailabilityStatus, string> = {
   available: "Disponível",

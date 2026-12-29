@@ -193,6 +193,16 @@ export interface ProductInput {
   visibility_scope?: DomainVisibilityScope;
   shared_workspace_ids?: string[];
   owner_group_id?: string | null;
+  parent_product_id?: string | null;
+  product_type?: "enterprise" | "unit" | "product" | "service";
+  unit_code?: string | null;
+  area_m2?: number | null;
+  floor_label?: string | null;
+  segment?: string | null;
+  total_units_count?: number | null;
+  gallery_urls?: string[];
+  map_reference?: Record<string, unknown> | null;
+  map_unit_id?: string | null;
   name: string;
   sku?: string;
   kind: "product" | "service";
@@ -281,6 +291,9 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       search_text: normalizeSearchText(
         basePayload.name,
         basePayload.sku,
+        input.unit_code,
+        input.floor_label,
+        input.segment,
         basePayload.category,
         input.subcategory,
         input.location,
@@ -288,6 +301,22 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
         ...Object.entries(input.attributes ?? {}).flat(),
         input.description,
       ),
+    };
+    const hierarchyPayload = {
+      ...extendedPayload,
+      parent_product_id: input.parent_product_id?.trim() || null,
+      product_type: input.product_type ?? (basePayload.kind === "service" ? "service" : "product"),
+      unit_code: input.unit_code?.trim() || null,
+      area_m2: input.area_m2 !== undefined && input.area_m2 !== null && Number(input.area_m2) >= 0 ? Number(input.area_m2) : null,
+      floor_label: input.floor_label?.trim() || null,
+      segment: input.segment?.trim() || null,
+      total_units_count:
+        input.total_units_count !== undefined && input.total_units_count !== null && Number(input.total_units_count) >= 0
+          ? Number(input.total_units_count)
+          : null,
+      gallery_urls: Array.isArray(input.gallery_urls) ? input.gallery_urls : [],
+      map_reference: input.map_reference ?? null,
+      map_unit_id: input.map_unit_id?.trim() || null,
     };
     const extendedPayloadNoImage = {
       ...extendedPayload,
@@ -300,7 +329,10 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       if (dup && dup.length) return { ok: false, error: "SKU já utilizado por outro produto nesta empresa." };
     }
     if (input.id && existingWsId) {
-      let { error } = await db.from("products").update(extendedPayload).eq("id", input.id).eq("workspace_id", existingWsId);
+      let { error } = await db.from("products").update(hierarchyPayload).eq("id", input.id).eq("workspace_id", existingWsId);
+      if (error && /parent_product_id|product_type|unit_code|area_m2|floor_label|segment|total_units_count|gallery_urls|map_reference|map_unit_id|schema cache/i.test(error.message ?? "")) {
+        ({ error } = await db.from("products").update(extendedPayload).eq("id", input.id).eq("workspace_id", existingWsId));
+      }
       if (error && /image_url|schema cache/i.test(error.message ?? "")) {
         ({ error } = await db.from("products").update(extendedPayloadNoImage).eq("id", input.id).eq("workspace_id", existingWsId));
       }
@@ -311,7 +343,10 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
       revalidatePath("/app/crm/products");
       return { ok: true, data: { id: input.id } };
     }
-    let { data, error } = await db.from("products").insert(extendedPayload).select("id").single();
+    let { data, error } = await db.from("products").insert(hierarchyPayload).select("id").single();
+    if (error && /parent_product_id|product_type|unit_code|area_m2|floor_label|segment|total_units_count|gallery_urls|map_reference|map_unit_id|schema cache/i.test(error.message ?? "")) {
+      ({ data, error } = await db.from("products").insert(extendedPayload).select("id").single());
+    }
     if (error && /image_url|schema cache/i.test(error.message ?? "")) {
       ({ data, error } = await db.from("products").insert(extendedPayloadNoImage).select("id").single());
     }
@@ -322,6 +357,82 @@ export async function saveProduct(input: ProductInput): Promise<ActionResult<{ i
     await logAudit(resolved.workspaceId, { actorUserId: ctx.userId, actorEmail: ctx.userEmail, action: "create", entity: "product", entityId: data.id, summary: `Produto ${basePayload.name} criado` });
     revalidatePath("/app/crm/products");
     return { ok: true, data: { id: data.id } };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Aplica em lote os ajustes aprovados de conciliação de ABL (m²) para unidades
+ * de um empreendimento, mantendo trilha de auditoria.
+ */
+export async function reconcileProductsAblAction(
+  enterpriseId: string,
+  updates: Array<{ product_id: string; unit_code: string; official_area_m2: number }>,
+): Promise<ActionResult<{ updatedCount: number }>> {
+  try {
+    const ctx = await getCrmContext();
+    assertCan(ctx, "products", "U");
+    if (!enterpriseId || updates.length === 0) {
+      return { ok: false, error: "Nenhuma divergência selecionada para atualizar." };
+    }
+    const db = admin();
+    let updatedCount = 0;
+    const nowIso = new Date().toISOString();
+
+    for (const item of updates) {
+      const { data: before } = await db
+        .from("products")
+        .select("id, area_m2, map_unit_id, name")
+        .eq("id", item.product_id)
+        .eq("workspace_id", ctx.workspaceId)
+        .eq("parent_product_id", enterpriseId)
+        .maybeSingle();
+      if (!before) continue;
+
+      const newArea = Number(item.official_area_m2);
+      const { error } = await db
+        .from("products")
+        .update({ area_m2: newArea, updated_at: nowIso })
+        .eq("id", item.product_id)
+        .eq("workspace_id", ctx.workspaceId);
+      if (error) continue;
+
+      if (before.map_unit_id) {
+        await db
+          .from("map_units")
+          .update({ area_m2: newArea, updated_at: nowIso })
+          .eq("id", before.map_unit_id)
+          .eq("workspace_id", ctx.workspaceId);
+        await db
+          .from("map_unit_history")
+          .insert({
+            workspace_id: ctx.workspaceId,
+            unit_id: before.map_unit_id,
+            previous_area: before.area_m2 ?? null,
+            new_area: newArea,
+            changed_by: ctx.userId,
+            source: "abl_reconciliation",
+            notes: `Conciliação ABL (${item.unit_code})`,
+          })
+          .then(() => undefined, () => undefined);
+      }
+
+      updatedCount += 1;
+    }
+
+    await logAudit(ctx.workspaceId, {
+      actorUserId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "product.abl_reconciled",
+      entity: "product",
+      entityId: enterpriseId,
+      summary: `Conciliação de ABL aplicada em ${updatedCount} unidade(s) do empreendimento ${enterpriseId}`,
+      after: { updatedCount, units: updates.map((u) => ({ code: u.unit_code, area: u.official_area_m2 })) },
+    });
+
+    revalidatePath("/app/crm/products");
+    return { ok: true, data: { updatedCount } };
   } catch (err) {
     return fail(err);
   }

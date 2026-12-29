@@ -1,7 +1,51 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarCheck2, CheckCircle2, Clock, Loader2, X } from "lucide-react";
+import { CalendarCheck2, CheckCircle2, Clock, Loader2, X, Mail, Phone, Download, UserRound } from "lucide-react";
+
+export interface ExecutiveCardData {
+  full_name: string;
+  job_title: string | null;
+  department: string | null;
+  avatar_url: string | null;
+  bio_html: string | null;
+  phone: string | null;
+  email: string | null;
+  consent_public: boolean;
+}
+
+function downloadIcsInvite(opts: {
+  title: string;
+  scheduledAtIso: string;
+  description: string;
+}) {
+  const start = new Date(opts.scheduledAtIso);
+  if (Number.isNaN(start.getTime())) return;
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const safeDesc = opts.description.replace(/\n/g, "\\n");
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//NexusCRM//Agendamento Comercial//PT-BR",
+    "BEGIN:VEVENT",
+    `UID:${Date.now()}@nexuscrm`,
+    `DTSTAMP:${fmt(new Date())}`,
+    `DTSTART:${fmt(start)}`,
+    `DTEND:${fmt(end)}`,
+    `SUMMARY:${opts.title}`,
+    `DESCRIPTION:${safeDesc}`,
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "reuniao-comercial.ics";
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 interface MeetingConfirmFormProps {
   workspaceId?: string;
@@ -54,7 +98,10 @@ export function MeetingConfirmForm({
     route: "matched_executive" | "manager_distribution_box";
     status: string;
     tag_label: string;
+    scheduled_at?: string;
+    executive?: ExecutiveCardData | null;
   } | null>(null);
+  const [preloadedExecutive, setPreloadedExecutive] = useState<ExecutiveCardData | null>(null);
 
   useEffect(() => {
     if (initialBrands.length > 0) return;
@@ -65,8 +112,9 @@ export function MeetingConfirmForm({
 
     fetch(`/api/v1/meetings/confirm?${params.toString()}`)
       .then((r) => r.json())
-      .then((json: { ok?: boolean; brands?: string[] }) => {
+      .then((json: { ok?: boolean; brands?: string[]; executive?: ExecutiveCardData | null }) => {
         if (json.ok && Array.isArray(json.brands)) setBrands(json.brands);
+        if (json.ok && json.executive) setPreloadedExecutive(json.executive);
       })
       .catch(() => undefined);
   }, [initialBrands.length, workspaceId, workspaceSlug, meetingId]);
@@ -102,6 +150,8 @@ export function MeetingConfirmForm({
           route: "matched_executive" | "manager_distribution_box";
           status: string;
           tag_label: string;
+          scheduled_at?: string;
+          executive?: ExecutiveCardData | null;
         };
       };
       if (!res.ok || !json.ok || !json.meeting) {
@@ -156,6 +206,88 @@ export function MeetingConfirmForm({
           <p className="text-xs text-gray-700 dark:text-gray-300">
             Classificação: <strong>{result.tag_label}</strong>
           </p>
+          {result.executive && (
+            <div className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-xs dark:border-gray-700 dark:bg-charcoal-950">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-brand-600 dark:text-cyan-electric">
+                Você será atendido(a) por
+              </div>
+              <div className="mt-2 flex items-start gap-3">
+                {result.executive.avatar_url ? (
+                  <img
+                    src={result.executive.avatar_url}
+                    alt={result.executive.full_name}
+                    className="h-14 w-14 shrink-0 rounded-xl object-cover ring-1 ring-gray-200"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-sm font-bold text-white">
+                    {result.executive.full_name
+                      .split(" ")
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((p) => p[0]?.toUpperCase())
+                      .join("") || <UserRound className="h-6 w-6" />}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-1 text-xs">
+                  <div className="font-bold text-navy-900 dark:text-white">{result.executive.full_name}</div>
+                  {(result.executive.job_title || result.executive.department) && (
+                    <div className="text-[11px] font-medium text-gray-600 dark:text-gray-300">
+                      {[result.executive.job_title, result.executive.department].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                  {result.executive.bio_html && (
+                    <div
+                      className="line-clamp-3 text-[11px] text-gray-500 dark:text-gray-400"
+                      dangerouslySetInnerHTML={{ __html: result.executive.bio_html }}
+                    />
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {result.executive.phone && (
+                      <a
+                        href={`https://wa.me/${result.executive.phone.replace(/\D/g, "")}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <Phone className="h-3 w-3" /> WhatsApp
+                      </a>
+                    )}
+                    {result.executive.email && (
+                      <a
+                        href={`mailto:${result.executive.email}`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-gray-100 px-2 py-1 text-[11px] font-semibold text-gray-700 hover:bg-gray-200 dark:bg-charcoal-800 dark:text-gray-200"
+                      >
+                        <Mail className="h-3 w-3" /> E-mail
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          {result.scheduled_at && (
+            <button
+              type="button"
+              onClick={() =>
+                downloadIcsInvite({
+                  title: `Reunião Comercial${result.executive ? ` · ${result.executive.full_name}` : ""}`,
+                  scheduledAtIso: result.scheduled_at!,
+                  description: [
+                    `Classificação: ${result.tag_label}`,
+                    result.executive ? `Executivo: ${result.executive.full_name}` : "",
+                    result.executive?.job_title ? `Cargo: ${result.executive.job_title}` : "",
+                    result.executive?.phone ? `WhatsApp: ${result.executive.phone}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                })
+              }
+              className="btn-secondary inline-flex items-center gap-1.5 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Adicionar ao calendário (.ics)
+            </button>
+          )}
           {result.route === "manager_distribution_box" && (
             <p className="flex items-center gap-1.5 text-xs text-warning-700 dark:text-warning-300">
               <Clock className="h-3.5 w-3.5" />
@@ -185,6 +317,39 @@ export function MeetingConfirmForm({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          {preloadedExecutive && (
+            <div className="flex items-center gap-3 rounded-xl border border-brand-200 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/10">
+              {preloadedExecutive.avatar_url ? (
+                <img
+                  src={preloadedExecutive.avatar_url}
+                  alt={preloadedExecutive.full_name}
+                  className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                />
+              ) : (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-xs font-bold text-white">
+                  {preloadedExecutive.full_name
+                    .split(" ")
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((p) => p[0]?.toUpperCase())
+                    .join("")}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-brand-600 dark:text-cyan-electric">
+                  Executivo responsável
+                </div>
+                <div className="truncate font-bold text-navy-900 dark:text-white">
+                  {preloadedExecutive.full_name}
+                </div>
+                {(preloadedExecutive.job_title || preloadedExecutive.department) && (
+                  <div className="truncate text-[11px] text-gray-600 dark:text-gray-300">
+                    {[preloadedExecutive.job_title, preloadedExecutive.department].filter(Boolean).join(" · ")}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1">
               <span className="font-semibold text-gray-700 dark:text-gray-200">Data e Horário *</span>

@@ -1,6 +1,12 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import {
+  aggregateFormQuestionResults,
+  buildFranchiseExpansionTemplateFields,
+} from "@/lib/forms/engine";
+import { MetricTooltip } from "@/components/ui/MetricTooltip";
+import type { CrmFormSubmissionRecord } from "@/lib/forms/types";
 import { useRouter } from "next/navigation";
 import {
   ArrowDown,
@@ -93,6 +99,8 @@ export function FormsManagerClient({
     settings: FormSettings;
   } | null>(null);
   const [analyticsFormId, setAnalyticsFormId] = useState<string | null>(null);
+  const [subSearch, setSubSearch] = useState("");
+  const [detailSubmission, setDetailSubmission] = useState<CrmFormSubmissionRecord | null>(null);
 
   const filteredForms = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -129,6 +137,27 @@ export function FormsManagerClient({
   const activeAnalyticsItem = analyticsFormId
     ? initialForms.find((f) => f.form.id === analyticsFormId) ?? null
     : null;
+
+  function openFranchiseTemplate() {
+    setEditing({
+      id: null,
+      title: "Confirmação de Reunião Comercial (Franquia & Expansão)",
+      description:
+        "Identifica marca própria, interesse em franquia, franqueado em expansão ou franqueadora com perguntas condicionais.",
+      purpose: "meeting_confirmation",
+      is_active: true,
+      fields: buildFranchiseExpansionTemplateFields(),
+      settings: {
+        default_delivery_mode: "link",
+        intro_message: "Por favor, confirme alguns dados rápidos para prepararmos sua reunião comercial:",
+        success_message: "Obrigado! Sua reunião foi registrada com sucesso.",
+        auto_route_meeting: true,
+        send_confirmation_email: true,
+        send_ics_invite: true,
+        skip_known_fields: true,
+      },
+    });
+  }
 
   function openNewForm() {
     setEditing({
@@ -281,10 +310,15 @@ export function FormsManagerClient({
         breadcrumb={[{ label: "IA e Automação" }, { label: "Formulários" }]}
         actions={
           canWrite ? (
-            <button type="button" onClick={openNewForm} className="btn-navy text-xs">
-              <Plus className="h-4 w-4 text-cyan-electric" />
-              Novo Formulário
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={openFranchiseTemplate} className="btn-secondary text-xs">
+                Template: Franquia & Expansão
+              </button>
+              <button type="button" onClick={openNewForm} className="btn-navy text-xs">
+                <Plus className="h-4 w-4 text-cyan-electric" />
+                Novo Formulário
+              </button>
+            </div>
           ) : undefined
         }
       />
@@ -463,6 +497,16 @@ export function FormsManagerClient({
           desc="Desempenho por canal, modo de envio, preenchimento por campo e histórico recente."
           actions={
             <div className="flex items-center gap-2">
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={openFranchiseTemplate}
+                  className="btn-secondary px-3 py-1.5 text-[11px]"
+                  title="Criar usando o template pronto de Franquia e Expansão"
+                >
+                  Template: Franquia & Expansão
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => exportCsv(activeAnalyticsItem)}
@@ -560,29 +604,110 @@ export function FormsManagerClient({
               </div>
             </div>
 
+            {/* Distribuição percentual por pergunta (v2) */}
+            {(() => {
+              const dist = aggregateFormQuestionResults(
+                activeAnalyticsItem.form.fields,
+                activeAnalyticsItem.recent_submissions,
+              );
+              if (dist.length === 0) return null;
+              return (
+                <div className="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-800">
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-navy-900 dark:text-white">
+                    Resultados por Pergunta (Respostas Concluídas)
+                    <MetricTooltip
+                      label="Distribuição por Pergunta"
+                      description="Percentual de respostas em cada opção considerando apenas submissões concluídas."
+                    />
+                  </h4>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {dist.map((q) => (
+                      <div key={q.fieldKey} className="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-charcoal-950">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-gray-800 dark:text-gray-200">{q.label}</span>
+                          <span className="shrink-0 text-[10px] text-gray-500">{q.totalResponses} resp.</span>
+                        </div>
+                        {q.options.length === 0 ? (
+                          <p className="text-[11px] text-gray-400">Sem respostas ainda.</p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {q.options.map((opt) => (
+                              <div key={opt.option} className="space-y-0.5 text-[11px]">
+                                <div className="flex justify-between gap-2">
+                                  <span className="truncate text-gray-700 dark:text-gray-300">{opt.option}</span>
+                                  <span className="shrink-0 tabular-nums font-semibold text-navy-900 dark:text-white">
+                                    {opt.count} ({opt.pct}%)
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-charcoal-800">
+                                  <div
+                                    className="h-full rounded-full bg-brand-500"
+                                    style={{ width: `${opt.pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                Histórico de submissões · Versão atual:{" "}
+                <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] dark:bg-charcoal-800">
+                  v{activeAnalyticsItem.form.version ?? 1}
+                </span>
+              </div>
+              <input
+                type="text"
+                value={subSearch}
+                onChange={(e) => setSubSearch(e.target.value)}
+                placeholder="Buscar nas respostas..."
+                className="input max-w-xs text-xs"
+              />
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-gray-100 text-[11px] font-semibold uppercase text-gray-500 dark:border-white/10">
                     <th className="py-2 pr-3">Data</th>
+                    <th className="px-2 py-2">Versão</th>
                     <th className="px-2 py-2">Status</th>
                     <th className="px-2 py-2">Canal</th>
                     <th className="px-2 py-2">Modo</th>
                     <th className="px-2 py-2">Resumo das Respostas</th>
+                    <th className="px-2 py-2 text-right">Detalhes</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-                  {activeAnalyticsItem.recent_submissions.length === 0 ? (
+                  {activeAnalyticsItem.recent_submissions.filter((sub) => {
+                    if (!subSearch.trim()) return true;
+                    return JSON.stringify(sub.answers ?? {}).toLowerCase().includes(subSearch.trim().toLowerCase());
+                  }).length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-6 text-center text-gray-400">
+                      <td colSpan={7} className="py-6 text-center text-gray-400">
                         Nenhuma resposta registrada ainda.
                       </td>
                     </tr>
                   ) : (
-                    activeAnalyticsItem.recent_submissions.map((sub) => (
+                    activeAnalyticsItem.recent_submissions
+                      .filter((sub) => {
+                        if (!subSearch.trim()) return true;
+                        return JSON.stringify(sub.answers ?? {}).toLowerCase().includes(subSearch.trim().toLowerCase());
+                      })
+                      .map((sub) => (
                       <tr key={sub.id}>
                         <td className="py-2.5 pr-3 whitespace-nowrap text-gray-600 dark:text-gray-300">
                           {new Date(sub.created_at).toLocaleString("pt-BR")}
+                        </td>
+                        <td className="px-2 py-2.5 font-mono text-[11px] text-gray-500">
+                          v{sub.form_version ?? activeAnalyticsItem.form.version ?? 1}
                         </td>
                         <td className="px-2 py-2.5">
                           <Badge
@@ -606,12 +731,65 @@ export function FormsManagerClient({
                             .map(([k, v]) => `${k}: ${typeof v === "boolean" ? (v ? "Sim" : "Não") : String(v)}`)
                             .join(" · ") || "—"}
                         </td>
+                        <td className="px-2 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setDetailSubmission(sub)}
+                            className="text-[11px] font-semibold text-brand-600 hover:underline"
+                          >
+                            Ver detalhes
+                          </button>
+                        </td>
                       </tr>
                     ))
                   )}
                 </tbody>
               </table>
             </div>
+
+            {detailSubmission && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+                onClick={() => setDetailSubmission(null)}
+              >
+                <div
+                  className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between border-b bg-navy-900 px-5 py-3.5 text-white">
+                    <div>
+                      <h4 className="text-sm font-bold">Resposta Individual</h4>
+                      <p className="text-[11px] text-white/75">
+                        {new Date(detailSubmission.created_at).toLocaleString("pt-BR")} · Versão v{detailSubmission.form_version ?? 1}
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setDetailSubmission(null)} className="text-white/70 hover:text-white">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="max-h-[65vh] space-y-2.5 overflow-y-auto p-5 text-xs">
+                    {Object.entries(detailSubmission.answers ?? {}).map(([key, value]) => {
+                      const snapFields = Array.isArray(detailSubmission.fields_snapshot) && detailSubmission.fields_snapshot.length > 0
+                        ? detailSubmission.fields_snapshot
+                        : activeAnalyticsItem.form.fields;
+                      const label = snapFields.find((f) => f.key === key)?.label ?? key;
+                      return (
+                        <div key={key} className="rounded-lg border border-gray-100 bg-gray-50 p-3">
+                          <div className="text-[11px] font-semibold text-gray-500">{label}</div>
+                          <div className="mt-0.5 font-medium text-navy-900">
+                            {Array.isArray(value)
+                              ? value.join(", ")
+                              : typeof value === "boolean"
+                                ? value ? "Sim" : "Não"
+                                : String(value ?? "—")}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </ComponentCard>
       )}

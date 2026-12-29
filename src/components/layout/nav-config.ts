@@ -105,6 +105,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/app/workspaces", label: "Workspace & Grupo", icon: FolderKanban, resource: "company_profile" },
       { href: "/app/company", label: "Administração da empresa", icon: Building, resource: "company_profile" },
       { href: "/app/wizard", label: "Wizard de implantação", icon: Wand2, resource: "company_profile" },
+      { href: "/app/ajuda", label: "Central de Ajuda", icon: BookOpen },
       { href: "/app/admin/errors", label: "Gestão de Erros", icon: ShieldAlert, adminOnly: true },
       { href: "/app/admin", label: "Console global", icon: ShieldCheck, superAdminOnly: true },
     ],

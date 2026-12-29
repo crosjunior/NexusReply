@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/supabase/server";
-import { assertAdminForDelete, assertCan, getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { assertAdminForDelete, assertCan, canTransferContacts, getCrmContext, isAdminUser } from "@/lib/crm/context";
 import { logAudit } from "@/lib/crm/audit";
 import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
 import { resolveRecordOwnership } from "@/lib/company/rules";
@@ -347,58 +347,179 @@ export async function archiveContactAction(id: string, archived: boolean) {
   }
 }
 
-export async function transferContactAction(contactId: string, targetUserId: string) {
+export async function transferContactAction(
+  contactId: string,
+  targetUserId: string,
+  reason: string,
+) {
   try {
     const ctx = await getCrmContext();
-    assertCan(ctx, "contacts", "U");
+    if (!canTransferContacts(ctx)) {
+      return {
+        ok: false,
+        error: "Apenas Administrador, Diretor ou Gerente Comercial podem transferir leads/contatos.",
+      };
+    }
     if (!targetUserId) return { ok: false, error: "Selecione o profissional de destino." };
+    const cleanReason = (reason ?? "").trim();
+    if (cleanReason.length < 5) {
+      return { ok: false, error: "Informe uma justificativa com pelo menos 5 caracteres." };
+    }
     const db = admin();
 
     const { data: existing } = await db
       .from("contacts")
-      .select("id, owner_user_id")
+      .select("id, owner_user_id, responsible, name, email, phone_number")
       .eq("id", contactId)
       .eq("workspace_id", ctx.workspaceId)
       .maybeSingle();
     if (!existing) return { ok: false, error: "Contato não encontrado." };
-    if (existing.owner_user_id && existing.owner_user_id !== ctx.userId && !isAdminUser(ctx)) {
-      return { ok: false, error: "Apenas o dono do contato ou Administrador pode transferir este contato." };
-    }
 
-    const { data: member } = await db
-      .from("workspace_members")
-      .select("user_id, display_name, email")
-      .eq("workspace_id", ctx.workspaceId)
-      .eq("user_id", targetUserId)
-      .eq("status", "active")
-      .maybeSingle();
+    const [{ data: member }, { data: actorProfile }] = await Promise.all([
+      db
+        .from("workspace_members")
+        .select("user_id, display_name, email")
+        .eq("workspace_id", ctx.workspaceId)
+        .eq("user_id", targetUserId)
+        .eq("status", "active")
+        .maybeSingle(),
+      db
+        .from("workspace_members")
+        .select("display_name, email")
+        .eq("workspace_id", ctx.workspaceId)
+        .eq("user_id", ctx.userId)
+        .maybeSingle(),
+    ]);
     if (!member) return { ok: false, error: "Profissional de destino não encontrado ou inativo." };
 
     const responsibleName = (member.display_name as string) || (member.email as string) || "Equipe";
+    const actorName = (actorProfile?.display_name as string) || ctx.userEmail || "Gestor";
+    const nowIso = new Date().toISOString();
+
+    let movedSummary = {
+      moved_deals_count: 0,
+      moved_conversations_count: 0,
+      moved_activities_count: 0,
+    };
+
+    // Tenta executar RPC transacional (migration 0073) com fallback seguro
+    const rpcRes = await db.rpc("transfer_contact_ownership", {
+      p_workspace_id: ctx.workspaceId,
+      p_contact_id: contactId,
+      p_to_user_id: targetUserId,
+      p_to_user_name: responsibleName,
+      p_transferred_by: ctx.userId,
+      p_transferred_by_name: actorName,
+      p_reason: cleanReason,
+    });
+
+    if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+      const r = rpcRes.data as Record<string, unknown>;
+      movedSummary = {
+        moved_deals_count: Number(r.moved_deals_count ?? 0),
+        moved_conversations_count: Number(r.moved_conversations_count ?? 0),
+        moved_activities_count: Number(r.moved_activities_count ?? 0),
+      };
+    } else {
+      // Fallback caso a migration 0073 ainda não tenha sido aplicada no banco
+      const { error: updErr } = await db
+        .from("contacts")
+        .update({
+          owner_user_id: targetUserId,
+          responsible: responsibleName,
+          updated_at: nowIso,
+        })
+        .eq("id", contactId)
+        .eq("workspace_id", ctx.workspaceId);
+      if (updErr) return { ok: false, error: updErr.message };
+
+      const [dealsUpd, convsUpd, actsUpd] = await Promise.all([
+        db
+          .from("deals")
+          .update({ owner_user_id: targetUserId, updated_at: nowIso })
+          .eq("contact_id", contactId)
+          .eq("workspace_id", ctx.workspaceId)
+          .eq("status", "open")
+          .is("deleted_at", null)
+          .select("id"),
+        db
+          .from("conversations")
+          .update({ assigned_to: targetUserId })
+          .eq("contact_id", contactId)
+          .eq("workspace_id", ctx.workspaceId)
+          .neq("status", "closed")
+          .select("id"),
+        db
+          .from("activities")
+          .update({ owner_user_id: targetUserId, updated_at: nowIso })
+          .eq("contact_id", contactId)
+          .eq("workspace_id", ctx.workspaceId)
+          .is("completed_at", null)
+          .select("id"),
+      ]);
+      movedSummary = {
+        moved_deals_count: dealsUpd.data?.length ?? 0,
+        moved_conversations_count: convsUpd.data?.length ?? 0,
+        moved_activities_count: actsUpd.data?.length ?? 0,
+      };
+      await db
+        .from("contact_transfer_history")
+        .insert({
+          workspace_id: ctx.workspaceId,
+          contact_id: contactId,
+          from_user_id: existing.owner_user_id ?? null,
+          from_user_name: existing.responsible ?? null,
+          to_user_id: targetUserId,
+          to_user_name: responsibleName,
+          transferred_by: ctx.userId,
+          transferred_by_name: actorName,
+          reason: cleanReason,
+          ...movedSummary,
+          created_at: nowIso,
+        })
+        .then(() => undefined, () => undefined);
+    }
+
     const { data, error } = await db
       .from("contacts")
-      .update({
-        owner_user_id: targetUserId,
-        responsible: responsibleName,
-        updated_at: new Date().toISOString(),
-      })
+      .select("*")
       .eq("id", contactId)
       .eq("workspace_id", ctx.workspaceId)
-      .select("*")
       .single<CrmContact>();
-    if (error) return { ok: false, error: error.message };
+    if (error || !data) return { ok: false, error: error?.message ?? "Erro ao recarregar contato." };
+
     await logAudit(ctx.workspaceId, {
       actorUserId: ctx.userId,
       actorEmail: ctx.userEmail,
       action: "contact.transferred",
       entity: "contact",
       entityId: data.id,
-      summary: `Contato "${data.name || data.email || data.phone_number || data.id}" transferido para ${responsibleName}`,
-      before: { owner_user_id: existing.owner_user_id ?? null },
-      after: { owner_user_id: targetUserId, responsible: responsibleName },
+      summary: `Contato "${data.name || data.email || data.phone_number || data.id}" transferido de ${existing.responsible || "Sem responsável"} para ${responsibleName}. Motivo: ${cleanReason}`,
+      before: { owner_user_id: existing.owner_user_id ?? null, responsible: existing.responsible ?? null },
+      after: {
+        owner_user_id: targetUserId,
+        responsible: responsibleName,
+        reason: cleanReason,
+        ...movedSummary,
+      },
     });
+
+    await db
+      .from("notifications")
+      .insert({
+        workspace_id: ctx.workspaceId,
+        user_id: targetUserId,
+        type: "contact_transferred",
+        title: `Novo lead atribuído: ${data.name || data.phone_number || data.email || "Contato"}`,
+        body: `Transferido por ${actorName}. Motivo: ${cleanReason}`,
+        link: `/app/contacts/${data.id}`,
+        severity: "info",
+      })
+      .then(() => undefined, () => undefined);
+
     revalidatePath("/app/contacts");
-    return { ok: true, contact: data };
+    revalidatePath(`/app/contacts/${contactId}`);
+    return { ok: true, contact: data, moved: movedSummary };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Erro ao transferir contato." };
   }

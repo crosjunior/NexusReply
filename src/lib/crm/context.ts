@@ -69,6 +69,8 @@ export function isAdminUser(ctx: Pick<CrmContext, "profile" | "isSuperAdmin" | "
   return ctx.isSuperAdmin || ctx.profile === "administrador";
 }
 
+export { canTransferContacts } from "./profile-access";
+
 export function assertAdminForDelete(
   ctx: Pick<CrmContext, "profile" | "isSuperAdmin" | "isReadOnlyGroupViewer">,
   message = "Apenas Administradores ou Admin Global podem excluir registros. Utilize a opção Arquivar.",

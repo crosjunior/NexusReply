@@ -48,6 +48,36 @@ export interface UserProfileRecord {
   address_neighborhood?: string | null;
   address_city?: string | null;
   address_state?: string | null;
+  terms_accepted_at?: string | null;
+  terms_version?: string | null;
+  public_profile_consent?: boolean;
+  public_profile_consent_at?: string | null;
+  profile_completed_at?: string | null;
+  onboarding_tour_completed_at?: string | null;
+}
+
+export const CURRENT_TERMS_VERSION = "2026-12-v1";
+
+/** Calcula a porcentagem de completude do perfil profissional e itens pendentes. */
+export function computeProfileCompleteness(profile: Partial<UserProfileRecord>): {
+  percent: number;
+  isComplete: boolean;
+  items: Array<{ key: string; label: string; done: boolean }>;
+} {
+  const items = [
+    { key: "full_name", label: "Nome completo", done: Boolean(profile.full_name?.trim()) },
+    { key: "job_title", label: "Cargo / função", done: Boolean(profile.job_title?.trim()) },
+    { key: "department", label: "Departamento", done: Boolean(profile.department?.trim()) },
+    { key: "phone", label: "Telefone / WhatsApp corporativo", done: Boolean(profile.phone?.trim()) },
+    { key: "avatar_url", label: "Foto profissional", done: Boolean(profile.avatar_url?.trim()) },
+    { key: "bio", label: "Mini-bio profissional", done: Boolean(profile.bio?.replace(/<[^>]+>/g, "").trim()) },
+  ];
+  const doneCount = items.filter((i) => i.done).length;
+  const percent = Math.round((doneCount / items.length) * 100);
+  const isComplete = Boolean(
+    profile.full_name?.trim() && profile.job_title?.trim() && profile.phone?.trim(),
+  );
+  return { percent, isComplete, items };
 }
 
 export interface WorkspaceGroupOverview {

@@ -50,8 +50,8 @@ import {
   importContactsAction,
   saveContactAction,
   sendDirectWhatsAppToContactAction,
-  transferContactAction,
 } from "@/app/app/contacts/actions";
+import { ContactTransferModal } from "@/components/contacts/ContactTransferModal";
 
 export interface TeamMemberOption {
   user_id: string;
@@ -79,6 +79,8 @@ export function ContactsManager({
   defaultResponsible,
   currentUserId = "",
   isAdmin = false,
+  canTransfer = false,
+  wonContactIds = [],
   teamMembers = [],
   ownershipOptions,
   isWorkspaceMode = false,
@@ -91,6 +93,8 @@ export function ContactsManager({
   defaultResponsible: string;
   currentUserId?: string;
   isAdmin?: boolean;
+  canTransfer?: boolean;
+  wonContactIds?: string[];
   teamMembers?: TeamMemberOption[];
   ownershipOptions?: DomainOwnershipOptions;
   isWorkspaceMode?: boolean;
@@ -102,14 +106,14 @@ export function ContactsManager({
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState<"all" | "whatsapp" | "instagram" | "manual">("all");
-  const [statusFilter, setStatusFilter] = useState<"active" | "archived">("active");
+  const [statusFilter, setStatusFilter] = useState<"active" | "in_progress" | "archived">("active");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  const wonSet = new Set(wonContactIds);
+
   // Modal Transferir Contato
   const [transferContact, setTransferContact] = useState<CrmContact | null>(null);
-  const [transferTargetId, setTransferTargetId] = useState("");
-  const [transferring, setTransferring] = useState(false);
 
   // Modal Detalhes
   const [viewContact, setViewContact] = useState<CrmContact | null>(null);
@@ -161,6 +165,7 @@ export function ContactsManager({
   const filtered = contacts.filter((c) => {
     const archived = isContactArchived(c);
     if (statusFilter === "active" && archived) return false;
+    if (statusFilter === "in_progress" && (archived || wonSet.has(c.id))) return false;
     if (statusFilter === "archived") {
       if (!archived) return false;
       if (!isAdmin && c.owner_user_id && c.owner_user_id !== currentUserId) return false;
@@ -325,21 +330,6 @@ export function ContactsManager({
         setFeedback({ type: "error", text: res.error || "Erro ao arquivar contato." });
       }
     });
-  }
-
-  async function handleTransferSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!transferContact || !transferTargetId) return;
-    setTransferring(true);
-    const res = await transferContactAction(transferContact.id, transferTargetId);
-    setTransferring(false);
-    if (res.ok && res.contact) {
-      setContacts((prev) => prev.map((x) => (x.id === transferContact.id ? res.contact! : x)));
-      setTransferContact(null);
-      setFeedback({ type: "success", text: `Contato transferido para ${res.contact.responsible || "outro profissional"}.` });
-    } else {
-      setFeedback({ type: "error", text: res.error || "Erro ao transferir contato." });
-    }
   }
 
   async function handleDelete(c: CrmContact) {
@@ -514,7 +504,7 @@ export function ContactsManager({
           <option value="instagram">Instagram</option>
           <option value="manual">Cadastro manual</option>
         </select>
-        <div className="flex rounded-lg border border-zinc-200 bg-zinc-100 p-1">
+        <div className="flex flex-wrap rounded-lg border border-zinc-200 bg-zinc-100 p-1">
           <button
             type="button"
             onClick={() => setStatusFilter("active")}
@@ -523,6 +513,16 @@ export function ContactsManager({
             }`}
           >
             Ativos
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter("in_progress")}
+            className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+              statusFilter === "in_progress" ? "bg-white text-brand-700 shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+            }`}
+            title="Contatos ativos que ainda não tiveram contrato assinado"
+          >
+            Em andamento (sem contrato)
           </button>
           <button
             type="button"
@@ -639,6 +639,17 @@ export function ContactsManager({
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-right">
                       <div className="relative inline-flex items-center justify-end">
+                        {canTransfer && !archived && (
+                          <button
+                            type="button"
+                            onClick={() => setTransferContact(c)}
+                            title="Transferir lead/contato"
+                            aria-label="Transferir lead/contato"
+                            className={`${actionIconBtn} border-zinc-200 bg-white text-zinc-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700`}
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setOpenMenuId((cur) => (cur === c.id ? null : c.id))}
@@ -717,19 +728,20 @@ export function ContactsManager({
                                     <Eye className="h-4 w-4 text-zinc-600" />
                                     Editar contato
                                   </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setTransferContact(c);
-                                      setTransferTargetId(teamMembers.find((m) => m.user_id !== c.owner_user_id)?.user_id ?? teamMembers[0]?.user_id ?? "");
-                                    }}
-                                    className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-zinc-50"
-                                  >
-                                    <ArrowRightLeft className="h-4 w-4 text-zinc-600" />
-                                    Transferir contato
-                                  </button>
+                                  {canTransfer && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        setTransferContact(c);
+                                      }}
+                                      className="flex w-full items-center gap-2.5 px-3 py-2 text-zinc-700 hover:bg-zinc-50"
+                                    >
+                                      <ArrowRightLeft className="h-4 w-4 text-zinc-600" />
+                                      Transferir contato
+                                    </button>
+                                  )}
                                   <div className="my-1 border-t border-zinc-100" />
                                   <div className="px-3 py-1">
                                     <RevokeWhatsappAccessButton
@@ -1451,51 +1463,24 @@ export function ContactsManager({
         </div>
       )}
 
-      {/* Modal Transferir Contato */}
-      {transferContact && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-zinc-900">Transferir Contato</h3>
-              <button type="button" onClick={() => setTransferContact(null)} className="text-zinc-400 hover:text-zinc-700">
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-zinc-600">
-              Selecione o profissional que assumirá a carteira de{" "}
-              <span className="font-semibold text-zinc-900">
-                {transferContact.name || transferContact.username || formatPhone(transferContact.phone_number)}
-              </span>.
-            </p>
-            <form onSubmit={handleTransferSubmit} className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-700">Profissional de destino</label>
-                <select
-                  value={transferTargetId}
-                  onChange={(e) => setTransferTargetId(e.target.value)}
-                  required
-                  className="input w-full text-sm"
-                >
-                  <option value="">Selecione um profissional...</option>
-                  {teamMembers.map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
-                      {m.display_name || m.email || m.user_id}
-                      {m.job_title ? ` (${m.job_title})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setTransferContact(null)} className="btn-secondary text-xs">
-                  Cancelar
-                </button>
-                <button type="submit" disabled={transferring || !transferTargetId} className="btn-primary text-xs">
-                  {transferring ? "Transferindo..." : "Confirmar transferência"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* Modal Transferir Contato (Admin, Diretor, Gerente) */}
+      {transferContact && canTransfer && (
+        <ContactTransferModal
+          contact={transferContact}
+          teamMembers={teamMembers}
+          onClose={() => setTransferContact(null)}
+          onSuccess={(updated, moved) => {
+            setContacts((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+            setTransferContact(null);
+            const extras = moved
+              ? ` (${moved.moved_deals_count} negócio(s), ${moved.moved_conversations_count} conversa(s), ${moved.moved_activities_count} tarefa(s) movidos)`
+              : "";
+            setFeedback({
+              type: "success",
+              text: `Contato transferido para ${updated.responsible || "outro profissional"}${extras}.`,
+            });
+          }}
+        />
       )}
     </div>
   );

@@ -22,6 +22,8 @@ import { isFeatureEnabled } from "@/lib/workspace/feature-keys";
 import { GLOBAL_MODULE_BY_HREF, isGlobalModuleEnabled, type GlobalModuleKey } from "@/lib/workspace/global-modules";
 import { isAnyWorkspaceModuleEnabled } from "@/lib/workspace/features";
 import { MfaRequiredGate } from "@/components/company/MfaRequiredGate";
+import { FirstLoginOnboardingGate } from "@/components/company/FirstLoginOnboardingGate";
+import { OnboardingTour } from "@/components/onboarding/OnboardingTour";
 import { buildBrandCssVars } from "@/lib/brand/theme";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
 import { getPlatformSupportEmail } from "@/lib/platform/super-admin";
@@ -332,7 +334,36 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         activeSlug={activeSlug}
         isSuperAdmin={workspace.isSuperAdmin}
       >
-        {needsMfaEnrollment ? <MfaRequiredGate>{children}</MfaRequiredGate> : children}
+        {needsMfaEnrollment ? (
+          <MfaRequiredGate>{children}</MfaRequiredGate>
+        ) : (
+          <FirstLoginOnboardingGate
+            termsAcceptedAt={
+              userProfile.terms_accepted_at ??
+              ((user.user_metadata?.terms_accepted_at as string | undefined) ?? null)
+            }
+            profileCompletedAt={
+              userProfile.profile_completed_at ??
+              ((user.user_metadata?.profile_completed_at as string | undefined) ?? null)
+            }
+            userEmail={user.email ?? ""}
+            userName={userProfile.full_name || user.email?.split("@")[0] || "Usuário"}
+            activeSlug={activeSlug}
+          >
+            {children}
+            <OnboardingTour
+              tourCompletedAt={
+                userProfile.onboarding_tour_completed_at ??
+                ((user.user_metadata?.onboarding_tour_completed_at as string | undefined) ?? null)
+              }
+              profileCompletedAt={
+                userProfile.profile_completed_at ??
+                ((user.user_metadata?.profile_completed_at as string | undefined) ?? null)
+              }
+              activeSlug={activeSlug}
+            />
+          </FirstLoginOnboardingGate>
+        )}
       </ProfileRouteGuard>
     </AppShellClient>
   );

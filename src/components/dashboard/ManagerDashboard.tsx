@@ -37,11 +37,13 @@ export function ManagerDashboard({
   isReadOnly,
   onOpenChat,
   onMutated,
+  hideSalesGoals = true,
 }: {
   data: ProfileDashboardData;
   isReadOnly: boolean;
   onOpenChat: (target: ChatDrawerTarget) => void;
   onMutated: () => void;
+  hideSalesGoals?: boolean;
 }) {
   const [assigneeByMeeting, setAssigneeByMeeting] = useState<Record<string, string>>({});
   const [brandInput, setBrandInput] = useState("");
@@ -226,6 +228,7 @@ export function ManagerDashboard({
 
       {/* B. KPIs & Radar de Gargalos (4 Cards) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 md:gap-5">
+        {!hideSalesGoals && (
         <div className="card flex h-full flex-col justify-between p-5">
           <div className="flex items-start justify-between gap-2">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15 dark:text-cyan-electric">
@@ -289,6 +292,7 @@ export function ManagerDashboard({
             </form>
           )}
         </div>
+        )}
 
         <div
           role="button"

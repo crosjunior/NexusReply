@@ -29,12 +29,14 @@ export function ExecutiveDashboard({
   isReadOnly,
   onOpenChat,
   onMutated,
+  hideSalesGoals = true,
 }: {
   data: ProfileDashboardData;
   userName: string;
   isReadOnly: boolean;
   onOpenChat: (target: ChatDrawerTarget) => void;
   onMutated: () => void;
+  hideSalesGoals?: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<ActionTab>("fup");
   const [agendaFilter, setAgendaFilter] = useState<"today" | "week">("today");
@@ -124,6 +126,7 @@ export function ExecutiveDashboard({
           </p>
         </div>
 
+        {!hideSalesGoals && (
         <div className="card flex flex-col justify-between p-5 lg:col-span-4">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400">
@@ -142,6 +145,7 @@ export function ExecutiveDashboard({
             />
           </div>
         </div>
+        )}
 
         <div className="lg:col-span-3">
           <StatCard

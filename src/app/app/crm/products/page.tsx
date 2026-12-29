@@ -34,13 +34,14 @@ export default async function ProductsPage() {
   const extendedCols =
     "id, workspace_id, name, sku, kind, category, subcategory, location, availability_status, offer_type, tags, attributes, price, currency, recurrence, sla_hours, description, documentation_url, status";
   const extendedColsWithImage = `${extendedCols}, image_url`;
+  const hierarchyCols = `${extendedColsWithImage}, parent_product_id, product_type, unit_code, area_m2, floor_label, segment, total_units_count, map_unit_id`;
   const baseCols =
     "id, workspace_id, name, sku, kind, category, price, currency, recurrence, sla_hours, description, documentation_url, status";
 
   let rowsRaw: Record<string, unknown>[] = [];
   if (g.__nxProductsHas0022 !== false) {
     const useImage = g.__nxProductsHas0055 !== false;
-    const cols = useImage ? `${domainCols}, ${extendedColsWithImage}` : `${domainCols}, ${extendedCols}`;
+    const cols = useImage ? `${domainCols}, ${hierarchyCols}` : `${domainCols}, ${extendedCols}`;
     const firstRes = await db
       .from("products")
       .select(cols)
@@ -50,6 +51,17 @@ export default async function ProductsPage() {
       .limit(1000);
     let finalData: unknown = firstRes.data;
     let finalError = firstRes.error;
+    if (finalError && /parent_product_id|product_type|unit_code|area_m2|floor_label|segment|total_units_count|map_unit_id|schema cache/i.test(finalError.message ?? "")) {
+      const noHierRes = await db
+        .from("products")
+        .select(useImage ? `${domainCols}, ${extendedColsWithImage}` : `${domainCols}, ${extendedCols}`)
+        .or(buildSharedDomainOrFilter(ctx.workspaceId, groupIds))
+        .order("sku", { ascending: true, nullsFirst: false })
+        .order("name")
+        .limit(1000);
+      finalData = noHierRes.data;
+      finalError = noHierRes.error;
+    }
     if (finalError && /image_url|schema cache/i.test(finalError.message ?? "")) {
       g.__nxProductsHas0055 = false;
       const fallbackRes = await db
@@ -154,6 +166,14 @@ export default async function ProductsPage() {
       documentation_url: (r.documentation_url as string | null) ?? null,
       image_url: (r.image_url as string | null) ?? null,
       status: r.status === "inactive" ? "inactive" : "active",
+      parent_product_id: (r.parent_product_id as string | null) ?? null,
+      product_type: (r.product_type as ProductRow["product_type"]) ?? (r.kind === "service" ? "service" : "product"),
+      unit_code: (r.unit_code as string | null) ?? null,
+      area_m2: r.area_m2 !== null && r.area_m2 !== undefined ? Number(r.area_m2) : null,
+      floor_label: (r.floor_label as string | null) ?? null,
+      segment: (r.segment as string | null) ?? null,
+      total_units_count: r.total_units_count !== null && r.total_units_count !== undefined ? Number(r.total_units_count) : null,
+      map_unit_id: (r.map_unit_id as string | null) ?? null,
     };
   });
 

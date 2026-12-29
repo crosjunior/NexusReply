@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import type { ProductType } from "@/lib/crm/products";
+import { EnterpriseCatalogPanel } from "@/components/crm/EnterpriseCatalogPanel";
 import { useRouter } from "next/navigation";
 import {
   Plus,
@@ -77,6 +79,14 @@ export interface ProductRow {
   documentation_url: string | null;
   image_url?: string | null;
   status: "active" | "inactive";
+  parent_product_id?: string | null;
+  product_type?: ProductType;
+  unit_code?: string | null;
+  area_m2?: number | null;
+  floor_label?: string | null;
+  segment?: string | null;
+  total_units_count?: number | null;
+  map_unit_id?: string | null;
 }
 
 export const RECURRENCE_LABELS: Record<string, string> = {
@@ -441,8 +451,41 @@ export function ProductsManager({
     });
   }
 
+  const [catalogMode, setCatalogMode] = useState<"enterprise" | "generic">(
+    () => (initial.some((i) => i.product_type === "enterprise" || i.product_type === "unit") ? "enterprise" : "generic"),
+  );
+
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-100 p-1 w-fit dark:border-gray-700 dark:bg-charcoal-950">
+        <button
+          type="button"
+          onClick={() => setCatalogMode("enterprise")}
+          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            catalogMode === "enterprise"
+              ? "bg-white text-navy-900 shadow-xs dark:bg-charcoal-800 dark:text-white"
+              : "text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          Empreendimentos & Lojas
+        </button>
+        <button
+          type="button"
+          onClick={() => setCatalogMode("generic")}
+          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            catalogMode === "generic"
+              ? "bg-white text-navy-900 shadow-xs dark:bg-charcoal-800 dark:text-white"
+              : "text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          Produtos & Serviços avulsos
+        </button>
+      </div>
+
+      {catalogMode === "enterprise" ? (
+        <EnterpriseCatalogPanel items={items} canCreate={canCreate} canEdit={canEdit} />
+      ) : (
+      <>
       {items.length > 0 && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <button
@@ -1019,6 +1062,8 @@ export function ProductsManager({
             );
           }}
         />
+      )}
+      </>
       )}
     </div>
   );

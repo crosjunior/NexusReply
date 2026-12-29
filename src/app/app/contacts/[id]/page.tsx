@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { UserRound, MessageSquare, Kanban, Ticket, Gauge, Mail, Phone } from "lucide-react";
-import { getCrmContext } from "@/lib/crm/context";
+import { UserRound, MessageSquare, Kanban, Ticket, Gauge, Mail, Phone, ArrowRightLeft } from "lucide-react";
+import { getCrmContext, canTransferContacts } from "@/lib/crm/context";
 import { admin } from "@/lib/supabase/admin";
 import { loadMembers } from "@/lib/crm/members";
 import { PageHeader, Badge, StatCard } from "@/components/ui/page";
 import { ContactCrmPanel } from "@/components/crm/ContactCrmPanel";
 import { RevokeWhatsappAccessButton } from "@/components/contacts/RevokeWhatsappAccessButton";
+import { ContactTransferTrigger } from "@/components/contacts/ContactTransferTrigger";
 import { ActivitiesManager, type ActivityRow } from "@/components/crm/ActivitiesManager";
 import { fmtDateTime, fmtMoney, LIFECYCLE_LABELS, PRIORITY_STYLES } from "@/lib/crm/format";
 import { STATUS_LABELS, type TicketStatus } from "@/lib/crm/sla";
@@ -21,7 +22,7 @@ export default async function Contact360Page({ params }: { params: Promise<{ id:
   const { data: contact } = await db.from("contacts").select("*").eq("id", id).eq("workspace_id", ctx.workspaceId).maybeSingle();
   if (!contact) notFound();
 
-  const [convRes, dealsRes, ticketsRes, actsRes, companiesRes, scoreRes, members] = await Promise.all([
+  const [convRes, dealsRes, ticketsRes, actsRes, companiesRes, scoreRes, members, transfersRes, wsMembersRes] = await Promise.all([
     db.from("conversations").select("id, status, channel, last_message_at").eq("contact_id", id).maybeSingle(),
     db.from("deals").select("id, title, value, status, pipeline_stages(name, color)").eq("contact_id", id).is("deleted_at", null).order("created_at", { ascending: false }),
     db.from("tickets").select("id, number, subject, priority, status, created_at").eq("contact_id", id).order("created_at", { ascending: false }),
@@ -34,7 +35,43 @@ export default async function Contact360Page({ params }: { params: Promise<{ id:
     db.from("companies").select("id, name, trade_name").eq("workspace_id", ctx.workspaceId).is("deleted_at", null).order("name").limit(500),
     db.from("lead_scores").select("priority_score, propensity, confidence_band, reason_codes, recommended_action, scored_at, top_bucket").eq("contact_id", id).order("scored_at", { ascending: false }).limit(1).maybeSingle(),
     loadMembers(ctx.workspaceId),
+    db
+      .from("contact_transfer_history")
+      .select("id, from_user_id, from_user_name, to_user_id, to_user_name, transferred_by_name, reason, moved_deals_count, moved_conversations_count, moved_activities_count, created_at")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("contact_id", id)
+      .order("created_at", { ascending: false })
+      .limit(30),
+    db
+      .from("workspace_members")
+      .select("user_id, display_name, email, job_title")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("status", "active")
+      .order("display_name", { ascending: true })
+      .limit(300),
   ]);
+
+  const transferHistory = transfersRes.error
+    ? []
+    : ((transfersRes.data ?? []) as Array<{
+        id: string;
+        from_user_id: string | null;
+        from_user_name: string | null;
+        to_user_name: string;
+        transferred_by_name: string;
+        reason: string;
+        moved_deals_count: number;
+        moved_conversations_count: number;
+        moved_activities_count: number;
+        created_at: string;
+      }>);
+  const transferMembers = (wsMembersRes.data ?? []) as Array<{
+    user_id: string;
+    display_name: string | null;
+    email: string | null;
+    job_title: string | null;
+  }>;
+  const allowTransfer = canTransferContacts(ctx);
 
   const conv = convRes.data;
   const { data: messages } = conv
@@ -55,9 +92,27 @@ export default async function Contact360Page({ params }: { params: Promise<{ id:
         description={[contact.job_title, company ? company.trade_name || company.name : contact.company, LIFECYCLE_LABELS[contact.lifecycle_stage] ?? contact.lifecycle_stage].filter(Boolean).join(" · ")}
         breadcrumb={[{ label: "CRM" }, { label: "Contatos", href: "/app/contacts" }, { label: display }]}
         actions={
-          conv ? (
-            <Link href="/app/inbox" className="btn-secondary text-xs"><MessageSquare className="h-4 w-4" /> Abrir conversa</Link>
-          ) : null
+          <div className="flex items-center gap-2">
+            {allowTransfer && (
+              <ContactTransferTrigger
+                contact={{
+                  id: contact.id,
+                  name: contact.name,
+                  username: contact.username,
+                  email: contact.email,
+                  phone_number: contact.phone_number,
+                  company: contact.company,
+                  owner_user_id: contact.owner_user_id,
+                  responsible: contact.responsible,
+                  lead_status: contact.lead_status,
+                }}
+                teamMembers={transferMembers}
+              />
+            )}
+            {conv ? (
+              <Link href="/app/inbox" className="btn-secondary text-xs"><MessageSquare className="h-4 w-4" /> Abrir conversa</Link>
+            ) : null}
+          </div>
         }
       />
 
@@ -170,6 +225,38 @@ export default async function Contact360Page({ params }: { params: Promise<{ id:
               )}
             </section>
           </div>
+
+          <section className="card p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+              <ArrowRightLeft className="h-4 w-4 text-brand-600" />
+              Histórico de transferências
+            </h2>
+            {transferHistory.length === 0 ? (
+              <p className="text-xs text-zinc-500">Nenhuma transferência registrada para este contato.</p>
+            ) : (
+              <ol className="space-y-2.5 text-xs">
+                {transferHistory.map((tr) => (
+                  <li key={tr.id} className="rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-zinc-900">
+                        {tr.from_user_name ? `${tr.from_user_name} → ` : "Atribuído para "}
+                        {tr.to_user_name}
+                      </span>
+                      <span className="text-[11px] text-zinc-500">{fmtDateTime(tr.created_at)}</span>
+                    </div>
+                    <p className="mt-1 text-zinc-700">
+                      <strong>Justificativa:</strong> {tr.reason}
+                    </p>
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      Realizado por <strong>{tr.transferred_by_name}</strong> · Movidos:{" "}
+                      {tr.moved_deals_count} negócio(s), {tr.moved_conversations_count} conversa(s),{" "}
+                      {tr.moved_activities_count} atividade(s).
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
 
           <section className="space-y-2">
             <h2 className="text-sm font-semibold">Atividades e notas</h2>

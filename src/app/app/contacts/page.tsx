@@ -1,5 +1,5 @@
 import { requireSession } from "@/lib/supabase/server";
-import { getCrmContext, isAdminUser } from "@/lib/crm/context";
+import { getCrmContext, isAdminUser, canTransferContacts } from "@/lib/crm/context";
 import { loadOwnershipOptionsForUser } from "@/lib/company/multi-company";
 import { workspaceRoleMembersCache } from "@/lib/cache/server-ttl";
 import { admin } from "@/lib/supabase/admin";
@@ -23,7 +23,7 @@ export default async function ContactsPage() {
       ? (workspaceRoleMembersCache.get(scopeIds[0]) as Array<TeamMemberOption & { status?: string }> | undefined)
       : undefined;
 
-  const [contactsRes, tplRes, waSenders, teamMembers, ownershipOptions] = await Promise.all([
+  const [contactsRes, tplRes, waSenders, teamMembers, ownershipOptions, wonDealsRes] = await Promise.all([
     (async () => {
       const res = await db
         .from("contacts")
@@ -67,8 +67,23 @@ export default async function ContactsPage() {
             return Array.from(byUser.values());
           }),
     loadOwnershipOptionsForUser(ctx),
+    db
+      .from("deals")
+      .select("contact_id")
+      .in("workspace_id", scopeIds)
+      .eq("status", "won")
+      .is("deleted_at", null)
+      .not("contact_id", "is", null)
+      .limit(2000),
   ]);
 
+  const wonContactIds = Array.from(
+    new Set(
+      ((wonDealsRes.data ?? []) as Array<{ contact_id: string | null }>)
+        .map((r) => r.contact_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
   const contacts = (contactsRes.data ?? []) as CrmContact[];
   const defaultResponsible = user.email?.split("@")[0] || "Equipe";
 
@@ -80,6 +95,8 @@ export default async function ContactsPage() {
       defaultResponsible={defaultResponsible}
       currentUserId={ctx.userId}
       isAdmin={isAdminUser(ctx)}
+      canTransfer={canTransferContacts(ctx)}
+      wonContactIds={wonContactIds}
       teamMembers={teamMembers}
       ownershipOptions={ownershipOptions}
       isWorkspaceMode={isWorkspaceMode}

@@ -212,6 +212,23 @@ export function getProfileAccessPolicy(
   return { key, ...PROFILE_ACCESS_RULES[key] };
 }
 
+/**
+ * Apenas Administrador, Diretor e Gerente Comercial podem transferir leads/contatos entre executivos.
+ */
+export function canTransferContacts(ctx: {
+  profile: string;
+  isSuperAdmin?: boolean;
+  isReadOnlyGroupViewer?: boolean;
+}): boolean {
+  if (ctx.isReadOnlyGroupViewer) return false;
+  return (
+    Boolean(ctx.isSuperAdmin) ||
+    ctx.profile === "administrador" ||
+    ctx.profile === "diretor" ||
+    ctx.profile === "gestor"
+  );
+}
+
 /** Retorna apenas as flags finas de ação permitidas para o perfil. */
 export function getProfileActionFlags(
   profile?: string | null,
@@ -244,7 +261,16 @@ export function isRouteAllowedForProfile(
   if (allowedHrefs.includes("*")) return true;
 
   const cleanPath = normalizeRoutePath(pathname);
-  if (cleanPath === "/app" || cleanPath === "/") return true;
+  if (
+    cleanPath === "/app" ||
+    cleanPath === "/" ||
+    cleanPath === "/app/profile" ||
+    cleanPath.startsWith("/app/profile/") ||
+    cleanPath === "/app/ajuda" ||
+    cleanPath.startsWith("/app/ajuda/")
+  ) {
+    return true;
+  }
 
   const allowedBasePaths = new Set(
     allowedHrefs

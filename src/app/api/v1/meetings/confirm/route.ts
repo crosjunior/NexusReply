@@ -5,6 +5,55 @@ import { getSessionContext } from "@/lib/supabase/server";
 import { normalizeBrandName, normalizePhoneE164 } from "@/lib/dashboard/roles";
 import { resolveMeetingRoutingDecision } from "@/lib/dashboard/meeting-routing";
 import { notify } from "@/lib/crm/audit";
+import {
+  buildPublicExecutiveCard,
+  type PublicExecutiveCard,
+} from "@/lib/meetings/executive-card";
+
+async function loadPublicExecutiveCard(
+  workspaceId: string,
+  userId: string,
+): Promise<PublicExecutiveCard | null> {
+  const db = admin();
+  const [memberRes, profRes] = await Promise.all([
+    db
+      .from("workspace_members")
+      .select("display_name, job_title, email")
+      .eq("workspace_id", workspaceId)
+      .eq("user_id", userId)
+      .maybeSingle(),
+    (async () => {
+      const r = await db
+        .from("user_profiles")
+        .select("full_name, job_title, department, avatar_url, bio, phone, email, public_profile_consent")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (!r.error) return r;
+      return db
+        .from("user_profiles")
+        .select("full_name, job_title, department, avatar_url, bio, phone, email")
+        .eq("user_id", userId)
+        .maybeSingle();
+    })(),
+  ]);
+
+  const prof = profRes.data as Record<string, unknown> | null;
+  const mem = memberRes.data as Record<string, unknown> | null;
+  const fullName = String(prof?.full_name || mem?.display_name || mem?.email || "").trim();
+  if (!fullName) return null;
+
+  return buildPublicExecutiveCard({
+    fullName,
+    jobTitle: (prof?.job_title as string | null) ?? (mem?.job_title as string | null) ?? null,
+    department: (prof?.department as string | null) ?? null,
+    avatarUrl: (prof?.avatar_url as string | null) ?? null,
+    bio: (prof?.bio as string | null) ?? null,
+    phone: (prof?.phone as string | null) ?? null,
+    email: (prof?.email as string | null) ?? (mem?.email as string | null) ?? null,
+    publicProfileConsent:
+      typeof prof?.public_profile_consent === "boolean" ? prof.public_profile_consent : false,
+  });
+}
 
 export const dynamic = "force-dynamic";
 
@@ -112,18 +161,33 @@ export async function GET(req: NextRequest) {
   }
 
   const db = admin();
-  const { data } = await db
-    .from("crmv2_brand_assignments")
-    .select("brand_name")
-    .eq("workspace_id", workspaceId)
-    .eq("is_active", true)
-    .order("brand_name", { ascending: true })
-    .limit(150);
+  const meetingIdParam = url.searchParams.get("meeting_id") || undefined;
+  const [{ data }, meetingRes] = await Promise.all([
+    db
+      .from("crmv2_brand_assignments")
+      .select("brand_name")
+      .eq("workspace_id", workspaceId)
+      .eq("is_active", true)
+      .order("brand_name", { ascending: true })
+      .limit(150),
+    meetingIdParam
+      ? db
+          .from("crmv2_meetings")
+          .select("assigned_user_id")
+          .eq("id", meetingIdParam)
+          .eq("workspace_id", workspaceId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  const assignedId = (meetingRes.data as { assigned_user_id?: string | null } | null)?.assigned_user_id;
+  const executive = assignedId ? await loadPublicExecutiveCard(workspaceId, assignedId) : null;
 
   return NextResponse.json({
     ok: true,
     workspace_id: workspaceId,
     brands: (data ?? []).map((r) => String(r.brand_name)),
+    executive,
   });
 }
 
@@ -371,6 +435,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const executive = decision.assignedUserId
+      ? await loadPublicExecutiveCard(workspaceId, decision.assignedUserId)
+      : null;
+
     return NextResponse.json({
       ok: true,
       meeting: {
@@ -383,6 +451,8 @@ export async function POST(req: NextRequest) {
         assigned_user_id: decision.assignedUserId,
         sla_assign_due_at: decision.slaAssignDueAt,
         tag_label: decision.tagLabel,
+        scheduled_at: meetingRecord.scheduled_at,
+        executive,
       },
     });
   } catch (err) {

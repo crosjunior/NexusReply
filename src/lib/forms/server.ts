@@ -588,7 +588,9 @@ export async function submitFormSubmission(opts: {
     };
   }
 
-  // 3. Salva ou finaliza crm_form_submissions
+  // 3. Salva ou finaliza crm_form_submissions (com snapshot de versão das perguntas)
+  const formVersion = Number(opts.form.version ?? 1);
+  const fieldsSnapshot = opts.form.fields;
   let submissionId = opts.submissionId || null;
   if (submissionId) {
     const { data: prev } = await db
@@ -601,51 +603,67 @@ export async function submitFormSubmission(opts: {
       0,
       Math.round((now.getTime() - new Date(startRef).getTime()) / 1000),
     );
-    await db
+    const updBase = {
+      contact_id: contactId,
+      meeting_id: meetingResult?.id || null,
+      status: "completed",
+      answers: opts.answers,
+      completed_at: nowIso,
+      duration_seconds: durationSec,
+      metadata: {
+        meeting_route: meetingResult?.route ?? null,
+        tag_label: meetingResult?.tag_label ?? null,
+        email_sent_to: meetingResult?.email_sent_to ?? [],
+      },
+      updated_at: nowIso,
+    };
+    const updWithSnap = await db
       .from("crm_form_submissions")
-      .update({
-        contact_id: contactId,
-        meeting_id: meetingResult?.id || null,
-        status: "completed",
-        answers: opts.answers,
-        completed_at: nowIso,
-        duration_seconds: durationSec,
-        metadata: {
-          meeting_route: meetingResult?.route ?? null,
-          tag_label: meetingResult?.tag_label ?? null,
-          email_sent_to: meetingResult?.email_sent_to ?? [],
-        },
-        updated_at: nowIso,
-      })
+      .update({ ...updBase, form_version: formVersion, fields_snapshot: fieldsSnapshot })
       .eq("id", submissionId)
       .eq("workspace_id", opts.form.workspace_id);
+    if (updWithSnap.error && /form_version|fields_snapshot|schema cache/i.test(updWithSnap.error.message ?? "")) {
+      await db
+        .from("crm_form_submissions")
+        .update(updBase)
+        .eq("id", submissionId)
+        .eq("workspace_id", opts.form.workspace_id);
+    }
   } else {
-    const { data: inserted } = await db
+    const insBase = {
+      workspace_id: opts.form.workspace_id,
+      form_id: opts.form.id,
+      contact_id: contactId,
+      conversation_id: opts.conversationId || null,
+      meeting_id: meetingResult?.id || null,
+      channel: opts.channel,
+      channel_account_id: opts.channelAccountId || null,
+      delivery_mode: opts.deliveryMode,
+      trigger_key: opts.triggerKey || "direct",
+      status: "completed",
+      answers: opts.answers,
+      sent_at: nowIso,
+      started_at: nowIso,
+      completed_at: nowIso,
+      duration_seconds: 0,
+      metadata: {
+        meeting_route: meetingResult?.route ?? null,
+        tag_label: meetingResult?.tag_label ?? null,
+        email_sent_to: meetingResult?.email_sent_to ?? [],
+      },
+    };
+    let { data: inserted, error: insErr } = await db
       .from("crm_form_submissions")
-      .insert({
-        workspace_id: opts.form.workspace_id,
-        form_id: opts.form.id,
-        contact_id: contactId,
-        conversation_id: opts.conversationId || null,
-        meeting_id: meetingResult?.id || null,
-        channel: opts.channel,
-        channel_account_id: opts.channelAccountId || null,
-        delivery_mode: opts.deliveryMode,
-        trigger_key: opts.triggerKey || "direct",
-        status: "completed",
-        answers: opts.answers,
-        sent_at: nowIso,
-        started_at: nowIso,
-        completed_at: nowIso,
-        duration_seconds: 0,
-        metadata: {
-          meeting_route: meetingResult?.route ?? null,
-          tag_label: meetingResult?.tag_label ?? null,
-          email_sent_to: meetingResult?.email_sent_to ?? [],
-        },
-      })
+      .insert({ ...insBase, form_version: formVersion, fields_snapshot: fieldsSnapshot })
       .select("id")
       .single();
+    if (insErr && /form_version|fields_snapshot|schema cache/i.test(insErr.message ?? "")) {
+      ({ data: inserted } = await db
+        .from("crm_form_submissions")
+        .insert(insBase)
+        .select("id")
+        .single());
+    }
     submissionId = inserted ? String(inserted.id) : "";
   }
 

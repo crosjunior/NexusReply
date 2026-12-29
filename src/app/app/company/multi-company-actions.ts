@@ -205,6 +205,8 @@ export async function saveUserProfileAction(input: {
   address_neighborhood?: string;
   address_city?: string;
   address_state?: string;
+  public_profile_consent?: boolean;
+  mark_profile_completed?: boolean;
 }): Promise<ActionResult> {
   try {
     const ctx = await getCrmContext();
@@ -226,6 +228,7 @@ export async function saveUserProfileAction(input: {
     }
 
     const db = admin();
+    const nowIso = new Date().toISOString();
     const basePayload = {
       user_id: ctx.userId,
       full_name: fullName,
@@ -236,7 +239,7 @@ export async function saveUserProfileAction(input: {
       avatar_url: input.avatar_url?.trim() || null,
       bio: input.bio?.trim() || null,
       phone: input.phone?.trim() || null,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     };
 
     const extendedFields = {
@@ -250,26 +253,45 @@ export async function saveUserProfileAction(input: {
       address_state: input.address_state?.trim().toUpperCase().slice(0, 2) || null,
     };
 
-    const withAllExtended = await db.from("user_profiles").upsert({
+    const consentFields: Record<string, unknown> = {};
+    if (typeof input.public_profile_consent === "boolean") {
+      consentFields.public_profile_consent = input.public_profile_consent;
+      consentFields.public_profile_consent_at = input.public_profile_consent ? nowIso : null;
+    }
+    const isCoreComplete = Boolean(fullName && input.job_title?.trim() && input.phone?.trim());
+    if (input.mark_profile_completed || isCoreComplete) {
+      consentFields.profile_completed_at = nowIso;
+    }
+
+    const with0072 = await db.from("user_profiles").upsert({
       ...basePayload,
       manager_user_id: input.manager_user_id?.trim() || null,
       default_entry_mode: cleanEntryMode,
       ...extendedFields,
+      ...consentFields,
     });
-    if (withAllExtended.error) {
-      const withAll = await db.from("user_profiles").upsert({
+    if (with0072.error) {
+      const withAllExtended = await db.from("user_profiles").upsert({
         ...basePayload,
         manager_user_id: input.manager_user_id?.trim() || null,
         default_entry_mode: cleanEntryMode,
+        ...extendedFields,
       });
-      if (withAll.error) {
-        const withManager = await db.from("user_profiles").upsert({
+      if (withAllExtended.error) {
+        const withAll = await db.from("user_profiles").upsert({
           ...basePayload,
           manager_user_id: input.manager_user_id?.trim() || null,
+          default_entry_mode: cleanEntryMode,
         });
-        if (withManager.error) {
-          const fallback = await db.from("user_profiles").upsert(basePayload);
-          if (fallback.error) throw fallback.error;
+        if (withAll.error) {
+          const withManager = await db.from("user_profiles").upsert({
+            ...basePayload,
+            manager_user_id: input.manager_user_id?.trim() || null,
+          });
+          if (withManager.error) {
+            const fallback = await db.from("user_profiles").upsert(basePayload);
+            if (fallback.error) throw fallback.error;
+          }
         }
       }
     }
@@ -282,10 +304,30 @@ export async function saveUserProfileAction(input: {
           ...prevMeta,
           default_entry_mode: cleanEntryMode,
           ...extendedFields,
+          ...consentFields,
         },
       });
     } catch {
       // Metadata é redundância de compatibilidade; nunca bloqueia o salvamento do perfil
+    }
+
+    if (typeof input.public_profile_consent === "boolean") {
+      await db
+        .from("audit_logs")
+        .insert({
+          workspace_id: ctx.workspaceId,
+          actor_user_id: ctx.userId,
+          actor_email: ctx.userEmail,
+          action: input.public_profile_consent
+            ? "user.public_profile_consent_granted"
+            : "user.public_profile_consent_revoked",
+          entity: "user_profile",
+          entity_id: ctx.userId,
+          summary: input.public_profile_consent
+            ? `${fullName} autorizou exibição pública do perfil em confirmações de agendamento.`
+            : `${fullName} revogou exibição pública do perfil em confirmações de agendamento.`,
+        })
+        .then(() => undefined, () => undefined);
     }
 
     // Atualiza também display_name e job_title nos vínculos ativos de workspace_members
@@ -294,12 +336,126 @@ export async function saveUserProfileAction(input: {
       .update({
         display_name: fullName,
         job_title: input.job_title?.trim() || null,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq("user_id", ctx.userId);
 
     invalidateUserCompanyCache(ctx.userId);
+    revalidatePath("/app/profile");
     revalidatePath("/app/company");
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function acceptFirstLoginTermsAction(input: {
+  termsVersion: string;
+  publicProfileConsent: boolean;
+}): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    const db = admin();
+    const nowIso = new Date().toISOString();
+    const version = input.termsVersion?.trim() || "2026-12-v1";
+
+    const upd = await db
+      .from("user_profiles")
+      .upsert({
+        user_id: ctx.userId,
+        full_name: ctx.userEmail.split("@")[0] || "Usuário",
+        email: ctx.userEmail,
+        terms_accepted_at: nowIso,
+        terms_version: version,
+        public_profile_consent: Boolean(input.publicProfileConsent),
+        public_profile_consent_at: input.publicProfileConsent ? nowIso : null,
+        updated_at: nowIso,
+      }, { onConflict: "user_id" });
+
+    if (upd.error) {
+      // Fallback caso o registro já exista e o upsert falhe apenas por constraint/schema antigo
+      const patchRes = await db
+        .from("user_profiles")
+        .update({
+          terms_accepted_at: nowIso,
+          terms_version: version,
+          public_profile_consent: Boolean(input.publicProfileConsent),
+          public_profile_consent_at: input.publicProfileConsent ? nowIso : null,
+          updated_at: nowIso,
+        })
+        .eq("user_id", ctx.userId);
+      if (patchRes.error && !/column .* does not exist|schema cache/i.test(patchRes.error.message ?? "")) {
+        throw patchRes.error;
+      }
+    }
+
+    try {
+      const { data: userRes } = await db.auth.admin.getUserById(ctx.userId);
+      const prevMeta = (userRes?.user?.user_metadata as Record<string, unknown> | undefined) ?? {};
+      await db.auth.admin.updateUserById(ctx.userId, {
+        user_metadata: {
+          ...prevMeta,
+          terms_accepted_at: nowIso,
+          terms_version: version,
+          public_profile_consent: Boolean(input.publicProfileConsent),
+          public_profile_consent_at: input.publicProfileConsent ? nowIso : null,
+        },
+      });
+    } catch {
+      // Metadata é redundância de compatibilidade
+    }
+
+    await db
+      .from("audit_logs")
+      .insert({
+        workspace_id: ctx.workspaceId,
+        actor_user_id: ctx.userId,
+        actor_email: ctx.userEmail,
+        action: "user.terms_accepted",
+        entity: "user_profile",
+        entity_id: ctx.userId,
+        summary: `Aceite dos termos (${version}) no primeiro acesso · Consentimento de perfil público: ${input.publicProfileConsent ? "Sim" : "Não"}`,
+        after: {
+          terms_version: version,
+          terms_accepted_at: nowIso,
+          public_profile_consent: Boolean(input.publicProfileConsent),
+        },
+      })
+      .then(() => undefined, () => undefined);
+
+    invalidateUserCompanyCache(ctx.userId);
+    revalidatePath("/app/profile");
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function completeOnboardingTourAction(): Promise<ActionResult> {
+  try {
+    const ctx = await getCrmContext();
+    const db = admin();
+    const nowIso = new Date().toISOString();
+
+    await db
+      .from("user_profiles")
+      .update({ onboarding_tour_completed_at: nowIso, updated_at: nowIso })
+      .eq("user_id", ctx.userId)
+      .then(() => undefined, () => undefined);
+
+    try {
+      const { data: userRes } = await db.auth.admin.getUserById(ctx.userId);
+      const prevMeta = (userRes?.user?.user_metadata as Record<string, unknown> | undefined) ?? {};
+      await db.auth.admin.updateUserById(ctx.userId, {
+        user_metadata: { ...prevMeta, onboarding_tour_completed_at: nowIso },
+      });
+    } catch {
+      // compatibilidade
+    }
+
+    invalidateUserCompanyCache(ctx.userId);
     revalidatePath("/app", "layout");
     return { ok: true };
   } catch (err) {

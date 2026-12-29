@@ -315,32 +315,44 @@ export async function loadUserProfile(
   const db = admin();
   try {
     let data: Record<string, unknown> | null = null;
-    const extFull = await db
+    const ext0072 = await db
       .from("user_profiles")
       .select(
-        "user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone, manager_user_id, default_entry_mode, cpf, address_cep, address_street, address_number, address_complement, address_neighborhood, address_city, address_state",
+        "user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone, manager_user_id, default_entry_mode, cpf, address_cep, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, terms_accepted_at, terms_version, public_profile_consent, public_profile_consent_at, profile_completed_at, onboarding_tour_completed_at",
       )
       .eq("user_id", userId)
       .maybeSingle();
 
-    if (!extFull.error) {
-      data = extFull.data as Record<string, unknown> | null;
+    if (!ext0072.error) {
+      data = ext0072.data as Record<string, unknown> | null;
     } else {
-      const ext = await db
+      const extFull = await db
         .from("user_profiles")
-        .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone, manager_user_id, default_entry_mode")
+        .select(
+          "user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone, manager_user_id, default_entry_mode, cpf, address_cep, address_street, address_number, address_complement, address_neighborhood, address_city, address_state",
+        )
         .eq("user_id", userId)
         .maybeSingle();
 
-      if (!ext.error) {
-        data = ext.data as Record<string, unknown> | null;
+      if (!extFull.error) {
+        data = extFull.data as Record<string, unknown> | null;
       } else {
-        const base = await db
+        const ext = await db
           .from("user_profiles")
-          .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone")
+          .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone, manager_user_id, default_entry_mode")
           .eq("user_id", userId)
           .maybeSingle();
-        data = base.data as Record<string, unknown> | null;
+
+        if (!ext.error) {
+          data = ext.data as Record<string, unknown> | null;
+        } else {
+          const base = await db
+            .from("user_profiles")
+            .select("user_id, full_name, email, company_name, job_title, department, avatar_url, bio, phone")
+            .eq("user_id", userId)
+            .maybeSingle();
+          data = base.data as Record<string, unknown> | null;
+        }
       }
     }
 

@@ -647,17 +647,14 @@ export function TopBar({
               )}
 
               <div className="space-y-0.5 p-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    setProfileModalOpen(true);
-                  }}
+                <Link
+                  href={toTenantHref("/app/profile", activeSlug)}
+                  onClick={() => setUserMenuOpen(false)}
                   className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
                 >
                   <UserCircle className="h-4 w-4 text-brand-500 dark:text-cyan-electric" />
-                  <span>Perfil</span>
-                </button>
+                  <span>Meu Perfil</span>
+                </Link>
                 <button
                   type="button"
                   onClick={() => {

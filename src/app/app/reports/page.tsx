@@ -14,6 +14,10 @@ import {
 } from "@/lib/crm/agent-analytics";
 import { loadWorkspaceActiveChannels } from "@/lib/channels/active-channels";
 import { BarList, Badge, PageHeader, StatCard } from "@/components/ui/page";
+import {
+  CommercialPerformancePanel,
+  type CommercialPerformanceData,
+} from "@/components/reports/CommercialPerformancePanel";
 
 export const dynamic = "force-dynamic";
 
@@ -68,9 +72,17 @@ export default async function ReportsPage({
     queues?: Array<{ id: string; name: string }>;
   };
 
-  // Onda única: 1 RPC agregada server-side + 1 query de conversas do período + canais ativos
-  const [rpcRes, convsRes, activeChInfo] = await Promise.all([
+  // Onda única: RPC agregada de relatórios + RPC de performance comercial (RBAC) + conversas + canais ativos
+  const [rpcRes, perfRpcRes, convsRes, activeChInfo] = await Promise.all([
     db.rpc("get_reports_summary", { p_workspace_ids: scopeIds, p_since: sinceIso }),
+    db.rpc("get_commercial_performance_report", {
+      p_workspace_ids: scopeIds,
+      p_user_id: ctx.userId,
+      p_role: ctx.isSuperAdmin ? "administrador" : ctx.profile,
+      p_from: sinceIso,
+      p_to: new Date().toISOString(),
+      p_pipeline_id: null,
+    }),
     db
       .from("conversations")
       .select("id, channel, status, queue_id, conv_tags, last_message_preview, created_at, last_message_at, topic, first_inbound_at, first_response_at, resolved_at, human_handoff, reopen_count")
@@ -79,6 +91,115 @@ export default async function ReportsPage({
       .limit(1000),
     loadWorkspaceActiveChannels(ctx.workspaceId),
   ]);
+
+  let commercialPerformance: CommercialPerformanceData | null =
+    !perfRpcRes.error && perfRpcRes.data && typeof perfRpcRes.data === "object"
+      ? (perfRpcRes.data as CommercialPerformanceData)
+      : null;
+
+  // Fallback TypeScript caso a migration 0076 ainda não esteja aplicada no banco
+  if (!commercialPerformance) {
+    const roleNorm = (ctx.isSuperAdmin ? "administrador" : ctx.profile).toLowerCase();
+    const scopeMode: CommercialPerformanceData["scope_mode"] =
+      roleNorm === "administrador" || roleNorm === "diretor"
+        ? "all"
+        : roleNorm === "gestor" || roleNorm === "supervisor" || roleNorm === "coordenador"
+          ? "team"
+          : "self";
+    const [memRes, dealsFbRes, actsFbRes, stagesFbRes] = await Promise.all([
+      db.from("workspace_members").select("user_id, display_name, email, job_title").in("workspace_id", scopeIds).eq("status", "active").limit(200),
+      db.from("deals").select("id, owner_user_id, stage_id, status, value, created_at, updated_at, closed_at").in("workspace_id", scopeIds).is("deleted_at", null).gte("created_at", sinceIso).limit(2000),
+      db.from("activities").select("owner_user_id, type").in("workspace_id", scopeIds).in("type", ["call", "meeting", "message", "email"]).gte("created_at", sinceIso).limit(3000),
+      db.from("pipeline_stages").select("id, name, color, position, is_won, is_lost, pipeline_id, pipelines!inner(workspace_id)").in("pipelines.workspace_id", scopeIds).order("position", { ascending: true }).limit(50),
+    ]);
+    const allowedSet = scopeMode === "self" ? new Set([ctx.userId]) : null;
+    const rawDeals = ((dealsFbRes.data ?? []) as Array<{ id: string; owner_user_id: string | null; stage_id: string | null; status: string; value: number | null; created_at: string; updated_at: string; closed_at: string | null }>).filter((d) => !allowedSet || (d.owner_user_id && allowedSet.has(d.owner_user_id)));
+    const rawActs = ((actsFbRes.data ?? []) as Array<{ owner_user_id: string | null }>).filter((a) => !allowedSet || (a.owner_user_id && allowedSet.has(a.owner_user_id)));
+    const byUser = new Map<string, { name: string; job_title: string | null; won: number; open: number; lost: number; wonVal: number; openVal: number; prospects: number; cycleSum: number }>();
+    for (const m of (memRes.data ?? []) as Array<{ user_id: string; display_name: string | null; email: string | null; job_title: string | null }>) {
+      if (allowedSet && !allowedSet.has(m.user_id)) continue;
+      if (!byUser.has(m.user_id)) {
+        byUser.set(m.user_id, { name: m.display_name || m.email || "Profissional", job_title: m.job_title, won: 0, open: 0, lost: 0, wonVal: 0, openVal: 0, prospects: 0, cycleSum: 0 });
+      }
+    }
+    for (const d of rawDeals) {
+      if (!d.owner_user_id) continue;
+      const entry = byUser.get(d.owner_user_id);
+      if (!entry) continue;
+      const v = Number(d.value) || 0;
+      if (d.status === "won") {
+        entry.won += 1;
+        entry.wonVal += v;
+        const days = Math.max(0, (new Date(d.closed_at || d.updated_at).getTime() - new Date(d.created_at).getTime()) / 86_400_000);
+        entry.cycleSum += days;
+      } else if (d.status === "lost") {
+        entry.lost += 1;
+      } else {
+        entry.open += 1;
+        entry.openVal += v;
+      }
+    }
+    for (const a of rawActs) {
+      if (a.owner_user_id && byUser.has(a.owner_user_id)) byUser.get(a.owner_user_id)!.prospects += 1;
+    }
+    const ranking = Array.from(byUser.entries()).map(([user_id, s]) => {
+      const total = s.won + s.open + s.lost;
+      return {
+        user_id,
+        name: s.name,
+        avatar_url: null,
+        job_title: s.job_title,
+        signed_contracts: s.won,
+        prospecting_count: s.prospects,
+        open_deals: s.open,
+        lost_deals: s.lost,
+        won_value: s.wonVal,
+        open_value: s.openVal,
+        avg_cycle_days: s.won > 0 ? Number((s.cycleSum / s.won).toFixed(1)) : 0,
+        conversion_pct: total > 0 ? Number(((s.won / total) * 100).toFixed(1)) : 0,
+      };
+    });
+    const stagesRaw = (stagesFbRes.data ?? []) as Array<{ id: string; name: string; color: string | null; position: number; is_won: boolean | null; is_lost: boolean | null }>;
+    const stageCounts = new Map<string, { count: number; value: number }>();
+    for (const d of rawDeals) {
+      if (!d.stage_id) continue;
+      const cur = stageCounts.get(d.stage_id) ?? { count: 0, value: 0 };
+      cur.count += 1;
+      cur.value += Number(d.value) || 0;
+      stageCounts.set(d.stage_id, cur);
+    }
+    commercialPerformance = {
+      scope_mode: scopeMode,
+      ranking,
+      status_breakdown: {
+        open_count: rawDeals.filter((d) => d.status === "open").length,
+        open_value: rawDeals.filter((d) => d.status === "open").reduce((s, d) => s + (Number(d.value) || 0), 0),
+        won_count: rawDeals.filter((d) => d.status === "won").length,
+        won_value: rawDeals.filter((d) => d.status === "won").reduce((s, d) => s + (Number(d.value) || 0), 0),
+        lost_count: rawDeals.filter((d) => d.status === "lost").length,
+        lost_value: rawDeals.filter((d) => d.status === "lost").reduce((s, d) => s + (Number(d.value) || 0), 0),
+        total_count: rawDeals.length,
+      },
+      funnel_evolution: stagesRaw.map((st) => {
+        const agg = stageCounts.get(st.id) ?? { count: 0, value: 0 };
+        return {
+          stage_id: st.id,
+          name: st.name,
+          color: st.color || "#3B82F6",
+          position: st.position,
+          is_won: Boolean(st.is_won),
+          is_lost: Boolean(st.is_lost),
+          entered_count: agg.count,
+          current_count: agg.count,
+          current_value: agg.value,
+          avg_days: 0,
+          median_days: 0,
+          conversion_to_next_pct: null,
+          is_bottleneck: false,
+        };
+      }),
+    };
+  }
 
   let openDealsCount = 0;
   let wonDealsCount = 0;
@@ -352,6 +473,10 @@ export default async function ReportsPage({
           </div>
         }
       />
+
+      {commercialPerformance && (areaFilter === "all" || areaFilter === "commercial") && (
+        <CommercialPerformancePanel data={commercialPerformance} />
+      )}
 
       {/* Filtros por Módulo / Área, Período e Canal */}
       <div className="flex flex-wrap items-center justify-between gap-3">

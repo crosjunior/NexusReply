@@ -6,6 +6,159 @@ import type {
   FormFieldDef,
 } from "./types";
 
+export interface QuestionResultDistribution {
+  fieldKey: string;
+  label: string;
+  type: FormFieldDef["type"];
+  totalResponses: number;
+  options: Array<{ option: string; count: number; pct: number }>;
+}
+
+/**
+ * Calcula a distribuição percentual das respostas para perguntas de escolha,
+ * seleção, booleano e escala.
+ */
+export function aggregateFormQuestionResults(
+  fields: FormFieldDef[],
+  submissions: Array<{ status?: string; answers: Record<string, string | string[] | boolean | number> }>,
+): QuestionResultDistribution[] {
+  const aggregableTypes = new Set<FormFieldDef["type"]>([
+    "single_choice",
+    "multi_choice",
+    "select",
+    "boolean",
+    "scale",
+  ]);
+  const completed = submissions.filter((s) => !s.status || s.status === "completed");
+
+  return fields
+    .filter((f) => aggregableTypes.has(f.type))
+    .map((f) => {
+      const counts = new Map<string, number>();
+      let total = 0;
+
+      for (const sub of completed) {
+        const raw = sub.answers?.[f.key];
+        if (raw === undefined || raw === null || raw === "") continue;
+        total += 1;
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            const label = String(item).trim();
+            if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+          }
+        } else if (typeof raw === "boolean") {
+          const label = raw ? "Sim" : "Não";
+          counts.set(label, (counts.get(label) ?? 0) + 1);
+        } else {
+          const label = String(raw).trim();
+          if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+        }
+      }
+
+      const options = Array.from(counts.entries())
+        .map(([option, count]) => ({
+          option,
+          count,
+          pct: total > 0 ? Math.round((count / total) * 100) : 0,
+        }))
+        .sort((a, b) => b.count - a.count || a.option.localeCompare(b.option, "pt-BR"));
+
+      return {
+        fieldKey: f.key,
+        label: f.label,
+        type: f.type,
+        totalResponses: total,
+        options,
+      };
+    });
+}
+
+/**
+ * Template pronto: Confirmação de Reunião Comercial (Franquia & Expansão).
+ */
+export function buildFranchiseExpansionTemplateFields(): FormFieldDef[] {
+  return [
+    {
+      id: "tpl_full_name",
+      key: "full_name",
+      label: "Nome completo",
+      type: "short_text",
+      required: true,
+      crm_mapping: "contact.name",
+    },
+    {
+      id: "tpl_email",
+      key: "email",
+      label: "E-mail corporativo",
+      type: "email",
+      required: true,
+      crm_mapping: "contact.email",
+    },
+    {
+      id: "tpl_phone",
+      key: "phone",
+      label: "WhatsApp / Telefone",
+      type: "phone",
+      required: true,
+      crm_mapping: "contact.phone_number",
+    },
+    {
+      id: "tpl_franchise_profile",
+      key: "franchise_profile",
+      label: "Qual é o seu perfil comercial?",
+      type: "single_choice",
+      required: true,
+      options: [
+        "Marca própria / operação independente",
+        "Quero ser franqueado (busco uma franquia)",
+        "Já sou franqueado e busco expansão",
+        "Franqueadora (expansão direta da rede)",
+      ],
+    },
+    {
+      id: "tpl_brand_name",
+      key: "brand_name",
+      label: "Qual é a marca ou rede?",
+      type: "brand_autocomplete",
+      required: false,
+      crm_mapping: "meeting.brand_name",
+      conditional: {
+        depends_on_key: "franchise_profile",
+        operator: "not_equals",
+        value: "Quero ser franqueado (busco uma franquia)",
+      },
+    },
+    {
+      id: "tpl_units_count",
+      key: "existing_units_count",
+      label: "Quantas unidades já opera atualmente?",
+      type: "number",
+      required: false,
+      conditional: {
+        depends_on_key: "franchise_profile",
+        operator: "equals",
+        value: "Já sou franqueado e busco expansão",
+      },
+    },
+    {
+      id: "tpl_segment",
+      key: "interest_segment",
+      label: "Segmento de interesse",
+      type: "select",
+      required: true,
+      options: ["Alimentação", "Moda", "Serviços", "Beleza & Saúde", "Tecnologia", "Lazer", "Outro"],
+    },
+    {
+      id: "tpl_desired_area",
+      key: "desired_area_m2",
+      label: "Metragem estimada (m²)",
+      type: "short_text",
+      required: false,
+      placeholder: "Ex.: 40 a 80 m²",
+    },
+  ];
+}
+
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const BR_DATETIME_RE =
   /(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s*(?:[aà]s|,|-)?\s*(\d{1,2})(?::(\d{2})|h(\d{2})?)?)?/i;
