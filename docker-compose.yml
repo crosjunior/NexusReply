@@ -1,5 +1,7 @@
-# ReplyFlow na VPS: app (Next.js) + worker
+# NexusCRM na VPS: app (Next.js) + worker
 # Nginx Proxy Manager (OpenResty) gerencia SSL/roteamento externo para porta 3001
+name: nexuscrm
+
 services:
   app:
     build:
@@ -8,7 +10,7 @@ services:
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
         NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
         NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
-    image: replyflow:latest
+    image: nexuscrm:latest
     ports:
       - "3001:3000"
     env_file: .env
@@ -16,7 +18,7 @@ services:
     networks: [web, supabase]
 
   worker:
-    image: replyflow:latest
+    image: nexuscrm:latest
     depends_on: [app]
     env_file: .env
     command: ["node", "dist/worker.mjs"]

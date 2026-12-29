@@ -96,8 +96,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - **Nome oficial do produto:** **NexusCRM** (o nome `nexusreplay` / `NexusReply` é antigo; o repositório/diretório ainda usa o nome legado).
 - **Servidor de produção (AWS EC2):** `i-01da7492f7f1b1f72` (região `us-east-1`, acesso via AWS SSM).
 - **SSM ID de referência:** `261c0d65-f4c2-4629-81a1-2c0ef2bb45a3`.
-- **Diretório da aplicação na EC2:** `/opt/replyflow` (containers `replyflow-app-1` e `replyflow-worker-1`; script de atualização: `/opt/replyflow/deploy/update.sh`).
+- **Diretório da aplicação na EC2:** `/opt/replyflow` (containers `nexuscrm-app-1` e `nexuscrm-worker-1`; projeto Docker Compose `nexuscrm`).
 - **Banco de dados de produção:** `db-replay.nexusia.work` / container Docker **`nr-supabase-db`** na EC2 `i-01da7492f7f1b1f72`.
-- **URL de saúde:** `https://app.nexusia.work/api/health`.
+- **URL de saúde:** `https://crm.nexusia.work/api/health`.
 - **NÃO utilizar** o antigo projeto Supabase Cloud (`mbitkbgpkkrbilrdwawq`) nem a VM Google Cloud `nexus-crm` (`34.95.194.233`, que hospeda o `nexuscfo` em `/opt/nexuscrm`).
 
