@@ -240,13 +240,20 @@ describe("P3 Inbox actions, worker e automações", () => {
         return chain;
       }
       if (table === "conversations") {
+        const convRow = {
+          id: "conv-w1",
+          workspace_id: "ws-w1",
+          contact_id: "c-worker-opt",
+          status: "bot",
+          bot_paused_until: null,
+        };
         const chain = {
           select: () => chain,
           eq: () => chain,
-          single: async () => ({
-            data: { id: "conv-w1", workspace_id: "ws-w1", contact_id: "c-worker-opt", status: "bot", bot_paused_until: null },
-            error: null,
-          }),
+          order: () => chain,
+          limit: () => chain,
+          maybeSingle: async () => ({ data: convRow, error: null }),
+          single: async () => ({ data: convRow, error: null }),
         };
         return chain;
       }

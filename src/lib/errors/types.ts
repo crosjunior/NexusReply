@@ -139,20 +139,35 @@ export interface ErrorForensicContext {
   screenData?: Record<string, unknown> | null;
   collections?: string[] | null;
   logs?: string | string[] | null;
+  stack?: string | null;
 }
 
 const SENSITIVE_KEY_RE =
-  /pass|senha|secret|token|apikey|api_key|authorization|cookie|credit|card|cvv|cpf|cnpj|private_key/i;
+  /pass(word)?|senha|secret|token|apikey|api_key|authorization|cookie|credit|card|cartao|cvv|cpf|cnpj|private_key|service_role|access_token|refresh_token|jwt|bearer/i;
+
+const CPF_INLINE_RE = /(?<!\d)(\d{3})\.?(\d{3})\.?(\d{3})-?(\d{2})(?!\d)/g;
+const JWT_INLINE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const BEARER_INLINE_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{10,}\b/gi;
+const API_KEY_INLINE_RE = /\b(?:sb_secret_|re_|sk-)[A-Za-z0-9_-]{12,}\b/g;
+
+export function sanitizeLogText(text: string, maxLen = 4000): string {
+  const redacted = text
+    .replace(JWT_INLINE_RE, "[REDACTED_JWT]")
+    .replace(BEARER_INLINE_RE, "Bearer [REDACTED_TOKEN]")
+    .replace(API_KEY_INLINE_RE, "[REDACTED_KEY]")
+    .replace(CPF_INLINE_RE, "***.$2.$3-**");
+  return redacted.length > maxLen ? `${redacted.slice(0, maxLen)}…` : redacted;
+}
 
 export function sanitizeForensicData(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
-    return value.length > 500 ? `${value.slice(0, 500)}…` : value;
+    return sanitizeLogText(value, 500);
   }
   if (typeof value === "number" || typeof value === "boolean") return value;
-  if (depth >= 3) return "[truncated]";
+  if (depth >= 6) return "[MAX_DEPTH]";
   if (Array.isArray(value)) {
-    return value.slice(0, 20).map((item) => sanitizeForensicData(item, depth + 1));
+    return value.slice(0, 50).map((item) => sanitizeForensicData(item, depth + 1));
   }
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -162,7 +177,64 @@ export function sanitizeForensicData(value: unknown, depth = 0): unknown {
     }
     return out;
   }
-  return String(value).slice(0, 200);
+  return sanitizeLogText(String(value), 200);
+}
+
+export const sanitizeForLgpd = sanitizeForensicData;
+
+const PROTOCOL_RE = /^ERR-[A-Z0-9-]{4,40}$/;
+
+export function isValidErrorProtocol(value?: string | null): value is string {
+  if (!value) return false;
+  return PROTOCOL_RE.test(value.trim());
+}
+
+const recentEmailFingerprints = new Map<string, { count: number; expiresAt: number }>();
+const DEFAULT_EMAIL_DEDUP_WINDOW_MS = 5 * 60 * 1000;
+
+function fnv1aHex(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
+export function shouldDispatchSupportEmail(
+  source: { feature: string; screen: string; errorCode: string; topFrame: string },
+  windowMs = DEFAULT_EMAIL_DEDUP_WINDOW_MS,
+): { send: boolean; fingerprint: string; suppressedCount: number } {
+  const normalized = JSON.stringify({
+    feature: source.feature.trim().toLowerCase(),
+    screen: source.screen.trim().toLowerCase(),
+    errorCode: source.errorCode.trim().toUpperCase(),
+    topFrame: source.topFrame.trim().slice(0, 160),
+  });
+  const fingerprint = fnv1aHex(normalized);
+  const now = Date.now();
+  const existing = recentEmailFingerprints.get(fingerprint);
+
+  if (existing && existing.expiresAt > now) {
+    existing.count += 1;
+    return { send: false, fingerprint, suppressedCount: existing.count };
+  }
+
+  recentEmailFingerprints.set(fingerprint, { count: 0, expiresAt: now + windowMs });
+  if (recentEmailFingerprints.size > 1000) {
+    for (const [k, v] of recentEmailFingerprints) {
+      if (v.expiresAt <= now) recentEmailFingerprints.delete(k);
+    }
+  }
+  return { send: true, fingerprint, suppressedCount: 0 };
+}
+
+export function resetSupportEmailDedup(): void {
+  recentEmailFingerprints.clear();
 }
 
 export function normalizeErrorCode(raw: string): string {

@@ -1,0 +1,43 @@
+[
+  {
+    "id": "FN-AUTH-001",
+    "name": "Login público — falha controlada em /api/auth/audit",
+    "requiresAuth": false,
+    "route": "/login",
+    "apiPattern": "**/api/auth/audit**",
+    "method": "POST",
+    "actionName": "Acessar Plataforma",
+    "preIntercept": {
+      "pattern": "**/auth/v1/token**",
+      "status": 400,
+      "json": {
+        "error": "invalid_grant",
+        "error_description": "Invalid login credentials"
+      }
+    },
+    "fill": [
+      {
+        "label": "E-mail",
+        "value": "qa_e2e_123.456.789-00@teste.local",
+        "sensitiveSubstring": "123.456.789-00"
+      },
+      {
+        "label": "Senha",
+        "value": "qa_e2e_senha_super_secreta",
+        "sensitive": true
+      }
+    ]
+  },
+  {
+    "id": "FN-KNOWLEDGE-001",
+    "name": "Base de Conhecimento — mutação autenticada em /app/knowledge",
+    "requiresAuth": true,
+    "route": "/app/knowledge",
+    "apiPattern": "**/api/**",
+    "method": "POST",
+    "actionName": "Salvar|Criar|Enviar",
+    "fill": [
+      { "label": "Nome", "value": "qa_e2e_base_teste" }
+    ]
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "softReferences": [
+    { "child": "deals", "foreignKey": "conversation_id", "parent": "conversations", "parentKey": "id" },
+    { "child": "tickets", "foreignKey": "conversation_id", "parent": "conversations", "parentKey": "id" },
+    { "child": "conversations", "foreignKey": "queue_id", "parent": "queues", "parentKey": "id" },
+    { "child": "conversations", "foreignKey": "ticket_id", "parent": "tickets", "parentKey": "id" },
+    { "child": "conversations", "foreignKey": "deal_id", "parent": "deals", "parentKey": "id" },
+    { "child": "appointments", "foreignKey": "deal_id", "parent": "deals", "parentKey": "id" }
+  ],
+  "subcollections": [],
+  "crossCollection": []
+}

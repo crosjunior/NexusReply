@@ -1,0 +1,14 @@
+[
+  {
+    "id": "FN-EXEMPLO-001",
+    "name": "Exemplo — criar base/item em /app/knowledge",
+    "route": "/app/knowledge",
+    "apiPattern": "**/api/**",
+    "method": "POST",
+    "actionName": "Salvar|Criar|Enviar",
+    "fill": [
+      { "label": "Nome", "value": "qa_e2e_exemplo_teste" },
+      { "label": "CPF", "value": "123.456.789-00", "sensitive": true }
+    ]
+  }
+]

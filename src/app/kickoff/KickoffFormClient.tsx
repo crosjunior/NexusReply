@@ -296,7 +296,7 @@ export function KickoffFormClient({
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3.5 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
                 <span className="h-2 w-2 rounded-full bg-emerald-600" />
                 Rascunho salvo automaticamente · Todos os campos obrigatórios (aceita &quot;Não se aplica&quot;)
               </span>
@@ -384,7 +384,7 @@ export function KickoffFormClient({
                         <div className="grid gap-4 sm:grid-cols-2">
                           <div>
                             <label className="block text-sm font-semibold text-slate-900">
-                              <span className="font-extrabold text-[#0ea5e9]">1.</span> Nome completo <span className="text-red-600">*</span>
+                              <span className="font-extrabold text-[#0369a1]">1.</span> Nome completo <span className="text-red-600">*</span>
                             </label>
                             <input
                               type="text"
@@ -415,7 +415,7 @@ export function KickoffFormClient({
                         <div className="grid gap-4 sm:grid-cols-2">
                           <div>
                             <label className="block text-sm font-semibold text-slate-900">
-                              <span className="font-extrabold text-[#0ea5e9]">2.</span> E-mail corporativo <span className="text-red-600">*</span>
+                              <span className="font-extrabold text-[#0369a1]">2.</span> E-mail corporativo <span className="text-red-600">*</span>
                             </label>
                             <input
                               type="email"
@@ -460,7 +460,7 @@ export function KickoffFormClient({
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <label className="block text-[15px] font-semibold text-slate-900 flex-1">
-                            <span className="font-extrabold text-[#0ea5e9] mr-1">{q.num}.</span>
+                            <span className="font-extrabold text-[#0369a1] mr-1">{q.num}.</span>
                             {q.label}
                             <span className="ml-1 font-bold text-red-600">*</span>
                           </label>
@@ -475,7 +475,7 @@ export function KickoffFormClient({
                           )}
                         </div>
 
-                        {q.hint && <span className="mt-1 block text-xs text-slate-500">{q.hint}</span>}
+                        {q.hint && <span className="mt-1 block text-xs text-slate-600">{q.hint}</span>}
 
                         {q.quickChips && (
                           <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -665,7 +665,7 @@ export function KickoffFormClient({
                 <button
                   type="button"
                   onClick={clearDraft}
-                  className="px-2.5 py-2 text-xs font-semibold text-slate-500 hover:text-red-600"
+                  className="px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-red-700"
                 >
                   Limpar formulário
                 </button>

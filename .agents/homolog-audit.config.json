@@ -1,0 +1,15 @@
+{
+  "homologHosts": [
+    "localhost",
+    "127.0.0.1"
+  ],
+  "forbiddenTargets": [
+    "crm.nexusia.work",
+    "db-replay.nexusia.work",
+    "i-01da7492f7f1b1f72",
+    "nr-supabase-db",
+    "/opt/replyflow",
+    "34.95.194.233"
+  ],
+  "notes": "Hosts de homologação permitidos (localhost/127.0.0.1). Adicione seu subdomínio dedicado de homologação aqui quando disponível. forbiddenTargets bloqueia a infraestrutura oficial de produção listada em AGENTS.md."
+}

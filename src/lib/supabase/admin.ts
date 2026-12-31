@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "../env";
+import { wrapSupabaseWithAuditTracking } from "../errors/request-context";
 
 let cached: SupabaseClient | null = null;
 
@@ -11,9 +12,11 @@ let cached: SupabaseClient | null = null;
  */
 export function admin(): SupabaseClient {
   if (!cached) {
-    cached = createClient(env.supabaseInternalUrl, env.supabaseServiceKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    cached = wrapSupabaseWithAuditTracking(
+      createClient(env.supabaseInternalUrl, env.supabaseServiceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }),
+    );
   }
   return cached;
 }

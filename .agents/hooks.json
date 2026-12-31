@@ -1,0 +1,17 @@
+{
+  "homolog-safety-gate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/staging-safety-gate.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

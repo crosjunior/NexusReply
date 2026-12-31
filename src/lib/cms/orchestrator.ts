@@ -236,7 +236,7 @@ async function findDelegatedAgent(
   baseAgent?: AgentRow | null,
   lockBaseAgent?: boolean,
 ): Promise<{ agent: AgentRow | null; delegated: boolean; agentLabel: string }> {
-  // Quando o administrador vinculou explicitamente um "AGENTE IA DO CANAL" (ex.: Milla | Villamar Expansão),
+  // Quando o administrador vinculou explicitamente um "AGENTE IA DO CANAL" (ex.: Assistente Principal do Canal),
   // nunca sobrescreve o agente selecionado por especialistas genéricos ou `unit.agente_customizado_id`.
   if (lockBaseAgent && baseAgent) {
     return {

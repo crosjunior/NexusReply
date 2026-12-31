@@ -6,13 +6,17 @@ import { normalizeProfile } from "@/lib/crm/rbac";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
 import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { sendTechSupportErrorEmail, type ErrorSupportEmailResult } from "./email";
+import { getTrackedCollectionNames } from "./request-context";
 import {
   buildErrorFingerprint,
   ERROR_TICKET_STATUS_META,
   generateErrorProtocol,
+  isValidErrorProtocol,
   normalizeErrorCode,
   normalizeOriginUrl,
   sanitizeForensicData,
+  sanitizeLogText,
+  shouldDispatchSupportEmail,
   type ErrorCatalogEntry,
   type ErrorForensicContext,
   type ErrorSeverity,
@@ -89,6 +93,7 @@ function normalizeTicketRow(raw: Record<string, unknown>): ErrorTicketRow {
 export interface ReportPlatformErrorInput {
   workspaceId: string;
   workspaceName?: string | null;
+  protocolo?: string | null;
   codigo: string;
   descricao?: string | null;
   origem?: string | null;
@@ -196,13 +201,23 @@ export async function reportPlatformError(
     }
   }
 
-  const protocolo = generateErrorProtocol();
-  const initialNotes: ErrorTicketNote[] = input.relatorio?.trim()
+  const protocolo = isValidErrorProtocol(input.protocolo)
+    ? input.protocolo.trim()
+    : generateErrorProtocol();
+  const safeDescricao = sanitizeLogText(descricao, 500);
+  const safeRelatorio = input.relatorio?.trim()
+    ? sanitizeLogText(input.relatorio.trim(), 4000)
+    : null;
+  const trackedCollections = getTrackedCollectionNames();
+  const mergedCollections = Array.from(
+    new Set([...(input.forensic?.collections ?? []), ...trackedCollections].filter(Boolean)),
+  );
+  const initialNotes: ErrorTicketNote[] = safeRelatorio
     ? [
         {
           at: nowIso,
           author: input.reportadoPorEmail || "Sistema Automático",
-          text: input.relatorio.trim().slice(0, 2000),
+          text: safeRelatorio.slice(0, 2000),
           action: "note",
         },
       ]
@@ -215,12 +230,12 @@ export async function reportPlatformError(
       workspace_id: input.workspaceId,
       workspace_name: workspaceName,
       codigo: normalizedCode,
-      descricao: descricao.slice(0, 500),
+      descricao: safeDescricao,
       origem: cleanOrigin,
       canal,
       severidade,
       status: "em_aberto",
-      relatorio: input.relatorio?.trim()?.slice(0, 4000) || null,
+      relatorio: safeRelatorio,
       imagem_url: input.imagemUrl?.trim() || null,
       fingerprint,
       ocorrencias_count: 1,
@@ -231,18 +246,21 @@ export async function reportPlatformError(
       historico_notas: initialNotes,
       meta: {
         ...(input.meta ?? {}),
-        ...(input.forensic
+        ...(input.forensic || mergedCollections.length > 0
           ? {
               forensic: {
-                feature: input.forensic.feature ?? null,
-                screen: input.forensic.screen ?? null,
-                actionTrigger: input.forensic.actionTrigger ?? null,
-                collections: input.forensic.collections ?? null,
-                screenData: input.forensic.screenData
+                feature: input.forensic?.feature ?? null,
+                screen: input.forensic?.screen ?? null,
+                actionTrigger: input.forensic?.actionTrigger ?? null,
+                collections: mergedCollections,
+                screenData: input.forensic?.screenData
                   ? sanitizeForensicData(input.forensic.screenData)
                   : null,
-                logs: input.forensic.logs
+                logs: input.forensic?.logs
                   ? sanitizeForensicData(input.forensic.logs)
+                  : null,
+                stack: input.forensic?.stack
+                  ? sanitizeLogText(input.forensic.stack, 3500)
                   : null,
               },
             }
@@ -285,6 +303,16 @@ export async function reportPlatformError(
         .update({
           suporte_acionado_em: nowIso,
           suporte_acionamentos_count: 1,
+          meta: {
+            ...ticket.meta,
+            email_delivery: {
+              sent: true,
+              pending_retry: false,
+              provider: emailResult.provider,
+              sent_at: nowIso,
+              attempts: 1,
+            },
+          },
           updated_at: nowIso,
         })
         .eq("id", ticket.id)
@@ -293,10 +321,216 @@ export async function reportPlatformError(
       if (emailUpdated) {
         ticket = normalizeTicketRow(emailUpdated as Record<string, unknown>);
       }
+    } else {
+      // Fallback outbox em meta JSONB (sem nova migration) para reprocessamento futuro
+      const nextRetryAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+      const { data: outboxUpdated } = await db
+        .from("platform_error_tickets")
+        .update({
+          meta: {
+            ...ticket.meta,
+            email_delivery: {
+              sent: false,
+              pending_retry: true,
+              attempts: 1,
+              last_error: sanitizeLogText(emailResult.error || "Falha no envio", 300),
+              next_retry_at: nextRetryAt,
+            },
+          },
+          updated_at: nowIso,
+        })
+        .eq("id", ticket.id)
+        .select("*")
+        .single();
+      if (outboxUpdated) {
+        ticket = normalizeTicketRow(outboxUpdated as Record<string, unknown>);
+      }
     }
   }
 
   return { ticket, deduplicated: false, emailResult };
+}
+
+export interface StandaloneSupportEmailInput {
+  protocolo?: string | null;
+  codigo: string;
+  descricao?: string | null;
+  origem?: string | null;
+  canal?: string | null;
+  severidade?: ErrorSeverity | null;
+  relatorio?: string | null;
+  forensic?: ErrorForensicContext;
+  reportadoPorEmail?: string | null;
+}
+
+/**
+ * Despacha alerta sanitizado ao suporte mesmo sem workspace/sessão autenticada
+ * (ex.: páginas públicas /login, /kickoff, /lp/*), protegido por deduplicação em memória.
+ */
+export async function dispatchStandaloneSupportEmail(
+  input: StandaloneSupportEmailInput,
+): Promise<{ protocolo: string; deduplicated: boolean; emailResult?: ErrorSupportEmailResult }> {
+  const protocolo = isValidErrorProtocol(input.protocolo)
+    ? input.protocolo.trim()
+    : generateErrorProtocol();
+  const normalizedCode = normalizeErrorCode(input.codigo);
+  const feature = input.forensic?.feature?.trim() || "public.error_monitor";
+  const screen = input.forensic?.screen?.trim() || input.origem?.trim() || "desconhecida";
+  const rawStack = input.forensic?.stack?.trim() || "";
+  const topFrame = rawStack.split("\n")[0]?.slice(0, 120) || input.descricao?.slice(0, 120) || normalizedCode;
+
+  const dedup = shouldDispatchSupportEmail({
+    feature,
+    screen,
+    errorCode: normalizedCode,
+    topFrame,
+  });
+
+  if (!dedup.send) {
+    return { protocolo, deduplicated: true };
+  }
+
+  const nowIso = new Date().toISOString();
+  const trackedCollections = getTrackedCollectionNames();
+  const mergedCollections = Array.from(
+    new Set([...(input.forensic?.collections ?? []), ...trackedCollections].filter(Boolean)),
+  );
+
+  const syntheticTicket: ErrorTicketRow = {
+    id: protocolo,
+    protocolo,
+    workspace_id: "public",
+    workspace_name: "Portal Público / Sem Sessão",
+    codigo: normalizedCode,
+    descricao: sanitizeLogText(
+      input.descricao?.trim() || `Falha registrada com código ${normalizedCode}`,
+      500,
+    ),
+    origem: normalizeOriginUrl(input.origem ?? screen),
+    canal: (input.canal?.trim() || "crm").toLowerCase(),
+    severidade: input.severidade || "high",
+    status: "em_aberto",
+    relatorio: input.relatorio?.trim() ? sanitizeLogText(input.relatorio.trim(), 4000) : null,
+    imagem_url: null,
+    fingerprint: dedup.fingerprint,
+    ocorrencias_count: 1,
+    ocorrencia_at: nowIso,
+    ultima_ocorrencia_at: nowIso,
+    reportado_por_user_id: null,
+    reportado_por_email: input.reportadoPorEmail ?? null,
+    suporte_acionado_em: null,
+    suporte_acionamentos_count: 0,
+    historico_notas: [],
+    meta: {
+      forensic: {
+        feature,
+        screen,
+        actionTrigger: input.forensic?.actionTrigger ?? null,
+        collections: mergedCollections,
+        screenData: input.forensic?.screenData
+          ? sanitizeForensicData(input.forensic.screenData)
+          : null,
+        logs: input.forensic?.logs ? sanitizeForensicData(input.forensic.logs) : null,
+        stack: rawStack ? sanitizeLogText(rawStack, 3500) : null,
+      },
+    },
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const brand = await getPlatformBrandConfig().catch(() => ({ appName: "NexusCRM", logoUrl: null }));
+  const emailResult = await sendTechSupportErrorEmail({
+    ticket: syntheticTicket,
+    appName: brand.appName,
+    triggeredBy: input.reportadoPorEmail || "Monitoramento Frontend (Público)",
+    replyTo: input.reportadoPorEmail || null,
+  });
+
+  return { protocolo, deduplicated: false, emailResult };
+}
+
+/**
+ * Reprocessa chamados cuja entrega de e-mail ficou pendente em `meta.email_delivery`.
+ */
+export async function retryPendingErrorEmails(limit = 10): Promise<{
+  checked: number;
+  sent: number;
+  failed: number;
+}> {
+  const db = admin();
+  const { data, error } = await db
+    .from("platform_error_tickets")
+    .select("*")
+    .eq("meta->email_delivery->>pending_retry", "true")
+    .order("updated_at", { ascending: true })
+    .limit(limit);
+
+  if (error || !data || data.length === 0) {
+    return { checked: 0, sent: 0, failed: 0 };
+  }
+
+  const brand = await getPlatformBrandConfig().catch(() => ({ appName: "NexusCRM", logoUrl: null }));
+  let sent = 0;
+  let failed = 0;
+
+  for (const raw of data) {
+    const ticket = normalizeTicketRow(raw as Record<string, unknown>);
+    const prevDelivery =
+      (ticket.meta.email_delivery && typeof ticket.meta.email_delivery === "object"
+        ? (ticket.meta.email_delivery as Record<string, unknown>)
+        : {}) as Record<string, unknown>;
+    const attempts = Number(prevDelivery.attempts ?? 1) + 1;
+    const nowIso = new Date().toISOString();
+
+    const emailResult = await sendTechSupportErrorEmail({
+      ticket,
+      appName: brand.appName,
+      triggeredBy: "Outbox Retry Automático",
+      replyTo: ticket.reportado_por_email || null,
+    });
+
+    if (emailResult.sent) {
+      sent += 1;
+      await db
+        .from("platform_error_tickets")
+        .update({
+          suporte_acionado_em: nowIso,
+          suporte_acionamentos_count: ticket.suporte_acionamentos_count + 1,
+          meta: {
+            ...ticket.meta,
+            email_delivery: {
+              sent: true,
+              pending_retry: false,
+              provider: emailResult.provider,
+              sent_at: nowIso,
+              attempts,
+            },
+          },
+          updated_at: nowIso,
+        })
+        .eq("id", ticket.id);
+    } else {
+      failed += 1;
+      await db
+        .from("platform_error_tickets")
+        .update({
+          meta: {
+            ...ticket.meta,
+            email_delivery: {
+              sent: false,
+              pending_retry: attempts < 5,
+              attempts,
+              last_error: sanitizeLogText(emailResult.error || "Falha no reenvio", 300),
+              next_retry_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            },
+          },
+          updated_at: nowIso,
+        })
+        .eq("id", ticket.id);
+    }
+  }
+
+  return { checked: data.length, sent, failed };
 }
 
 /**

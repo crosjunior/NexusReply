@@ -45,7 +45,7 @@ function BrandedHeader({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) 
             N
           </div>
           <span className="text-2xl font-extrabold tracking-tight text-navy-900 dark:text-white">
-            Nexus<span className="text-brand-500">Reply</span>
+            Nexus<span className="text-sky-700 dark:text-cyan-electric">Reply</span>
           </span>
         </Link>
         <h1 className="mt-5 text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
@@ -299,9 +299,29 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
     setMsg(null);
     const supabase = createClient();
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
+    let signInError: { message?: string; name?: string } | null = null;
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      signInError = error;
+    } catch {
       setLoading(false);
+      return setMsg({
+        type: "error",
+        text: "Identificamos uma instabilidade temporária de conexão. Feche e abra a página ou tente novamente em outro momento. Nosso suporte já foi notificado.",
+      });
+    }
+    if (signInError) {
+      setLoading(false);
+      const isNetworkOrOffline =
+        (typeof navigator !== "undefined" && navigator.onLine === false) ||
+        signInError.name === "AuthRetryableFetchError" ||
+        /failed to fetch|networkerror|fetch failed|load failed/i.test(signInError.message || "");
+      if (isNetworkOrOffline) {
+        return setMsg({
+          type: "error",
+          text: "Identificamos uma instabilidade temporária de conexão. Feche e abra a página ou tente novamente em outro momento. Nosso suporte já foi notificado.",
+        });
+      }
       fireAuthAudit({ event: "login_failed", email, reason: "invalid_credentials" });
       return setMsg({ type: "error", text: "E-mail ou senha incorretos." });
     }
@@ -493,7 +513,7 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
                   <div className="w-full border-t border-gray-200 dark:border-gray-800" />
                 </div>
                 <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-white px-3 text-gray-400 dark:bg-charcoal-950 dark:text-gray-500">
+                  <span className="bg-white px-3 text-gray-600 dark:bg-charcoal-950 dark:text-gray-300">
                     ou com e-mail e senha
                   </span>
                 </div>
@@ -501,11 +521,13 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
 
               <form onSubmit={submit} className="space-y-4">
                 <div>
-                  <label className="label flex items-center gap-1.5">
+                  <label htmlFor="login-email" className="label flex items-center gap-1.5">
                     <Mail className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" />
                     E-mail
                   </label>
                   <input
+                    id="login-email"
+                    name="email"
                     className="input"
                     type="email"
                     required
@@ -516,11 +538,13 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
                 </div>
 
                 <div>
-                  <label className="label flex items-center gap-1.5">
+                  <label htmlFor="login-password" className="label flex items-center gap-1.5">
                     <Lock className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" />
                     Senha
                   </label>
                   <input
+                    id="login-password"
+                    name="password"
                     className="input"
                     type="password"
                     required
@@ -533,6 +557,7 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
 
                 {msg && (
                   <div
+                    role="alert"
                     className={`rounded-xl border p-3 text-xs font-medium ${
                       msg.type === "error"
                         ? "border-error-200 bg-error-50 text-error-700 dark:border-error-500/30 dark:bg-error-500/15 dark:text-error-300"
@@ -554,7 +579,7 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
             </div>
           )}
 
-          <p className="mt-8 text-center text-xs text-gray-400 dark:text-gray-500">
+          <p className="mt-8 text-center text-xs text-gray-600 dark:text-gray-300">
             {isBranded
               ? `Acesso corporativo ${brandTheme.companyName} · Powered by NexusReply`
               : "Acesso corporativo restrito a usuários autorizados · NexusReply."}

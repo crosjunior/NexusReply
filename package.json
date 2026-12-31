@@ -13,7 +13,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:e2e:public": "playwright test tests/e2e/smoke.public.spec.ts"
+    "test:e2e:public": "playwright test tests/e2e/smoke.public.spec.ts",
+    "audit:email-sink": "node .agents/skills/homolog-audit-e2e/scripts/local-email-sink.mjs",
+    "audit:e2e": "playwright test --config .agents/skills/homolog-audit-e2e/scripts/playwright.audit.config.ts",
+    "audit:db": "node .agents/skills/homolog-audit-e2e/scripts/audit-collections-integrity.mjs --engine postgres --map .agents/skills/homolog-audit-e2e/scripts/collection-relations.example.json"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -39,6 +42,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^22",
@@ -47,6 +51,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "esbuild": "^0.28.2",
+    "pg": "^8.23.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.0",
     "vitest": "^5.0.5"

@@ -17,22 +17,25 @@ import {
   type CompanyAccessLevel,
 } from "../company/rules";
 import { isPlatformSuperAdmin } from "../platform/super-admin";
+import { wrapSupabaseWithAuditTracking } from "../errors/request-context";
 
 /** Cliente com a sessão do usuário (respeita RLS). Usar em Server Components/Actions/Route Handlers. */
 export async function createClient() {
   const cookieStore = await cookies();
-  return createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
-    cookies: {
-      getAll: () => cookieStore.getAll(),
-      setAll: (list) => {
-        try {
-          list.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
-        } catch {
-          // chamado de Server Component: o proxy renova a sessão
-        }
+  return wrapSupabaseWithAuditTracking(
+    createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
+      cookies: {
+        getAll: () => cookieStore.getAll(),
+        setAll: (list) => {
+          try {
+            list.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+          } catch {
+            // chamado de Server Component: o proxy renova a sessão
+          }
+        },
       },
-    },
-  });
+    }),
+  );
 }
 
 export interface WorkspaceAccess {
@@ -53,18 +56,20 @@ export interface WorkspaceAccess {
 /** Usuário logado + workspace atual (deduplicado por request com React.cache + cache TTL). */
 export const getSessionContext = cache(async () => {
   const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
-  const supabase = createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
-    cookies: {
-      getAll: () => cookieStore.getAll(),
-      setAll: (list) => {
-        try {
-          list.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
-        } catch {
-          // chamado de Server Component: o proxy renova a sessão
-        }
+  const supabase = wrapSupabaseWithAuditTracking(
+    createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
+      cookies: {
+        getAll: () => cookieStore.getAll(),
+        setAll: (list) => {
+          try {
+            list.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+          } catch {
+            // chamado de Server Component: o proxy renova a sessão
+          }
+        },
       },
-    },
-  });
+    }),
+  );
   const {
     data: { session },
   } = await supabase.auth.getSession();

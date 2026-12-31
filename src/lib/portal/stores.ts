@@ -405,13 +405,19 @@ function sortFloors(floors: string[]): string[] {
   });
 }
 
+function hasFallbackStoresForSlug(rawSlug: string): boolean {
+  const low = rawSlug.trim().toLowerCase();
+  if (!low) return false;
+  return Object.keys(FALLBACK).some((key) => low.includes(key.toLowerCase()));
+}
+
 export async function loadPortalStoresPayload(
   rawSlug: string,
   opts?: { preview?: boolean },
 ): Promise<PortalStoresPayload | null> {
   const bundle = await loadPublicCmsBundle(rawSlug, opts);
   const siteSlug = bundle?.site.slug || rawSlug.trim().toLowerCase();
-  const isKnownPortal = /praiamar|brisamar|villamar/i.test(siteSlug);
+  const isKnownPortal = hasFallbackStoresForSlug(siteSlug);
   if (!bundle && !isKnownPortal) return null;
 
   const meta = getEnterpriseMeta(siteSlug, bundle?.site.name, bundle?.site.empreendimento_id ?? null);
@@ -495,7 +501,7 @@ export async function loadPortalStoresPayload(
     stores = buildFallbackStores(siteSlug, sponsorName);
   }
 
-  // Fallback para Villamar usando coleção `marcas` caso não haja `lojas` cadastradas ainda
+  // Fallback genérico usando coleção `marcas` caso não haja `lojas` cadastradas ainda
   if (stores.length === 0 && items.some((it) => it.collection === "marcas")) {
     const brandItems = items.filter((it) => it.collection === "marcas");
     const slugMap = deduplicateStoreSlugs(

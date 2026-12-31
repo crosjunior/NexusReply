@@ -8,3 +8,4 @@ dist
 .antigravity
 playwright-report/
 test-results/
+artifacts/

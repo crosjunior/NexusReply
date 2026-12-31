@@ -1,4 +1,6 @@
 import "server-only";
+import fs from "node:fs";
+import path from "node:path";
 import { NextResponse } from "next/server";
 import { admin } from "@/lib/supabase/admin";
 import { canAccessEmpreendimento } from "@/lib/cms/permissions";
@@ -74,7 +76,12 @@ export function extractBrandTheme(
   const contatos = (emp?.contatos ?? {}) as Record<string, unknown>;
 
   const resolvedSlug = site?.slug ?? emp?.slug ?? fallbackSlug;
-  const isVillamar = /villamar/i.test(resolvedSlug);
+  const safeSlug = resolvedSlug.trim().toLowerCase();
+  const dynamicMap3dPath =
+    /^[a-z0-9-]+$/.test(safeSlug) &&
+    fs.existsSync(path.join(process.cwd(), "public", "cms-sites", safeSlug, "mapa-3d", "index.html"))
+      ? `/cms-sites/${safeSlug}/mapa-3d/index.html`
+      : null;
   const rawLogo =
     str(settings.logo) ??
     str(settings.logo_url) ??
@@ -107,7 +114,7 @@ export function extractBrandTheme(
     map3dUrl:
       str(settings.mapa_3d_url) ??
       str(identidade.mapa_3d_url) ??
-      (isVillamar ? "/cms-sites/villamar/mapa-3d/index.html" : null),
+      dynamicMap3dPath,
   };
 }
 

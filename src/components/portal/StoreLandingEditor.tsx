@@ -241,10 +241,17 @@ export default function StoreLandingEditor({
   );
 
   const normalizedSlug = useMemo(() => slugifyStoreName(slug || title || "loja"), [slug, title]);
-  const publicPath = `/lp/${encodeURIComponent(siteSlug || "villamar")}/lojas/${encodeURIComponent(normalizedSlug)}`;
-  const previewPath = `${publicPath}?preview=1`;
+  const cleanSiteSlug = siteSlug.trim();
+  const publicPath = cleanSiteSlug
+    ? `/lp/${encodeURIComponent(cleanSiteSlug)}/lojas/${encodeURIComponent(normalizedSlug)}`
+    : "";
+  const previewPath = publicPath ? `${publicPath}?preview=1` : "";
 
   const copyPublicUrl = () => {
+    if (!publicPath) {
+      onNotice("Vincule a loja a um empreendimento antes de copiar o link.", "error");
+      return;
+    }
     const full = typeof window !== "undefined" ? `${window.location.origin}${publicPath}` : publicPath;
     navigator.clipboard
       ?.writeText(full)
@@ -399,28 +406,36 @@ export default function StoreLandingEditor({
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
               <span>{siteName}</span>
               <span>·</span>
-              <code className="rounded bg-gray-100 px-2 py-0.5 text-gray-800 dark:bg-white/10 dark:text-gray-200">
-                {publicPath}
-              </code>
-              <button
-                type="button"
-                onClick={copyPublicUrl}
-                className="cursor-pointer font-semibold text-brand-600 hover:underline dark:text-brand-400"
-              >
-                Copiar link
-              </button>
+              {publicPath ? (
+                <>
+                  <code className="rounded bg-gray-100 px-2 py-0.5 text-gray-800 dark:bg-white/10 dark:text-gray-200">
+                    {publicPath}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={copyPublicUrl}
+                    className="cursor-pointer font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                  >
+                    Copiar link
+                  </button>
+                </>
+              ) : (
+                <span className="text-amber-600">Vincule a um empreendimento para gerar o link público</span>
+              )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <a
-              href={lpActive ? publicPath : previewPath}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-white/5"
-            >
-              {lpActive ? "Abrir Landing Page ↗" : "Pré-visualizar ↗"}
-            </a>
+            {publicPath ? (
+              <a
+                href={lpActive ? publicPath : previewPath}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-white/5"
+              >
+                {lpActive ? "Abrir Landing Page ↗" : "Pré-visualizar ↗"}
+              </a>
+            ) : null}
             <Btn onClick={handleSave} disabled={busy}>
               {busy ? "Salvando…" : "Salvar Landing Page"}
             </Btn>

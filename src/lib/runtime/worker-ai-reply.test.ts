@@ -83,19 +83,20 @@ describe("worker case ai_reply (P4)", () => {
         return chain;
       }
       if (table === "conversations") {
+        const convRow = opts.conversation ?? {
+          id: "conv-1",
+          workspace_id: "ws-batch",
+          contact_id: "c-1",
+          status: "bot",
+          bot_paused_until: null,
+        };
         const chain = {
           select: () => chain,
           eq: () => chain,
-          single: async () => ({
-            data: opts.conversation ?? {
-              id: "conv-1",
-              workspace_id: "ws-batch",
-              contact_id: "c-1",
-              status: "bot",
-              bot_paused_until: null,
-            },
-            error: null,
-          }),
+          order: () => chain,
+          limit: () => chain,
+          maybeSingle: async () => ({ data: convRow, error: null }),
+          single: async () => ({ data: convRow, error: null }),
         };
         return chain;
       }

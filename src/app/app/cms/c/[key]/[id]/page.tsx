@@ -304,12 +304,18 @@ function ItemEditorInner() {
                 </p>
                 <p className="break-all">
                   URL:{" "}
-                  <code>
-                    /lp/{it.sites[0] || current || "villamar"}/lojas/
-                    {typeof it.data?.slug === "string" && it.data.slug.trim()
-                      ? it.data.slug.trim()
-                      : slugifyStoreName(it.title)}
-                  </code>
+                  {it.sites[0] || current || sites[0]?.slug ? (
+                    <code>
+                      /lp/{it.sites[0] || current || sites[0]?.slug}/lojas/
+                      {typeof it.data?.slug === "string" && it.data.slug.trim()
+                        ? it.data.slug.trim()
+                        : slugifyStoreName(it.title)}
+                    </code>
+                  ) : (
+                    <span className="text-amber-600">
+                      Vincule esta loja a um empreendimento para gerar a URL pública.
+                    </span>
+                  )}
                 </p>
                 <Btn
                   size="sm"

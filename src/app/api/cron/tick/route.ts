@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import { tick } from "@/lib/runtime/worker";
-import { reportSystemErrorAsync } from "@/lib/errors/service";
+import { dispatchStandaloneSupportEmail, reportSystemErrorAsync } from "@/lib/errors/service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,8 +32,27 @@ async function handle(req: NextRequest) {
           screen: "/api/cron/tick",
           actionTrigger: "Execução agendada do worker",
           collections: ["jobs", "events", "conversations", "messages"],
-          logs: [msg, stack].filter(Boolean).join("\n"),
+          logs: msg,
+          stack: stack ?? null,
         },
+      });
+    } else {
+      void dispatchStandaloneSupportEmail({
+        codigo: "[CRON:TICK_ERR]",
+        descricao: `Falha no ciclo do cron/worker: ${msg.slice(0, 220)}`,
+        origem: "/api/cron/tick",
+        canal: "api",
+        severidade: "critical",
+        forensic: {
+          feature: "cron.tick",
+          screen: "/api/cron/tick",
+          actionTrigger: "Execução agendada do worker",
+          collections: ["jobs", "events", "conversations", "messages"],
+          logs: msg,
+          stack: stack ?? null,
+        },
+      }).catch((alertErr) => {
+        console.warn("[api/cron/tick] falha ao enviar alerta standalone:", alertErr);
       });
     }
     return NextResponse.json(

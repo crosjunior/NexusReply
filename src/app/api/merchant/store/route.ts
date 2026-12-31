@@ -34,13 +34,24 @@ export async function GET() {
   }
 
   const itemSites = Array.isArray(item.sites) ? (item.sites as string[]) : [];
-  const resolvedSiteSlug = session.siteSlug || itemSites[0] || "villamar";
+  let resolvedSiteSlug = session.siteSlug || itemSites[0] || "";
+  if (!resolvedSiteSlug) {
+    const { data: fallbackSite } = await db
+      .from("cms_sites")
+      .select("slug")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    resolvedSiteSlug = String(fallbackSite?.slug || "");
+  }
 
-  const { data: siteRow } = await db
-    .from("cms_sites")
-    .select("slug, name, url")
-    .eq("slug", resolvedSiteSlug)
-    .maybeSingle();
+  const { data: siteRow } = resolvedSiteSlug
+    ? await db
+        .from("cms_sites")
+        .select("slug, name, url")
+        .eq("slug", resolvedSiteSlug)
+        .maybeSingle()
+    : { data: null };
 
   return NextResponse.json({
     merchant: {

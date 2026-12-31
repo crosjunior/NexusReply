@@ -485,6 +485,56 @@ export async function sendCompanyEmail(
   let lastError: string | undefined;
   let lastProvider: EmailProviderKind = "none";
 
+  // 0) Opt-in estrito para homologação/testes locais (EMAIL_FORCE_SMTP=1): força SMTP Global
+  // antes de Workspace SMTP ou Resend para permitir captura em caixa local (Mailpit/local-email-sink).
+  const forceSmtp = runtimeEnv.EMAIL_FORCE_SMTP === "1" && Boolean(runtimeEnv.SMTP_HOST?.trim());
+  if (forceSmtp) {
+    lastProvider = "smtp";
+    const smtpHost = runtimeEnv.SMTP_HOST!.trim();
+    const smtpPort = Number(runtimeEnv.SMTP_PORT || 587);
+    const smtpSecure = runtimeEnv.SMTP_SECURE === "true" || smtpPort === 465;
+    const smtpUser = runtimeEnv.SMTP_USER?.trim();
+    const smtpPass = runtimeEnv.SMTP_PASS?.trim();
+    const baseFrom =
+      runtimeEnv.SMTP_FROM?.trim() ||
+      runtimeEnv.EMAIL_FROM?.trim() ||
+      smtpUser ||
+      recipients[0];
+    const from = formatFromAddress(baseFrom, input.fromName);
+
+    try {
+      await sendSmtp({
+        host: smtpHost,
+        port: Number.isFinite(smtpPort) ? smtpPort : 587,
+        secure: smtpSecure,
+        user: smtpUser,
+        pass: smtpPass,
+        from,
+        to: recipients,
+        replyTo: cleanReplyTo,
+        subject: input.subject,
+        text: input.text,
+        html: input.html,
+        attachments: input.attachments,
+        ...(input.icsContent
+          ? {
+              icsAttachment: {
+                filename: icsFilename,
+                method: icsMethod,
+                content: input.icsContent,
+              },
+            }
+          : {}),
+      });
+      return { sent: true, provider: "smtp", recipients };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastError = `SMTP forçado erro: ${msg}`;
+      console.error("[email/workspace-mailer] Erro ao enviar via SMTP forçado:", msg);
+      return { sent: false, provider: "smtp", recipients, error: lastError };
+    }
+  }
+
   // 1) Workspace SMTP (prioridade máxima)
   if (input.workspaceId) {
     const wsCfg = await getWorkspaceSmtpConfig(input.workspaceId, deps);

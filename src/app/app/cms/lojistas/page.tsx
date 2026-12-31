@@ -156,9 +156,9 @@ function StoreLpsAdminInner() {
 
   const resolveStoreSite = (st: Item) => {
     const slug =
-      (current && st.sites.includes(current) ? current : st.sites[0]) || current || "villamar";
+      (current && st.sites.includes(current) ? current : st.sites[0]) || current || sites[0]?.slug || "";
     const siteObj = sites.find((s) => s.slug === slug);
-    return { slug, name: siteObj?.name || slug };
+    return { slug, name: siteObj?.name || slug || "Sem empreendimento" };
   };
 
   const quickToggleStoreStatus = async (st: Item) => {

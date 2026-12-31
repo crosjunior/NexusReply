@@ -313,6 +313,7 @@ const TASK_INTERVALS_MS = {
   proactiveAgents: 5 * 60_000,   // 5 min
   metaAdsSync: 15 * 60_000,      // 15 min
   rateBucketCleanup: 3_600_000,  // 1h
+  retryErrorEmails: 5 * 60_000,  // 5 min (outbox de alertas de erro ao suporte)
   heartbeat: 30_000,             // 30s (stale threshold = 120s)
 } as const;
 
@@ -491,6 +492,16 @@ export async function tick(budgetMs = 45_000, opts?: { workerId?: string }) {
       await cleanupExpiredRateBuckets();
     } catch (err) {
       console.warn("[tick] limpeza de rate_buckets falhou:", err);
+    }
+  }
+
+  // 11b. Reprocessamento da outbox de e-mails de erro pendentes (a cada 5 min)
+  if (shouldRunPeriodic("retryErrorEmails", TASK_INTERVALS_MS.retryErrorEmails, started)) {
+    try {
+      const { retryPendingErrorEmails } = await import("../errors/service");
+      await retryPendingErrorEmails(10);
+    } catch (err) {
+      console.warn("[tick] reenvio da outbox de e-mails de erro falhou:", err);
     }
   }
 

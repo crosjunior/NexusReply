@@ -3,6 +3,7 @@ import { Outfit } from "next/font/google";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { ConfirmProvider } from "@/context/ConfirmContext";
 import { ContextMenuGuard } from "@/components/security/ContextMenuGuard";
+import { GlobalErrorMonitor } from "@/components/ui/GlobalErrorMonitor";
 import "./globals.css";
 
 const outfit = Outfit({
@@ -29,7 +30,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body suppressHydrationWarning>
         <ContextMenuGuard />
         <ThemeProvider>
-          <ConfirmProvider>{children}</ConfirmProvider>
+          <ConfirmProvider>
+            {children}
+            <GlobalErrorMonitor />
+          </ConfirmProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -11,16 +11,28 @@ vi.mock("@/lib/platform/brand", () => ({
   getPlatformBrandConfig: vi.fn(async () => ({ appName: "NexusCRM", logoUrl: null })),
 }));
 
+import { NextRequest, NextResponse } from "next/server";
 import {
   buildErrorFingerprint,
   generateErrorProtocol,
   getTechSupportEmail,
   isOpenErrorStatus,
+  isValidErrorProtocol,
   normalizeErrorCode,
   normalizeOriginUrl,
+  resetSupportEmailDedup,
+  sanitizeForensicData,
+  sanitizeForLgpd,
+  sanitizeLogText,
+  shouldDispatchSupportEmail,
   TECH_SUPPORT_DEFAULT_EMAIL,
   type ErrorTicketRow,
 } from "./types";
+import {
+  getTrackedCollectionNames,
+  withAuditContext,
+  wrapSupabaseWithAuditTracking,
+} from "./request-context";
 import { buildErrorSupportEmailContent, buildErrorTicketUrl } from "./email";
 import { evaluateErrorCenterAccess } from "./service";
 
@@ -196,5 +208,156 @@ describe("Central de Gestão de Erros — controle de acesso (RBAC)", () => {
         role: "admin",
       }),
     ).toEqual({ allowed: false, scope: "none" });
+  });
+});
+
+describe("Central de Gestão de Erros — Sanitização LGPD, dedup e AsyncLocalStorage", () => {
+  it("mascara CPF, JWT, Bearer e chaves conhecidas em strings e objetos", () => {
+    const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123456";
+    const cleaned = sanitizeLogText(
+      `CPF 123.456.789-00 | Bearer ${jwt} | chave sb_secret_abcdefghijklmnop | re_1234567890abcdef | sk-1234567890abcdef`,
+    );
+    expect(cleaned).toContain("***.456.789-**");
+    expect(cleaned).not.toContain("123.456.789-00");
+    expect(cleaned).not.toContain(jwt);
+    expect(cleaned).not.toContain("sb_secret_abcdefghijklmnop");
+    expect(cleaned).not.toContain("re_1234567890abcdef");
+    expect(cleaned).not.toContain("sk-1234567890abcdef");
+
+    const embeddedCpf = sanitizeLogText("qa_e2e_123.456.789-00@teste.local");
+    expect(embeddedCpf).toContain("***.456.789-**");
+    expect(embeddedCpf).not.toContain("123.456.789-00");
+
+    const obj = sanitizeForLgpd({
+      nome: "Cliente Teste",
+      senha_usuario: "abc",
+      access_token: "xyz",
+      service_role: "priv",
+      cartao: "4111",
+      nested: { cpf: "123.456.789-00", note: "doc 123.456.789-00" },
+    }) as Record<string, unknown>;
+    expect(obj).toEqual(sanitizeForensicData(obj));
+    expect(obj.senha_usuario).toBe("[REDACTED]");
+    expect(obj.access_token).toBe("[REDACTED]");
+    expect(obj.service_role).toBe("[REDACTED]");
+    expect(obj.cartao).toBe("[REDACTED]");
+    expect((obj.nested as Record<string, unknown>).cpf).toBe("[REDACTED]");
+    expect((obj.nested as Record<string, unknown>).note).toBe("doc ***.456.789-**");
+  });
+
+  it("valida formato de protocolo ERR-* e deduplica alertas contra alert storm", () => {
+    expect(isValidErrorProtocol("ERR-20261231-AB12")).toBe(true);
+    expect(isValidErrorProtocol("ERR-QA-REAL-123456")).toBe(true);
+    expect(isValidErrorProtocol("invalid")).toBe(false);
+
+    resetSupportEmailDedup();
+    const src = {
+      feature: "deals.create",
+      screen: "/app/deals",
+      errorCode: "[API:HTTP_500]",
+      topFrame: "at saveDeal (src/app/app/deals/actions.ts:22:5)",
+    };
+    const first = shouldDispatchSupportEmail(src, 60_000);
+    const second = shouldDispatchSupportEmail(src, 60_000);
+    expect(first.send).toBe(true);
+    expect(first.suppressedCount).toBe(0);
+    expect(second.send).toBe(false);
+    expect(second.fingerprint).toBe(first.fingerprint);
+    expect(second.suppressedCount).toBe(1);
+  });
+
+  it("rastreia tabelas (.from e .rpc) via AsyncLocalStorage e trata exceção com HTTP 500 amigável", async () => {
+    const fakeSupabase = wrapSupabaseWithAuditTracking({
+      from: (table: string) => ({ table }),
+      rpc: (fn: string) => ({ fn }),
+    });
+
+    const req = new NextRequest("http://127.0.0.1:3000/api/test", {
+      headers: { "x-request-id": "ERR-CTX-TEST01" },
+    });
+
+    let tracked: string[] = [];
+    const okRes = await withAuditContext(req, async () => {
+      fakeSupabase.from("deals");
+      fakeSupabase.from("conversations");
+      fakeSupabase.rpc("claim_jobs");
+      tracked = getTrackedCollectionNames();
+      return NextResponse.json({ ok: true });
+    });
+
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("x-request-id")).toBe("ERR-CTX-TEST01");
+    expect(tracked).toEqual(["deals", "conversations", "rpc:claim_jobs"]);
+
+    const errRes = await withAuditContext(req, async () => {
+      throw new Error("PostgrestError: secret sql detail at node_modules/x.js:1");
+    });
+    expect(errRes.status).toBe(500);
+    expect(errRes.headers.get("x-request-id")).toBe("ERR-CTX-TEST01");
+    const errBody = (await errRes.json()) as Record<string, unknown>;
+    expect(errBody.correlationId).toBe("ERR-CTX-TEST01");
+    expect(String(errBody.message)).toMatch(/instabilidade/i);
+    expect(String(errBody.message)).not.toMatch(/PostgrestError|node_modules/i);
+  });
+
+  it("inclui os 8 itens obrigatórios no e-mail e sanitiza dados em todas as seções", () => {
+    const ticket: ErrorTicketRow = {
+      id: "t-lgpd",
+      protocolo: "ERR-20261231-LGPD",
+      workspace_id: "ws-1",
+      workspace_name: "Empresa Teste",
+      codigo: "[UI:RUNTIME_ERR]",
+      descricao: "Erro para cliente 123.456.789-00",
+      origem: "/login",
+      canal: "crm",
+      severidade: "high",
+      status: "em_aberto",
+      relatorio: "Token Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig123456",
+      imagem_url: null,
+      fingerprint: "fp",
+      ocorrencias_count: 1,
+      ocorrencia_at: "2026-12-31T14:00:00.000Z",
+      ultima_ocorrencia_at: "2026-12-31T14:00:00.000Z",
+      reportado_por_user_id: null,
+      reportado_por_email: null,
+      suporte_acionado_em: null,
+      suporte_acionamentos_count: 0,
+      historico_notas: [],
+      meta: {
+        forensic: {
+          feature: "auth.login",
+          screen: "/login",
+          actionTrigger: "Botão Acessar Plataforma",
+          collections: ["workspace_members"],
+          screenData: { cpf: "123.456.789-00", email: "user@teste.local" },
+          logs: "Falha CPF 123.456.789-00",
+          stack: "Error: boom\n    at submit (LoginClient.tsx:10:5)",
+        },
+      },
+      created_at: "2026-12-31T14:00:00.000Z",
+      updated_at: "2026-12-31T14:00:00.000Z",
+    };
+
+    const content = buildErrorSupportEmailContent({
+      ticket,
+      appName: "NexusCRM",
+      appBaseUrl: "http://127.0.0.1:3000",
+    });
+
+    for (const body of [content.text, content.html]) {
+      expect(body).toMatch(/Funcionalidade:/i);
+      expect(body).toMatch(/Tela:/i);
+      expect(body).toMatch(/Botão \/ Ação/i);
+      expect(body).toMatch(/Dados da Tela/i);
+      expect(body).toMatch(/Logs \/ Breadcrumbs/i);
+      expect(body).toMatch(/Stack Trace/i);
+      expect(body).toMatch(/Coleções \/ Tabelas/i);
+      expect(body).toMatch(/ISO-8601/i);
+      expect(body).toMatch(/Ambiente/i);
+      expect(body).toMatch(/Versão/i);
+      expect(body).toContain("workspace_members");
+      expect(body).not.toContain("123.456.789-00");
+      expect(body).not.toContain("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9");
+    }
   });
 });
