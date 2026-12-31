@@ -17,7 +17,7 @@ import {
   type CompanyAccessLevel,
 } from "../company/rules";
 import { isPlatformSuperAdmin } from "../platform/super-admin";
-import { wrapSupabaseWithAuditTracking } from "../errors/request-context";
+import { wrapSupabaseWithAuditTracking } from "../errors/audit-store";
 
 /** Cliente com a sessão do usuário (respeita RLS). Usar em Server Components/Actions/Route Handlers. */
 export async function createClient() {

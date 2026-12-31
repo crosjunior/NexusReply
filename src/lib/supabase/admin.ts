@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "../env";
-import { wrapSupabaseWithAuditTracking } from "../errors/request-context";
+import { wrapSupabaseWithAuditTracking } from "../errors/audit-store";
 
 let cached: SupabaseClient | null = null;
 

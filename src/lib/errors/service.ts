@@ -6,7 +6,7 @@ import { normalizeProfile } from "@/lib/crm/rbac";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
 import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { sendTechSupportErrorEmail, type ErrorSupportEmailResult } from "./email";
-import { getTrackedCollectionNames } from "./request-context";
+import { getTrackedCollectionNames } from "./audit-store";
 import {
   buildErrorFingerprint,
   ERROR_TICKET_STATUS_META,
