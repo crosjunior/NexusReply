@@ -1,6 +1,8 @@
 // .agents/scripts/staging-safety-gate.mjs
-// Hook PreToolUse fail-closed: qualquer exceção ou entrada inválida retorna
-// {"decision":"deny",...} com exit code 0.
+// Hook PreToolUse fail-closed:
+// - forbiddenTargets (infra legada/errada), comandos destrutivos e SQL/MCP mutáveis -> "deny"
+// - productionTargets (deploy/operação em produção sob demanda) -> "force_ask" (1 clique, sem cache)
+// - Qualquer exceção ou entrada inválida -> "deny" com exit code 0.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,20 +16,23 @@ function deny(reason) {
   out({ decision: 'deny', reason });
 }
 
+function normalizeList(value) {
+  return Array.isArray(value)
+    ? value.map((item) => String(item).trim().toLowerCase()).filter(Boolean)
+    : [];
+}
+
 function loadConfig() {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const cfgPath = path.resolve(here, '..', 'homolog-audit.config.json');
   if (!fs.existsSync(cfgPath)) {
-    return { homologHosts: [], forbiddenTargets: [] };
+    return { homologHosts: [], productionTargets: [], forbiddenTargets: [] };
   }
   const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
   return {
-    homologHosts: Array.isArray(parsed.homologHosts)
-      ? parsed.homologHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean)
-      : [],
-    forbiddenTargets: Array.isArray(parsed.forbiddenTargets)
-      ? parsed.forbiddenTargets.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
-      : [],
+    homologHosts: normalizeList(parsed.homologHosts),
+    productionTargets: normalizeList(parsed.productionTargets),
+    forbiddenTargets: normalizeList(parsed.forbiddenTargets),
   };
 }
 
@@ -71,14 +76,14 @@ try {
 
   const lowerText = text.toLowerCase();
 
-  // 1. Alvos proibidos configurados pelo usuário em homolog-audit.config.json
+  // 1. Bloqueio rígido de infraestrutura legada/errada (nunca usar)
   for (const token of config.forbiddenTargets) {
     if (token && lowerText.includes(token)) {
-      deny(`Bloqueado pelo portão de homologação: alvo proibido detectado ("${token}").`);
+      deny(`Bloqueado pelo portão de segurança: alvo proibido/legado detectado ("${token}").`);
     }
   }
 
-  // 2. Comandos destrutivos / catastróficos
+  // 2. Comandos destrutivos / catastróficos (bloqueio rígido)
   if (isCommand) {
     const destructivePatterns = [
       /\bdrop\s+(database|schema|table)\b/i,
@@ -90,12 +95,12 @@ try {
     ];
     for (const rx of destructivePatterns) {
       if (rx.test(text)) {
-        deny(`Bloqueado pelo portão de homologação: comando destrutivo (${rx.source}).`);
+        deny(`Bloqueado pelo portão de segurança: comando destrutivo (${rx.source}).`);
       }
     }
   }
 
-  // 3. Ferramentas MCP mutáveis ou SQL de escrita
+  // 3. Ferramentas MCP mutáveis ou SQL de escrita (bloqueio rígido em auditoria)
   if (isMcp) {
     const mcpTool = String(args.ToolName || toolName).toLowerCase();
     const mutatingRx =
@@ -113,7 +118,17 @@ try {
     }
   }
 
-  // 4. Allowlist de hosts no navegador (quando configurada)
+  // 4. Alvos de PRODUÇÃO: exige confirmação explícita em 1 clique (force_ask, ignora cache)
+  for (const token of config.productionTargets) {
+    if (token && lowerText.includes(token)) {
+      out({
+        decision: 'force_ask',
+        reason: `Ação em PRODUÇÃO detectada ("${token}"). Só execute se o usuário solicitou explicitamente; confirme abaixo.`,
+      });
+    }
+  }
+
+  // 5. Allowlist de hosts no navegador (para hosts fora de homologHosts e fora de productionTargets)
   if (isBrowser && config.homologHosts.length > 0) {
     const urls = text.match(/https?:\/\/[^\s"'\\]+/gi) || [];
     for (const rawUrl of urls) {

@@ -44,13 +44,18 @@ node .agents/skills/homolog-audit-e2e/scripts/local-email-sink.mjs --smtp-port 1
 
 ## Configurações Manuais Externas (fora do repositório)
 
-1. **Browser Actuation Rules (Antigravity Settings > Browser):** permita apenas
-   o domínio de homologação em *Allow* e bloqueie produção em *Deny*.
-2. **MCP Supabase somente leitura (`~/.gemini/config/mcp_config.json`):** limite
+1. **Portão `PreToolUse` (`.agents/homolog-audit.config.json`):**
+   - `homologHosts`: hosts permitidos sem confirmação no navegador (`localhost`, `127.0.0.1`, e o subdomínio de homologação quando criado).
+   - `productionTargets`: alvos de produção (`crm.nexusia.work`, `i-01da7492f7f1b1f72`, `nr-supabase-db`, `/opt/replyflow`, `deploy-ssm.json`) — disparam `force_ask` (confirmação em 1 clique na UI, somente quando o usuário pedir explicitamente).
+   - `forbiddenTargets`: infraestrutura legada/errada (`34.95.194.233`, `mbitkbgpkkrbilrdwawq`) — bloqueio rígido `deny`.
+2. **Browser Actuation Rules (Antigravity Settings > Browser):** permita apenas
+   o domínio de homologação em *Allow* e bloqueie produção em *Deny* quando a
+   homologação dedicada estiver criada.
+3. **MCP Supabase somente leitura (`~/.gemini/config/mcp_config.json`):** limite
    `enabledTools` a operações de consulta (`list_tables`, `execute_sql`,
    `get_advisors`, `list_migrations`, `list_extensions`, `query_logs`, etc.).
-3. **Desligar o hook `PreToolUse` temporariamente:** em `.agents/hooks.json`,
+4. **Desligar o hook `PreToolUse` temporariamente:** em `.agents/hooks.json`,
    altere `"enabled": true` para `"enabled": false`.
-4. **Limitação conhecida de hooks de workspace:** se o binário `node` não
+5. **Limitação conhecida de hooks de workspace:** se o binário `node` não
    estiver no `PATH` ou houver timeout, hooks `PreToolUse` definidos no
    workspace falham abertos (*fail-open*) por design do Antigravity.

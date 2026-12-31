@@ -3,13 +3,17 @@
     "localhost",
     "127.0.0.1"
   ],
-  "forbiddenTargets": [
+  "productionTargets": [
     "crm.nexusia.work",
     "db-replay.nexusia.work",
     "i-01da7492f7f1b1f72",
     "nr-supabase-db",
     "/opt/replyflow",
-    "34.95.194.233"
+    "deploy-ssm.json"
   ],
-  "notes": "Hosts de homologação permitidos (localhost/127.0.0.1). Adicione seu subdomínio dedicado de homologação aqui quando disponível. forbiddenTargets bloqueia a infraestrutura oficial de produção listada em AGENTS.md."
+  "forbiddenTargets": [
+    "34.95.194.233",
+    "mbitkbgpkkrbilrdwawq"
+  ],
+  "notes": "O ambiente atual (crm.nexusia.work / i-01da7492f7f1b1f72 / nr-supabase-db) é PRODUÇÃO: productionTargets disparam force_ask (confirmação em 1 clique, somente quando o usuário pedir explicitamente). forbiddenTargets bloqueiam (deny) infraestrutura legada/errada. Adicione o subdomínio de homologação em homologHosts quando criado."
 }

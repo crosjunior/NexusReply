@@ -93,11 +93,14 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Produção NexusCRM (ex-NexusReply / replyflow)
 
+> **ATENÇÃO — AMBIENTE DE PRODUÇÃO:** o ambiente atual (`crm.nexusia.work`, EC2 `i-01da7492f7f1b1f72`, banco `nr-supabase-db`) **é o ambiente de produção**. A cópia para homologação será criada após a estabilização total.
+
 - **Nome oficial do produto:** **NexusCRM** (o nome `nexusreplay` / `NexusReply` é antigo; o repositório/diretório ainda usa o nome legado).
 - **Servidor de produção (AWS EC2):** `i-01da7492f7f1b1f72` (região `us-east-1`, acesso via AWS SSM).
 - **SSM ID de referência:** `261c0d65-f4c2-4629-81a1-2c0ef2bb45a3`.
 - **Diretório da aplicação na EC2:** `/opt/replyflow` (containers `nexuscrm-app-1` e `nexuscrm-worker-1`; projeto Docker Compose `nexuscrm`).
 - **Banco de dados de produção:** `db-replay.nexusia.work` / container Docker **`nr-supabase-db`** na EC2 `i-01da7492f7f1b1f72`.
 - **URL de saúde:** `https://crm.nexusia.work/api/health`.
+- **Política de deploy em produção (sob demanda):** o agente está **liberado para executar deploys e comandos operacionais na EC2 de produção SOMENTE quando o usuário pedir explicitamente na conversa — nunca sozinho ou de forma proativa**. O hook `PreToolUse` (`.agents/scripts/staging-safety-gate.mjs`) usa `force_ask` para alvos de produção (confirmação em 1 clique na UI, ignorando cache de permissão), mantendo bloqueio rígido (`deny`) para comandos destrutivos e infraestrutura legada/incorreta.
 - **NÃO utilizar** o antigo projeto Supabase Cloud (`mbitkbgpkkrbilrdwawq`) nem a VM Google Cloud `nexus-crm` (`34.95.194.233`, que hospeda o `nexuscfo` em `/opt/nexuscrm`).
 
