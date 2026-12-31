@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, RefreshCw, X } from "lucide-react";
+import { NexusCRMLogo } from "@/components/brand/NexusCRMLogo";
 import {
   FRIENDLY_INSTABILITY_MESSAGE,
   generateErrorProtocol,
@@ -55,6 +56,7 @@ export function FriendlyErrorView({
         aria-live="assertive"
         className="w-full max-w-lg rounded-2xl border border-amber-200 bg-white p-8 shadow-sm text-center"
       >
+        <NexusCRMLogo variant="horizontal" tone="light" className="mx-auto mb-5 h-7 w-auto" />
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600">
           <AlertTriangle className="h-7 w-7" />
         </div>

@@ -8,6 +8,7 @@ import { shouldChallengeMfa } from "@/lib/crm/mfa";
 import { buildBrandCssVars } from "@/lib/brand/theme";
 import { applyPostLoginEntryModeAction } from "@/app/app/company/multi-company-actions";
 import { ThemeToggleButton } from "@/components/ui/ThemeToggleButton";
+import { NexusCRMLogo } from "@/components/brand/NexusCRMLogo";
 import { ShieldCheck, Mail, Lock, KeyRound, Sparkles } from "lucide-react";
 
 export interface LoginBrandTheme {
@@ -40,13 +41,8 @@ function BrandedHeader({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) 
   if (!brandTheme) {
     return (
       <div className="mb-8">
-        <Link href="/login" className="inline-flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-navy-900 text-sm font-black text-white shadow-theme-sm ring-1 ring-cyan-electric/35 dark:bg-brand-500">
-            N
-          </div>
-          <span className="text-2xl font-extrabold tracking-tight text-navy-900 dark:text-white">
-            Nexus<span className="text-sky-700 dark:text-cyan-electric">Reply</span>
-          </span>
+        <Link href="/login" className="inline-flex items-center">
+          <NexusCRMLogo variant="horizontal" tone="auto" className="h-9 w-auto" />
         </Link>
         <h1 className="mt-5 text-2xl font-bold tracking-tight text-navy-900 dark:text-white">
           Acessar plataforma
@@ -176,19 +172,22 @@ function AuthShowcasePanel({ brandTheme }: { brandTheme?: LoginBrandTheme | null
                   alt={brandTheme.companyName}
                   className="max-h-28 w-auto max-w-[260px] rounded-2xl bg-white/95 object-contain p-3 shadow-theme-xl lg:max-h-36 lg:max-w-[340px] xl:max-h-44 xl:max-w-[400px]"
                 />
+              ) : !brandTheme ? (
+                <div className="inline-flex items-center justify-center rounded-2xl border border-cyan-electric/25 bg-navy-950/55 px-7 py-5 shadow-cyan-glow backdrop-blur-xs">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/brand/nexuscrm-slogan-escuro.svg"
+                    alt="NexusCRM — Cada cliente por perto"
+                    className="h-14 w-auto sm:h-16"
+                  />
+                </div>
               ) : (
                 <div className="inline-flex items-center gap-3 rounded-2xl border border-cyan-electric/30 bg-white/10 px-6 py-4 shadow-cyan-glow backdrop-blur-xs">
                   <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-500 text-lg font-black text-white">
                     {initials || "N"}
                   </div>
                   <span className="text-2xl font-extrabold tracking-tight text-white">
-                    {brandTheme ? (
-                      brandTheme.companyName
-                    ) : (
-                      <>
-                        Nexus<span className="text-cyan-electric">Reply</span>
-                      </>
-                    )}
+                    {brandTheme.companyName}
                   </span>
                 </div>
               )}
@@ -581,8 +580,8 @@ function LoginForm({ brandTheme }: { brandTheme?: LoginBrandTheme | null }) {
 
           <p className="mt-8 text-center text-xs text-gray-600 dark:text-gray-300">
             {isBranded
-              ? `Acesso corporativo ${brandTheme.companyName} · Powered by NexusReply`
-              : "Acesso corporativo restrito a usuários autorizados · NexusReply."}
+              ? `Acesso corporativo ${brandTheme.companyName} · Powered by NexusCRM`
+              : "Acesso corporativo restrito a usuários autorizados · NexusCRM."}
           </p>
         </div>
       </div>

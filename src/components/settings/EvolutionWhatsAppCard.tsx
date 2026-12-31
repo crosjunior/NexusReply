@@ -76,7 +76,7 @@ export function EvolutionWhatsAppCard({
   // Modal Testar Mensagem Real (por instância)
   const [testTarget, setTestTarget] = useState<EvolutionState | null>(null);
   const [testPhone, setTestPhone] = useState("");
-  const [testMsg, setTestMsg] = useState("Olá! Este é um teste de conexão do WhatsApp via NexusReply ✅");
+  const [testMsg, setTestMsg] = useState("Olá! Este é um teste de conexão do WhatsApp via NexusCRM ✅");
   const [testingMsg, setTestingMsg] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 

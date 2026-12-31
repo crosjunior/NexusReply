@@ -27,7 +27,7 @@ export function InstagramTestControls({
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedIgsid, setSelectedIgsid] = useState(contacts[0]?.igsid ?? "");
   const [manualIgsid, setManualIgsid] = useState(contacts.length === 0);
-  const [msg, setMsg] = useState("Olá! Este é um teste do Instagram Direct via NexusReply ✅");
+  const [msg, setMsg] = useState("Olá! Este é um teste do Instagram Direct via NexusCRM ✅");
   const [sending, setSending] = useState(false);
   const [sendResult, setSendResult] = useState<{ ok: boolean; message: string } | null>(null);
 

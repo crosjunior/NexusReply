@@ -57,7 +57,7 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
     authUrl: "https://platform.openai.com/api-keys",
     authSteps: [
       "Acesse OpenAI Platform > API Keys.",
-      "Clique em 'Create new secret key', dê um nome (ex: NexusReply) e copie a chave.",
+      "Clique em 'Create new secret key', dê um nome (ex: NexusCRM) e copie a chave.",
       "Verifique se há créditos de faturamento ativos em Billing.",
     ],
     defaultBaseUrl: "https://api.openai.com/v1",

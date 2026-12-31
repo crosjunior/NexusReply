@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
 import { confirmInviteAndSetPasswordAction } from "@/app/app/company/invite-actions";
+import { NexusCRMLogo } from "@/components/brand/NexusCRMLogo";
 
 export function InviteConfirmClient({
   status,
@@ -84,6 +85,8 @@ export function InviteConfirmClient({
               alt={companyName}
               className="mb-3 max-h-14 w-auto max-w-[220px] rounded-lg bg-white/95 object-contain p-1.5"
             />
+          ) : /^nexus(crm|reply)$/i.test(companyName.trim()) ? (
+            <NexusCRMLogo variant="horizontal" tone="white" className="mb-3 h-8 w-auto" />
           ) : (
             <div className="mb-2 text-lg font-extrabold tracking-tight">{companyName}</div>
           )}

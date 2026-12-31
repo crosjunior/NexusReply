@@ -138,7 +138,7 @@ async function fetchPageHtml(url: string, timeoutMs = 6000): Promise<string | nu
   try {
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "NexusReply-Crawler/2.0 (+https://nexusia.work)",
+        "User-Agent": "NexusCRM-Crawler/2.0 (+https://nexusia.work)",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
       },
@@ -156,7 +156,7 @@ async function fetchPageHtml(url: string, timeoutMs = 6000): Promise<string | nu
 async function discoverSitemapUrls(origin: string, limit = 25): Promise<string[]> {
   try {
     const res = await fetch(`${origin}/sitemap.xml`, {
-      headers: { "User-Agent": "NexusReply-Crawler/2.0" },
+      headers: { "User-Agent": "NexusCRM-Crawler/2.0" },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return [];

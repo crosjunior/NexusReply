@@ -32,8 +32,12 @@ export async function getPlatformBrandConfig(): Promise<PlatformBrandConfig> {
 
     if (!error && data?.value) {
       const val = data.value as { app_name?: string; logo_url?: string | null };
+      const rawName = val.app_name?.trim() || "";
       const resolved: PlatformBrandConfig = {
-        appName: val.app_name?.trim() || DEFAULT_PLATFORM_BRAND.appName,
+        appName:
+          !rawName || rawName.toLowerCase() === "nexusreply"
+            ? DEFAULT_PLATFORM_BRAND.appName
+            : rawName,
         logoUrl: val.logo_url?.trim() || null,
       };
       platformBrandCache.set(CACHE_KEY, resolved, 60_000);

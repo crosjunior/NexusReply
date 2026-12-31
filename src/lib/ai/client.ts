@@ -134,7 +134,7 @@ async function callOpenAiCompat(opts: LlmCallOptions): Promise<LlmResult> {
   };
   if (opts.provider === "openrouter") {
     headers["HTTP-Referer"] = "https://app.nexusia.work";
-    headers["X-Title"] = "NexusReply";
+    headers["X-Title"] = "NexusCRM";
   }
 
   const res = await fetch(`${base}/chat/completions`, {
@@ -277,7 +277,7 @@ export async function listProviderModels(opts: {
     const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
     if (opts.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://app.nexusia.work";
-      headers["X-Title"] = "NexusReply";
+      headers["X-Title"] = "NexusCRM";
     }
     const res = await fetch(`${base}/models`, {
       headers,

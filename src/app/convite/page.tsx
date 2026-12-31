@@ -13,7 +13,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const sp = await searchParams;
   const tenant = sp.empresa ? await resolveTenantBySlug(sp.empresa) : null;
-  const name = tenant?.portalTitle || tenant?.companyName || "NexusReply";
+  const name = tenant?.portalTitle || tenant?.companyName || "NexusCRM";
   return {
     title: `Confirmar cadastro · ${name}`,
   };
@@ -66,7 +66,7 @@ export default async function ConvitePage({
   }
 
   const tenant = companySlug ? await resolveTenantBySlug(companySlug) : null;
-  const resolvedName = tenant?.companyName || companyName || "NexusReply";
+  const resolvedName = tenant?.companyName || companyName || "NexusCRM";
   const loginHref = companySlug ? `/${companySlug}` : "/login";
 
   return (

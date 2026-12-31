@@ -15,6 +15,13 @@ const outfit = Outfit({
 export const metadata: Metadata = {
   title: "NexusCRM — Plataforma de Atendimento e Automação com IA",
   description: "Plataforma corporativa multiempresa de atendimento omnichannel, CRM e automação com IA.",
+  icons: {
+    icon: [
+      { url: "/brand/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "any" },
+    ],
+    apple: [{ url: "/brand/apple-touch-icon.png", sizes: "180x180" }],
+  },
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0B1F3A" };

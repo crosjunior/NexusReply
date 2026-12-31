@@ -47,7 +47,7 @@ export async function generateProposalPdfBytes(input: ProposalPdfInput): Promise
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(sanitizePdfText(`Proposta ${input.number} v${input.version} - ${input.dealTitle}`));
   pdfDoc.setAuthor(sanitizePdfText(input.companyName));
-  pdfDoc.setCreator("NexusReply");
+  pdfDoc.setCreator("NexusCRM");
 
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);

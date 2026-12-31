@@ -275,7 +275,7 @@ export default function CmsAdminsPage() {
                   onKeyDown={(e) => e.key === "Enter" && add()}
                 />
                 <p className="mt-1.5 text-xs text-gray-500">
-                  A conta precisa existir na aplicação (Usuários do NexusReply / Supabase Auth).
+                  A conta precisa existir na aplicação (Usuários do NexusCRM / Supabase Auth).
                 </p>
               </div>
               <div>

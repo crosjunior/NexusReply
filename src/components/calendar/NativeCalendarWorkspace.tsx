@@ -466,7 +466,7 @@ export function NativeCalendarWorkspace({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "modelo-agenda-nexusreply.csv";
+    a.download = "modelo-agenda-nexuscrm.csv";
     a.click();
     URL.revokeObjectURL(url);
   }

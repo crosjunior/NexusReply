@@ -8,6 +8,7 @@ import { NAV_GROUPS, isActive } from "./nav-config";
 import { stripTenantPrefix, toTenantHref } from "@/lib/company/slug";
 import type { WorkspaceViewMode } from "@/lib/company/rules";
 import { useSidebar } from "@/context/SidebarContext";
+import { NexusCRMLogo } from "@/components/brand/NexusCRMLogo";
 
 export function Sidebar({
   allowed,
@@ -93,6 +94,8 @@ export function Sidebar({
 
   const allowedSet = useMemo(() => new Set(allowed), [allowed]);
   const showFull = isExpanded || isHovered || isMobileOpen;
+  const isDefaultNexusBrand =
+    !platformAppName || /^nexus(crm|reply)$/i.test(platformAppName.trim());
 
   return (
     <aside
@@ -117,38 +120,72 @@ export function Sidebar({
           className="flex min-w-0 items-center gap-3"
         >
           {platformLogoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={platformLogoUrl}
-              alt={platformAppName}
-              className="h-9 w-9 shrink-0 rounded-xl border border-gray-200 bg-white object-contain p-0.5 dark:border-gray-700"
-            />
-          ) : (
-            <div
-              style={brandColor ? { backgroundColor: brandColor } : undefined}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white shadow-theme-xs ring-1 ring-cyan-electric/30 ${
-                brandColor ? "" : "bg-navy-900 dark:bg-brand-500"
-              }`}
-            >
-              {platformAppName.slice(0, 1).toUpperCase()}
-            </div>
-          )}
-          {showFull && (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={platformLogoUrl}
+                alt={platformAppName}
+                className="h-9 w-9 shrink-0 rounded-xl border border-gray-200 bg-white object-contain p-0.5 dark:border-gray-700"
+              />
+              {showFull && (
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 truncate text-base font-bold tracking-tight">
+                    <span className="truncate text-navy-900 dark:text-white">{platformAppName}</span>
+                    {isSuperAdmin && (
+                      <span className="shrink-0 rounded-full bg-navy-900 px-2 py-0.5 text-[9px] font-bold tracking-wider text-cyan-electric ring-1 ring-cyan-electric/35 dark:bg-brand-500/20">
+                        ADMIN
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                    {viewMode === "workspace"
+                      ? `Modo Workspace · ${selectedCount} empresa(s)`
+                      : `${workspaceName} · ${profileLabel}`}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : !showFull ? (
+            <NexusCRMLogo variant="symbol" tone="auto" className="h-9 w-9 shrink-0" />
+          ) : isDefaultNexusBrand ? (
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 truncate text-base font-bold tracking-tight">
-                <span className="truncate text-navy-900 dark:text-white">{platformAppName}</span>
+              <div className="flex items-center gap-2">
+                <NexusCRMLogo
+                  variant="horizontal"
+                  tone="auto"
+                  className="h-7 w-auto max-w-[155px] shrink-0"
+                />
                 {isSuperAdmin && (
                   <span className="shrink-0 rounded-full bg-navy-900 px-2 py-0.5 text-[9px] font-bold tracking-wider text-cyan-electric ring-1 ring-cyan-electric/35 dark:bg-brand-500/20">
                     ADMIN
                   </span>
                 )}
               </div>
-              <div className="truncate text-[11px] font-medium text-gray-500 dark:text-gray-400">
+              <div className="mt-0.5 truncate text-[11px] font-medium text-gray-500 dark:text-gray-400">
                 {viewMode === "workspace"
                   ? `Modo Workspace · ${selectedCount} empresa(s)`
                   : `${workspaceName} · ${profileLabel}`}
               </div>
             </div>
+          ) : (
+            <>
+              <NexusCRMLogo variant="symbol" tone="auto" decorative className="h-9 w-9 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 truncate text-base font-bold tracking-tight">
+                  <span className="truncate text-navy-900 dark:text-white">{platformAppName}</span>
+                  {isSuperAdmin && (
+                    <span className="shrink-0 rounded-full bg-navy-900 px-2 py-0.5 text-[9px] font-bold tracking-wider text-cyan-electric ring-1 ring-cyan-electric/35 dark:bg-brand-500/20">
+                      ADMIN
+                    </span>
+                  )}
+                </div>
+                <div className="truncate text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                  {viewMode === "workspace"
+                    ? `Modo Workspace · ${selectedCount} empresa(s)`
+                    : `${workspaceName} · ${profileLabel}`}
+                </div>
+              </div>
+            </>
           )}
         </Link>
       </div>

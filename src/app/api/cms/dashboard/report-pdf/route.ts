@@ -240,7 +240,7 @@ export async function GET(req: NextRequest) {
 
   // Rodapé
   page.drawText(
-    safePdfText(`Gerado em ${new Date().toLocaleString("pt-BR")} por ${auth.email} - NexusReply`),
+    safePdfText(`Gerado em ${new Date().toLocaleString("pt-BR")} por ${auth.email} - NexusCRM`),
     {
       x: left,
       y: 28,

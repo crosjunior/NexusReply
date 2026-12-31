@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Globe, Save } from "lucide-react";
 import { savePlatformBrandAction } from "@/app/app/admin/actions";
+import { NexusCRMLogo } from "@/components/brand/NexusCRMLogo";
 
 export function PlatformBrandCard({
   initialAppName,
@@ -52,7 +53,7 @@ export function PlatformBrandCard({
             className="input text-sm"
             value={appName}
             onChange={(e) => setAppName(e.target.value)}
-            placeholder="NexusReply"
+            placeholder="NexusCRM"
           />
         </div>
         <div>
@@ -65,6 +66,19 @@ export function PlatformBrandCard({
           />
         </div>
       </div>
+
+      {!logoUrl.trim() && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-3">
+            <NexusCRMLogo variant="horizontal" tone="light" className="h-7 w-auto" />
+            <span className="text-[11px] font-medium text-gray-500">Prévia em fundo claro</span>
+          </div>
+          <div className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-navy-800 bg-navy-900 px-4 py-3">
+            <NexusCRMLogo variant="horizontal" tone="dark" className="h-7 w-auto" />
+            <span className="text-[11px] font-medium text-slate-300">Prévia em fundo escuro</span>
+          </div>
+        </div>
+      )}
 
       {msg && (
         <div

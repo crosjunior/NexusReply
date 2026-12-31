@@ -51,7 +51,7 @@ export function WhatsAppCard({
   // Modal de Teste de Mensagem Real (Meta Cloud API)
   const [testAccount, setTestAccount] = useState<WaAccount | null>(null);
   const [testPhone, setTestPhone] = useState("");
-  const [testMsg, setTestMsg] = useState("Olá! Este é um teste pela API Oficial da Meta (NexusReply) ✅");
+  const [testMsg, setTestMsg] = useState("Olá! Este é um teste pela API Oficial da Meta (NexusCRM) ✅");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 

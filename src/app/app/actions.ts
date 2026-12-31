@@ -636,7 +636,7 @@ export async function testInstagramMessageAction(accountId: string, recipientIgs
     if (!igsid) {
       return { ok: false, error: "Selecione um contato ou informe o IGSID do destinatário." };
     }
-    const text = message.trim() || "Teste de mensagem Instagram Direct (NexusReply) ✅";
+    const text = message.trim() || "Teste de mensagem Instagram Direct (NexusCRM) ✅";
 
     const { data: acc } = await admin()
       .from("ig_accounts")
@@ -803,7 +803,7 @@ export async function testMetaWhatsAppMessageAction(accountId: string, toPhone: 
     if (cleanPhone.length < 10) {
       return { ok: false, error: "Informe o número de destino com DDI e DDD (ex: 5531999999999)." };
     }
-    const text = message.trim() || "Teste de conexão WhatsApp Oficial Meta (NexusReply) ✅";
+    const text = message.trim() || "Teste de conexão WhatsApp Oficial Meta (NexusCRM) ✅";
 
     const { data: acc } = await admin()
       .from("whatsapp_accounts")

@@ -80,7 +80,7 @@ export function MfaSetupCard({ autoHighlight = false }: { autoHighlight?: boolea
 
       const { data, error } = await supabase.auth.mfa.enroll({
         factorType: "totp",
-        friendlyName: `NexusReply-${new Date().toISOString().slice(0, 10)}`,
+        friendlyName: `NexusCRM-${new Date().toISOString().slice(0, 10)}`,
       });
       if (error || !data?.totp) {
         setFeedback({

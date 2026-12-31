@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { NexusCRMLogo } from "@/components/brand/NexusCRMLogo";
 import { KICKOFF_QUESTIONS, KICKOFF_SECTIONS } from "@/lib/kickoff/questions";
 import { DEFAULT_KICKOFF_PROJECT_SLUG, type KickoffQuestion } from "@/lib/kickoff/types";
 import { submitKickoffResponseAction } from "./actions";
@@ -10,7 +11,7 @@ const TOTAL_SECTIONS = KICKOFF_SECTIONS.length;
 export function KickoffFormClient({
   projectSlug = DEFAULT_KICKOFF_PROJECT_SLUG,
   projectLabel = "",
-  platformName = "NexusReply",
+  platformName = "NexusCRM",
   platformLogoUrl = null,
 }: {
   projectSlug?: string;
@@ -267,10 +268,12 @@ export function KickoffFormClient({
           <div className="p-6 sm:p-7">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 rounded-full bg-[#e0f2fe] px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#0f2c59]">
-                {platformLogoUrl && (
+                {platformLogoUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={platformLogoUrl} alt={platformName} className="h-4 w-4 rounded object-contain" />
-                )}
+                ) : /^nexus(crm|reply)$/i.test(platformName.trim()) ? (
+                  <NexusCRMLogo variant="symbol" tone="light" decorative className="h-4 w-4 shrink-0" />
+                ) : null}
                 {brandLine}
               </span>
               {!submitted && (

@@ -620,7 +620,7 @@ export async function extractBrandFromWebsiteAction(websiteUrl: string): Promise
     }
 
     const res = await fetch(target.toString(), {
-      headers: { "User-Agent": "NexusReplyBot/1.0 (+https://nexusia.work)" },
+      headers: { "User-Agent": "NexusCRMBot/1.0 (+https://nexusia.work)" },
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return { ok: false, error: `Não foi possível acessar o site (HTTP ${res.status}).` };

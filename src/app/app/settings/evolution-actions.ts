@@ -433,7 +433,7 @@ export async function testEvolutionMessageAction(
     if (cleanPhone.length < 10) {
       return { ok: false, error: "Informe o número de destino com DDI e DDD (ex: 5531999999999)." };
     }
-    const text = message.trim() || "Teste de conexão WhatsApp (NexusReply) ✅";
+    const text = message.trim() || "Teste de conexão WhatsApp (NexusCRM) ✅";
     const state = await getEvolutionConnectionState(instanceName);
     if (state !== "open") {
       return { ok: false, error: `A instância ${instanceName} não está conectada (status atual: ${state}).` };

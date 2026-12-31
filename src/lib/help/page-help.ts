@@ -9,8 +9,8 @@ export interface PageHelpContent {
 
 const DEFAULT_HELP: PageHelpContent = {
   title: "Visão da Plataforma",
-  module: "NexusReply",
-  whatItDoes: "Esta tela faz parte do ambiente de gestão omnichannel e CRM do NexusReply.",
+  module: "NexusCRM",
+  whatItDoes: "Esta tela faz parte do ambiente de gestão omnichannel e CRM do NexusCRM.",
   objective: "Centralizar o atendimento com IA, relacionamento com clientes e operação comercial.",
   requiredInfo: [
     "Mantenha os dados da empresa e canais conectados em Configurações.",

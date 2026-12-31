@@ -289,7 +289,7 @@ async function executeStep(
       if (!isSafeWebhookUrl(params.url)) throw new Error("URL de webhook inválida (use https público)");
       const res = await fetch(params.url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "User-Agent": "NexusReply-Automation/1.0" },
+        headers: { "Content-Type": "application/json", "User-Agent": "NexusCRM-Automation/1.0" },
         body: JSON.stringify({ event: opts.entityType, entity_id: opts.entityId, data: payload, sent_at: new Date().toISOString() }),
         signal: AbortSignal.timeout(5000),
       });

@@ -879,7 +879,7 @@ export async function createQuickKnowledgeBaseAction(data: {
     if (data.sourceType === "url" && data.url) {
       try {
         const res = await fetch(data.url, {
-          headers: { "User-Agent": "NexusReply-Crawler/1.0" },
+          headers: { "User-Agent": "NexusCRM-Crawler/1.0" },
           signal: AbortSignal.timeout(8000),
         });
         const html = await res.text();

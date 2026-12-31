@@ -511,7 +511,7 @@ export async function createAppointment(opts: {
   const resolvedDefaultRoom = settings.default_meeting_url || effectiveSchedule?.default_meeting_url || undefined;
   const provider = conn?.provider ?? "google";
   const description =
-    opts.description || `Reunião agendada via NexusReply com ${conn?.account_email || "nossa equipe"}.`;
+    opts.description || `Reunião agendada via NexusCRM com ${conn?.account_email || "nossa equipe"}.`;
 
   let meetingUrl: string | null = opts.preferIcsInvite
     ? resolvedDefaultRoom ?? null

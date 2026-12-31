@@ -101,7 +101,7 @@ export async function addDocumentToKnowledgeBase(formData: FormData): Promise<vo
   // Se for URL de site ou documento web, tenta buscar o conteúdo HTML / texto
   if (sourceType === "url" && url) {
     try {
-      const res = await fetch(url, { headers: { "User-Agent": "NexusReply-Crawler/1.0" }, signal: AbortSignal.timeout(8000) });
+      const res = await fetch(url, { headers: { "User-Agent": "NexusCRM-Crawler/1.0" }, signal: AbortSignal.timeout(8000) });
       const html = await res.text();
       // Remove tags HTML simples e scripts
       textToParse = html

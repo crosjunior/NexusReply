@@ -104,7 +104,7 @@ export async function savePlatformBrandAction(input: { appName: string; logoUrl?
   const { user } = await requireSession();
   ensureSuperAdmin(user.email);
 
-  const appName = input.appName.trim() || "NexusReply";
+  const appName = input.appName.trim() || "NexusCRM";
   const logoUrl = input.logoUrl?.trim() || null;
 
   const { error } = await admin()

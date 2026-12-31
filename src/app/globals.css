@@ -182,6 +182,16 @@
 }
 
 @layer base {
+  :root {
+    --logo-mid: #1d4ed8;
+    --logo-accent: #12a9d2;
+  }
+
+  html.dark {
+    --logo-mid: #6f9bff;
+    --logo-accent: #22c3e6;
+  }
+
   *,
   ::after,
   ::before,
