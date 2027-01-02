@@ -7,9 +7,14 @@ import { AdminUsersManager, type AdminUserRow } from "@/components/admin/AdminUs
 import { AdminAiProviders } from "@/components/admin/AdminAiProviders";
 import { AdminGlobalTokensCard } from "@/components/admin/AdminGlobalTokensCard";
 import { PlatformBrandCard } from "@/components/admin/PlatformBrandCard";
+import {
+  AdminOkrWebhookCard,
+  type OkrWebhookWorkspaceOption,
+} from "@/components/admin/AdminOkrWebhookCard";
 import type { ActiveModelFilterOption } from "@/components/admin/AiTokenUsageModal";
 import { getGlobalAiUsageSummary } from "@/lib/ai/usage";
 import { getPlatformBrandConfig } from "@/lib/platform/brand";
+import { getOkrWebhookConfig } from "@/lib/platform/okr-webhook";
 import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { listAiProviderConfigs } from "./ai-actions";
 
@@ -26,7 +31,20 @@ export default async function AdminPage() {
   const db = admin();
 
   // Carrega workspaces, provedores de IA, resumo leve de tokens e estatísticas globais
-  const [wsRes, authUsersRes, flowsRes, igRes, contactsRes, messagesRes, aiConfig, tokenSummary, platformBrand] = await Promise.all([
+  const [
+    wsRes,
+    authUsersRes,
+    flowsRes,
+    igRes,
+    contactsRes,
+    messagesRes,
+    aiConfig,
+    tokenSummary,
+    platformBrand,
+    okrWebhookConfig,
+    groupsRes,
+    groupCompaniesRes,
+  ] = await Promise.all([
     db.from("workspaces").select("*").order("created_at", { ascending: false }),
     db.auth.admin.listUsers({ perPage: 1000 }),
     db.from("flows").select("workspace_id, id"),
@@ -36,6 +54,18 @@ export default async function AdminPage() {
     listAiProviderConfigs(),
     getGlobalAiUsageSummary(),
     getPlatformBrandConfig(),
+    getOkrWebhookConfig(),
+    db
+      .from("workspace_groups")
+      .select("id, name")
+      .then((res) => (res.error ? { data: [] as Array<{ id: string; name: string }> } : res)),
+    db
+      .from("workspace_group_companies")
+      .select("group_id, workspace_id, status")
+      .eq("status", "accepted")
+      .then((res) =>
+        res.error ? { data: [] as Array<{ group_id: string; workspace_id: string; status: string }> } : res,
+      ),
   ]);
 
   const workspaces = wsRes.data ?? [];
@@ -50,6 +80,31 @@ export default async function AdminPage() {
   for (const u of authUsers) {
     if (u.id && u.email) emailMap.set(u.id, u.email);
   }
+
+  // Mapeia grupos (agrupadores lógicos) vinculados a cada workspace/empresa
+  const groupNameById = new Map<string, string>();
+  for (const g of groupsRes.data ?? []) {
+    if (g.id && g.name) groupNameById.set(String(g.id), String(g.name));
+  }
+  const groupNamesByWorkspaceId = new Map<string, string[]>();
+  for (const link of groupCompaniesRes.data ?? []) {
+    const wsId = String(link.workspace_id);
+    const groupName = groupNameById.get(String(link.group_id));
+    if (!groupName) continue;
+    const list = groupNamesByWorkspaceId.get(wsId) ?? [];
+    if (!list.includes(groupName)) list.push(groupName);
+    groupNamesByWorkspaceId.set(wsId, list);
+  }
+
+  const webhookWorkspaceOptions: OkrWebhookWorkspaceOption[] = workspaces
+    .map((w) => ({
+      id: String(w.id),
+      name: String(w.trade_name || w.name || "Empresa"),
+      slug: w.slug ? String(w.slug) : null,
+      groupNames: groupNamesByWorkspaceId.get(String(w.id)) ?? [],
+      ownerEmail: emailMap.get(String(w.owner_id)) || "sem-email@nexusia.work",
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 
   // Agrega contadores por workspace
   const flowsCountMap = new Map<string, number>();
@@ -156,6 +211,14 @@ export default async function AdminPage() {
       <PlatformBrandCard
         initialAppName={platformBrand.appName}
         initialLogoUrl={platformBrand.logoUrl}
+      />
+
+      {/* Webhook de Entrada — Diagnóstico de OKRs (Workspace Padrão) */}
+      <AdminOkrWebhookCard
+        initialDefaultWorkspaceId={okrWebhookConfig.defaultWorkspaceId}
+        workspaces={webhookWorkspaceOptions}
+        envFallbackWorkspaceId={process.env.NEXUSCRM_OKR_WORKSPACE_ID?.trim() || null}
+        webhookSecretConfigured={Boolean(process.env.NEXUSCRM_WEBHOOK_SECRET?.trim())}
       />
 
       {/* Cards de Métricas Globais */}

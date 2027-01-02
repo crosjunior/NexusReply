@@ -1,9 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { requireSession } from "@/lib/supabase/server";
 import { admin } from "@/lib/supabase/admin";
 import { invalidatePlatformBrandCache } from "@/lib/platform/brand";
+import {
+  invalidateOkrWebhookConfigCache,
+  OKR_WEBHOOK_SETTINGS_KEY,
+} from "@/lib/platform/okr-webhook";
 import { isPlatformSuperAdmin } from "@/lib/platform/super-admin";
 import { invalidateWorkspaceCache } from "@/lib/cache/server-ttl";
 import { GLOBAL_MODULE_MAP, type GlobalModuleKey } from "@/lib/workspace/global-modules";
@@ -123,6 +128,61 @@ export async function savePlatformBrandAction(input: { appName: string; logoUrl?
   revalidatePath("/app", "layout");
   revalidatePath("/app/admin");
   return { ok: true };
+}
+
+const okrWebhookWorkspaceIdSchema = z.string().trim().uuid();
+
+export async function saveOkrWebhookConfigAction(input: {
+  defaultWorkspaceId: string | null;
+}): Promise<{ ok: true; defaultWorkspaceId: string | null } | { ok: false; error: string }> {
+  try {
+    const { user } = await requireSession();
+    ensureSuperAdmin(user.email);
+
+    const rawId = typeof input.defaultWorkspaceId === "string" ? input.defaultWorkspaceId.trim() : "";
+    let cleanId: string | null = null;
+
+    if (rawId) {
+      const parsed = okrWebhookWorkspaceIdSchema.safeParse(rawId);
+      if (!parsed.success) {
+        return { ok: false, error: "ID de workspace inválido." };
+      }
+      const { data: ws, error: wsErr } = await admin()
+        .from("workspaces")
+        .select("id")
+        .eq("id", parsed.data)
+        .maybeSingle();
+
+      if (wsErr) {
+        return { ok: false, error: wsErr.message };
+      }
+      if (!ws?.id) {
+        return { ok: false, error: "Workspace selecionado não encontrado." };
+      }
+      cleanId = String(ws.id);
+    }
+
+    const { error } = await admin()
+      .from("platform_settings")
+      .upsert({
+        key: OKR_WEBHOOK_SETTINGS_KEY,
+        value: { default_workspace_id: cleanId },
+        updated_at: new Date().toISOString(),
+      });
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    invalidateOkrWebhookConfigCache();
+    revalidatePath("/app/admin");
+    return { ok: true, defaultWorkspaceId: cleanId };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao salvar workspace padrão do webhook.",
+    };
+  }
 }
 
 export async function toggleWorkspaceModuleAction(input: {

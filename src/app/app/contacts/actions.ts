@@ -37,6 +37,11 @@ export interface CrmContact {
   lead_source?: string | null;
   social_links?: ContactSocialLinks | null;
   interest?: string | null;
+  score_maturidade?: number | null;
+  nivel_maturidade?: "Figurativo" | "Operacional" | "Estratégico" | null;
+  oferta_sugerida?: string | null;
+  tamanho_time?: string | null;
+  prioridade?: "media" | "alta" | "urgente" | null;
   responsible?: string | null;
   owner_user_id?: string | null;
   lead_status?: string | null;
